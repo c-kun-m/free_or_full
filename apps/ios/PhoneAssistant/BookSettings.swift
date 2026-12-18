@@ -150,7 +150,7 @@ struct BookSettingsLink: View {
             LabeledContent {
                 Text(mirror.status(model)).font(.subheadline)
             } label: {
-                Label("账本同步", systemImage: "arrow.triangle.2.circlepath")
+                Label("同步与备份", systemImage: "arrow.triangle.2.circlepath")
             }
         }.accessibilityIdentifier("bookSettings")
     }
@@ -163,6 +163,11 @@ private struct BookSettings: View {
     @State private var action: BookAction?
     var body: some View {
         Form {
+            Section {
+                NavigationLink { ArchiveView() } label: {
+                    Label("加密备份与恢复", systemImage: "lock.doc")
+                }.accessibilityIdentifier("archiveBook")
+            }
             Section {
                 LabeledContent("当前状态", value: mirror.status(model))
                 if let issue = mirror.issue { Text(issue).foregroundStyle(.red) }
@@ -209,7 +214,7 @@ private struct BookSettings: View {
             }
         }
         .disabled(mirror.editing)
-        .navigationTitle("账本同步")
+        .navigationTitle("同步与备份")
         .onChange(of: model.bookBinding) { _, _ in action = nil }
         .alert(action?.title ?? "核对操作", isPresented: Binding(get: { action != nil }, set: { if !$0 { action = nil } }),
                presenting: action) { current in

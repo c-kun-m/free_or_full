@@ -51,6 +51,12 @@ final class DayModel: ObservableObject {
 
     init(book: DayBook = .shared) { self.book = book }
 
+    func changedAfterRestore() {
+        changed = UUID()
+        activityRevision = UUID()
+        show(nil)
+    }
+
     func choose(_ period: BookPeriod, offset: Int = 0) {
         self.period = period
         self.offset = offset
