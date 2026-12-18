@@ -170,7 +170,7 @@ func TestLocalAnalysisRejectsPaidModelsAndStalePolicy(t *testing.T) {
 	c.token = token
 	var reset budget.Policy
 	c.call("GET", policyPath, nil, 200, &reset)
-	if reset.Enabled || reset.Version != 2 || len(reset.ModelLimits) != 1 {
+	if reset.Enabled || reset.Version != 3 || len(reset.ModelLimits) != 1 {
 		t.Fatal("obsolete policy remained enabled")
 	}
 	var usage budget.Usage

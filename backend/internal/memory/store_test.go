@@ -8,6 +8,12 @@ import (
 	"phoneassistant/internal/storage"
 )
 
+func TestCredentialDetectionDistinguishesTaskNames(t *testing.T) {
+	if Sensitive("task-budget-analysis") || !Sensitive("密钥sk-"+strings.Repeat("X", 32)) {
+		t.Fatal("credential boundary mismatch")
+	}
+}
+
 func TestIndexScopeBoundsAndCleanup(t *testing.T) {
 	db, err := storage.Open(filepath.Join(t.TempDir(), "index.sqlite"))
 	if err != nil {

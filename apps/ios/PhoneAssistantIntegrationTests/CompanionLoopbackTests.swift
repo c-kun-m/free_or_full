@@ -1,0 +1,224 @@
+import Foundation
+import XCTest
+@testable import PhoneAssistant
+
+// Included only by scripts/check-ios-loopback.py in an ephemeral simulator project.
+// Pairing material is generated per run, never saved to the Keychain.
+@MainActor
+final class CompanionLoopbackTests: XCTestCase {
+    private struct Fixture: Decodable {
+        let address, fingerprint, code: String
+    }
+    private struct Edit: Encodable {
+        let version: Int
+        let text: String
+    }
+
+    private func waitUntil(_ condition: () -> Bool) async throws {
+        let timeout = ContinuousClock.now + .seconds(8)
+        while !condition() {
+            if ContinuousClock.now >= timeout { throw ClientError.message("模拟器未收到预期的服务事件") }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
+    private func readFixture(_ name: String) throws -> Fixture {
+        let file = try XCTUnwrap(Bundle(for: Self.self).url(forResource: name, withExtension: "json"))
+        let fixture = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: file))
+        guard fixture.address.hasPrefix("https://127.0.0.1:"),
+              let port = UInt16(fixture.address.dropFirst("https://127.0.0.1:".count)), port > 0 else {
+            throw ClientError.message("The simulator fixture must be on loopback")
+        }
+        return fixture
+    }
+
+    private func currentWindow() -> String {
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.timeZone = TimeZone(secondsFromGMT: 8 * 3600)
+        format.dateFormat = "HH:mm"
+        return format.string(from: Date().addingTimeInterval(-60))
+    }
+
+    private func firstDraft(_ api: any CompanionTransport) async throws -> MemoryEntry {
+        for _ in 0..<100 {
+            let entries = try await api.get("v2/memories", as: [MemoryEntry].self)
+            if let entry = entries.first { return entry }
+            try await Task.sleep(for: .milliseconds(40))
+        }
+        throw ClientError.message("No scheduled draft was published")
+    }
+
+    func testLibraryRestrictionSurvivesConfirmationAndQuota() async throws {
+        let fixture = try readFixture("LocalResearch")
+        let cache = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let model = AssistantModel(cacheURL: cache, saveCredentials: { _ in })
+        defer {
+            model.pause()
+            try? FileManager.default.removeItem(at: cache)
+        }
+        let paired = await model.pair(address: fixture.address, fingerprint: fixture.fingerprint, code: fixture.code)
+        guard paired else { return XCTFail(model.error ?? "Pairing failed") }
+        try await waitUntil { model.isConnected }
+        XCTAssertFalse(model.isDemo)
+        XCTAssertNil(model.chatModel)
+        let api = try XCTUnwrap(model.api)
+        let settings = AnalysisSettings(api: api, demo: false)
+        await settings.load()
+        XCTAssertEqual(settings.host?.library, true)
+        XCTAssertEqual(settings.host?.daily_fen, 500)
+        XCTAssertEqual(settings.price?.minimumFen, 211)
+        settings.select("standard")
+        settings.draft?.dream_enabled = true
+        settings.draft?.dream_at = currentWindow()
+        settings.draft?.library_daily = 1
+        // Validation must prevent combining the local tool and a cloud route.
+        settings.draft?.routes["research"]?.model = AnalysisPolicy.flash
+        XCTAssertNotNil(settings.validation)
+        settings.draft?.routes["research"]?.model = "builtin/extractive"
+        XCTAssertNil(settings.validation)
+        await settings.save()
+        guard settings.issue == nil, settings.saved?.price_id == nil,
+              settings.saved?.routes["research"]?.model == "builtin/extractive" else {
+            return XCTFail("Expected a local research policy")
+        }
+        _ = try await api.post("v2/dreams/sources", body: [
+            "request_id": UUID().uuidString, "category": "research", "text": "红茶产地"
+        ], as: DreamSource.self)
+        let draft = try await firstDraft(api)
+        XCTAssertTrue(draft.text.contains("tea.md"))
+        XCTAssertFalse(draft.text.contains("alias.md"))
+        XCTAssertFalse(draft.text.contains("禁止引用"))
+        XCTAssertEqual(draft.local_only, true)
+        let approved = try await api.put("v2/memories/" + draft.id, body: Edit(version: draft.version, text: "红茶产地笔记"), as: MemoryEntry.self)
+        XCTAssertEqual(approved.local_only, true)
+        settings.note = "红茶的资料"
+        settings.category = "research"
+        await settings.start()
+        await settings.monitor()
+        XCTAssertEqual(settings.latest?.reason, "library_daily")
+        XCTAssertEqual(settings.usage?.library_today, 1)
+        XCTAssertEqual(settings.usage?.month_micro, 0)
+        await api.close()
+        print("iOS loopback verified local documents, excluded symlinks and checked budget")
+    }
+
+    func testPinnedPairingDreamingRecallAndInterruption() async throws {
+        let fixture = try readFixture("Loopback")
+        let wrong = try CompanionAPI(config: .init(address: fixture.address, fingerprint: String(repeating: "0", count: 64), token: ""))
+        do {
+            _ = try await wrong.get("health", as: [String: Int].self)
+            XCTFail("Trusted the wrong certificate")
+        } catch ClientError.certificateMismatch {
+            // Only an explicit pin rejection satisfies this check.
+        }
+        await wrong.close()
+        let cache = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let model = AssistantModel(cacheURL: cache, saveCredentials: { _ in })
+        defer {
+            model.pause()
+            try? FileManager.default.removeItem(at: cache)
+        }
+        let paired = await model.pair(address: fixture.address, fingerprint: fixture.fingerprint, code: fixture.code)
+        guard paired else { return XCTFail(model.error ?? "Pairing failed") }
+        try await waitUntil { model.isConnected }
+        print("iOS loopback verified TLS and pairing")
+        guard model.isDemo && model.hasMemory else { return XCTFail("Expected local demo with memory") }
+        let api = try XCTUnwrap(model.api)
+        let settings = AnalysisSettings(api: api, demo: true)
+        await settings.load()
+        XCTAssertNil(settings.issue)
+        XCTAssertEqual(settings.saved?.enabled, false)
+        XCTAssertEqual(settings.usage?.today, 0)
+        let source = try await api.post("v2/dreams/sources", body: [
+            "request_id": UUID().uuidString, "category": "memory", "text": "我喜欢燕麦咖啡"
+        ], as: DreamSource.self)
+
+        settings.select("light")
+        settings.draft?.dream_enabled = true
+        settings.draft?.dream_at = currentWindow()
+        settings.draft?.daily = 1
+        settings.draft?.routes["memory"]?.limit = 1
+        settings.draft?.routes["reflection"]?.limit = 0
+        XCTAssertNil(settings.validation)
+        await settings.save()
+        XCTAssertNil(settings.issue)
+        let draft = try await firstDraft(api)
+        XCTAssertFalse(draft.confirmed)
+        let run = try XCTUnwrap(draft.run_id)
+        let sources = try await api.get("v2/runs/" + run + "/sources", as: [DreamSource].self)
+        XCTAssertEqual(sources.map(\.id), [source.id])
+        print("iOS loopback verified scheduled draft with sources")
+        let saved = try await api.put("v2/memories/" + draft.id, body: Edit(version: draft.version, text: "燕麦咖啡加冰"), as: MemoryEntry.self)
+        XCTAssertTrue(saved.confirmed)
+        await settings.load()
+        XCTAssertEqual(settings.usage?.today, 1)
+        await settings.start()
+        await settings.monitor()
+        XCTAssertEqual(settings.latest?.reason, "daily")
+        XCTAssertEqual(settings.usage?.today, 1)
+        await settings.pauseOrResume()
+        XCTAssertEqual(settings.saved?.paused, true)
+        print("iOS loopback verified quota and pause")
+
+        model.nextContext = .recall
+        model.draft = "咖啡怎么喝"
+        await model.send()
+        try await waitUntil { model.chats.first?.status == "succeeded" }
+        XCTAssertTrue(model.chats.first?.output.contains("燕麦咖啡加冰") == true)
+        XCTAssertEqual(model.nextContext, .regular)
+        model.draft = "咖啡怎么喝"
+        await model.send()
+        try await waitUntil { model.chats.first?.status == "succeeded" }
+        XCTAssertFalse(model.chats.first?.output.contains("燕麦咖啡加冰") == true)
+
+        model.draft = "hold"
+        await model.send()
+        try await waitUntil { model.chats.first?.isRunning == true && model.chats.first?.output.isEmpty == false }
+        await model.interruptReply()
+        try await waitUntil { model.chats.first?.status == "cancelled" }
+        await model.reconnect()
+        try await waitUntil { model.isConnected }
+        XCTAssertEqual(model.chats.first?.status, "cancelled")
+        print("iOS loopback verified recall, WSS, interruption and reconnect")
+        let removed = try await api.post("v2/memories/" + draft.id + "/commands", body: ["action": "delete"], as: Acceptance.self)
+        XCTAssertTrue(removed.accepted)
+        let after = try await api.get("v2/memories", as: [MemoryEntry].self)
+        XCTAssertTrue(after.isEmpty)
+        print("iOS loopback verified deletion")
+        try await sampleChatLatency(api)
+        await api.close()
+    }
+
+    private func sampleChatLatency(_ api: any CompanionTransport) async throws {
+        var acceptance: [Double] = []
+        var cancellation: [Double] = []
+        for index in 0...50 {
+            let message = ChatCommand(request_id: UUID().uuidString, prompt: "hold", conversation_id: nil, model_id: "demo-economy")
+            let start = DispatchTime.now().uptimeNanoseconds
+            let turn: ChatTurnRecord
+            do { turn = try await api.post("v1/chats", body: message, as: ChatTurnRecord.self) }
+            catch {
+                print("iOS loopback acceptance failure at \(index), cancelled task \(Task.isCancelled)")
+                throw error
+            }
+            let received = DispatchTime.now().uptimeNanoseconds
+            let stopped: ChatTurnRecord
+            do { stopped = try await api.post("v1/chats/" + turn.id + "/cancel", body: [String: String](), as: ChatTurnRecord.self) }
+            catch {
+                print("iOS loopback cancel failure at \(index), cancelled task \(Task.isCancelled)")
+                throw error
+            }
+            let done = DispatchTime.now().uptimeNanoseconds
+            XCTAssertEqual(stopped.status, "cancelled")
+            if index > 0 {
+                acceptance.append(Double(received - start) / 1e6)
+                cancellation.append(Double(done - received) / 1e6)
+            }
+        }
+        for (label, values) in [("accept", acceptance), ("cancel", cancellation)] {
+            let sorted = values.sorted()
+            print(String(format: "iOS loopback %@ n=50 P50=%.3fms P95=%.3fms", label, sorted[24], sorted[47]))
+        }
+    }
+}

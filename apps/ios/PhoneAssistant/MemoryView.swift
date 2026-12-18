@@ -25,7 +25,7 @@ struct ChatContextMenu: View {
             Button("允许一次") { model.nextContext = .recall }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("本次提问会将最多 4 条已确认记忆的相关摘录交给当前模型 \(model.chatModel ?? "")。选择云端模型时，内容会发送到服务商。")
+            Text("本次提问会将最多 4 条已确认记忆的相关摘录交给当前模型 \(model.chatModel ?? "")。使用云端模型时，电脑会过滤标有「仅本地模型」的记忆，再将其余摘录发送到服务商。")
         }
     }
 }
@@ -70,7 +70,7 @@ struct DreamScheduleEditor: View {
                 }
             }
         } header: { Text("Dreaming") } footer: {
-            Text("电脑服务运行时，到点后检查新资料，每类每天最多整理一批。草稿需要你在「记忆」确认。只用电脑本地模型或文本摘录，受上方额度限制。")
+            Text("电脑服务运行时，到点后检查新资料，每类每天最多整理一批。草稿需要你在「记忆」确认。按已保存的类别模型执行并受额度限制。选用云端模型会发送该类别的资料并可能计费。")
         }
     }
 }
@@ -79,6 +79,7 @@ struct MemoryEntry: Codable, Identifiable, Sendable {
     let id, category, text, state, updated_at: String
     let version: Int
     let run_id: String?
+    var local_only: Bool? = nil
     var confirmed: Bool { state == "confirmed" }
 }
 
@@ -126,10 +127,19 @@ private struct OfflineMemories: View {
                 }
             }
             ForEach(entries.filter { query.isEmpty || $0.text.localizedCaseInsensitiveContains(query) }) { item in
-                Text(item.text).textSelection(.enabled)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(item.text).textSelection(.enabled)
+                    if item.local_only == true { LocalMemoryLabel() }
+                }
             }
         }
         .searchable(text: $query, prompt: "搜索本机已确认记忆")
+    }
+}
+
+private struct LocalMemoryLabel: View {
+    var body: some View {
+        Label("仅本地模型", systemImage: "lock.shield").font(.caption).foregroundStyle(.secondary)
     }
 }
 
@@ -217,6 +227,7 @@ private struct MemoryLibrary: View {
                     Button { selected = entry } label: {
                         VStack(alignment: .leading, spacing: 6) {
                             Text(entry.text).lineLimit(4).foregroundStyle(.primary)
+                            if entry.local_only == true { LocalMemoryLabel() }
                             Text((entry.run_id == nil ? "手动保存" : AnalysisPolicy.names[entry.category] ?? entry.category)
                                 + " · " + String(entry.updated_at.prefix(10)))
                                 .font(.caption).foregroundStyle(.secondary)
@@ -288,7 +299,11 @@ private struct MemoryEditor: View {
                 Section {
                     TextField("输入偏好、笔记或问题", text: $text, axis: .vertical).lineLimit(5...15)
                 } footer: {
-                    Text(mode == "save" ? "保存后成为可检索的已确认记忆。请勿填写密码或密钥。" : "先放入队列。需要在设置中启用定时整理，该类任务需有可用额度。")
+                    if entry?.local_only == true {
+                        Text("这条记忆来自电脑资料库。确认或修改后，仍然只有本地模型可以使用。")
+                    } else {
+                        Text(mode == "save" ? "保存后成为可检索的已确认记忆。请勿填写密码或密钥。" : "加入队列后按设置中的模型执行。如果选用 DeepSeek，排队内容会发送到云端。")
+                    }
                 }
                 if !sources.isEmpty {
                     Section("草稿来源") {

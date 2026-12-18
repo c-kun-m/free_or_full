@@ -1,6 +1,6 @@
 # Phone Assistant
 
-**自研 Go 服务与 iOS 设置**　[启动与验收](docs/HARNESS_VALIDATION.md)覆盖离线演示、DeepSeek／OpenAI／Gemini API 对话和本地 Ollama。新版 iOS 源码加入「设置 → 模型与用量」，能独立选择聊天和分析模型、配置限额、暂停任务。[记忆与 Dreaming](docs/MEMORY_DREAMING.md)支持本地定时整理、草稿审核、来源追溯和单次授权召回。云端 API 仅开放主动对话。电脑 Codex 任务继续用下方原型。两套服务分别监听 4319 和 4318，数据与配对凭据隔离。
+**自研 Go 服务与 iOS 设置**　[启动与验收](docs/HARNESS_VALIDATION.md)覆盖离线演示、DeepSeek／OpenAI／Gemini API 对话和本地 Ollama。新版 iOS 源码加入「设置 → 模型与用量」，能独立选择聊天和分析模型、配置限额、暂停任务。[记忆与 Dreaming](docs/MEMORY_DREAMING.md)支持定时整理、草稿审核、来源追溯和单次授权召回。可选[DeepSeek 后台预算与本地资料库](docs/BACKGROUND_BUDGET.md)，两项默认关闭。升级前请先停服并[备份数据目录](docs/MEMORY_PERF.md)。电脑 Codex 任务继续用下方原型。两套服务分别监听 4319 和 4318，数据与配对凭据隔离。
 
 开发阶段和后续验收条件见[系统架构](docs/HARNESS_IMPLEMENTATION.md)和[模型与用量规范](docs/MODEL_BUDGET.md)。
 
@@ -10,7 +10,7 @@
 
 电脑端已实现 LangChain `createAgent`、普通聊天、历史关键词查询、Codex 任务工具、流式文字与回答取消，并保留 HTTPS 配对、持久任务、审批、任务取消和事件重放。SwiftUI 源码提供聊天页、电脑任务页、本地缓存、语音转文字、结果朗读和按钮打断。
 
-旧版 iOS 客户端已通过 macOS／Xcode 16.4 编译及模拟器状态、界面测试；尚未完成 iPhone 真机配对与真实模型联调，当前没有签名 IPA。自动语音插话检测、自动播报、长期记忆提取／语义搜索、手机动作执行器尚未实现。当前语音为点按录入、编辑后发送和手动朗读。
+新版 iOS 客户端通过了 Xcode 26.3 编译、iPhone 17 模拟器单元和界面测试，并与 Mac 上的 Go 演示服务完成了配对、记忆、限额和打断联调。还没有签名 IPA，尚未进行真机或真实云端模型联调。当前支持点按录入、编辑后发送、手动朗读和手动打断。自动语音插话检测、自动播报与手机动作执行器尚未实现。
 
 ~~~text
 iOS 独立 App：文字 / App 内语音 → HTTPS / WSS

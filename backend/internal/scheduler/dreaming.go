@@ -120,7 +120,7 @@ func (d *Scheduler) due(owner string, at time.Time) error {
 
 // One commit publishes the draft, source links and final job state. Never
 // retain the prompt or duplicate the draft in the job history.
-func (d *Scheduler) finish(owner string, r Result) error {
+func (d *Scheduler) finish(owner string, r Result, localOnly bool) error {
 	tx, err := d.db.Begin()
 	if err != nil {
 		return err
@@ -137,7 +137,7 @@ func (d *Scheduler) finish(owner string, r Result) error {
 		}
 		state := "held"
 		if r.Status == "succeeded" {
-			err = memory.Draft(tx, owner, r.ID, r.Category, r.Output)
+			err = memory.Draft(tx, owner, r.ID, r.Category, r.Output, localOnly)
 			if errors.Is(err, memory.Invalid) {
 				r.Status = "failed"
 				r.Reason = "invalid_draft"
@@ -146,7 +146,9 @@ func (d *Scheduler) finish(owner string, r Result) error {
 			} else {
 				state = "processed"
 			}
-		} else if r.Status == "blocked" && r.Reason != "time" {
+		} else if r.Status == "blocked" && (r.Reason == "daily" || r.Reason == "weekly" || r.Reason == "model" ||
+			r.Reason == "category" || r.Reason == "library_daily" || r.Reason == "cost_daily" ||
+			r.Reason == "cost_monthly" || r.Reason == "host_daily" || r.Reason == "host_monthly") {
 			state = "queued"
 		}
 		if err = memory.Finish(tx, owner, r.ID, state); err != nil {

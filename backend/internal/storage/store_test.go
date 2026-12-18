@@ -16,8 +16,21 @@ func TestAtomicReplayAndRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	chat := Record{ID: ID(), Device: "a", Command: Command{RequestID: "r"}, Chat: &Chat{TaskIDs: []string{}}, Status: "running"}
+	first := s.Changes()
 	if err = s.Save(&chat, []byte("a")); err != nil {
 		t.Fatal(err)
+	}
+	select {
+	case <-first:
+	default:
+		t.Fatal("acceptance deferred after commit")
+	}
+	later := s.Changes()
+	s.notify(first)
+	select {
+	case <-later:
+		t.Fatal("stale timer generated a duplicate notification")
+	default:
 	}
 	stale := chat
 	for i := 0; i < 140; i++ {

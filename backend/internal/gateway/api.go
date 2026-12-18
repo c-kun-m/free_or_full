@@ -131,21 +131,42 @@ func problem(w http.ResponseWriter, err error) {
 	}
 }
 
-func (a *API) allow(r *http.Request) bool {
+// Before authentication each request consumes a slot in the address's
+// untrusted pool. Only a verified request can transfer that slot to a
+// per-device pool. Streaming updates must never prevent a stop request.
+func (a *API) allow(r *http.Request, owner string) bool {
 	a.limits.Lock()
 	defer a.limits.Unlock()
-	if time.Now().After(a.reset) {
+	now := time.Now()
+	if !now.Before(a.reset) {
 		a.counts = make(map[string]int)
-		a.reset = time.Now().Add(time.Minute)
+		a.reset = now.Add(time.Minute)
 	}
-	key, _, _ := net.SplitHostPort(r.RemoteAddr)
+	ip, _, _ := net.SplitHostPort(r.RemoteAddr)
+	key := "ip:" + ip
 	limit := 240
 	if r.URL.Path == "/v1/pairings/claim" {
-		key = "pair:" + key
+		key = "pair:" + ip
 		limit = 5
+	} else if owner != "" {
+		if a.counts[key] > 0 {
+			a.counts[key]--
+		}
+		key = "device:" + owner
+		switch r.Pattern {
+		case "GET /v1/chats/{id}", "GET /v1/tasks/{id}":
+			// A streaming turn can commit every 80 ms, or 750 updates/minute.
+			key, limit = "updates:"+owner, 1200
+		case "POST /v1/chats/{id}/cancel", "POST /v1/tasks/{id}/cancel",
+			"POST /v2/background/pause", "POST /v2/runs/{id}/commands":
+			key, limit = "stop:"+owner, 120
+		}
+	}
+	if a.counts[key] >= limit {
+		return false
 	}
 	a.counts[key]++
-	return a.counts[key] <= limit
+	return true
 }
 func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
@@ -153,7 +174,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fail(w, 403, "Browser origins are not accepted")
 		return
 	}
-	if !a.allow(r) {
+	if !a.allow(r, "") {
 		fail(w, 429, "Too many requests")
 		return
 	}
@@ -204,6 +225,10 @@ func (a *API) route(pattern string, fn endpoint) {
 		}
 		if err != nil {
 			problem(w, err)
+			return
+		}
+		if !a.allow(r, owner) {
+			fail(w, 429, "Too many requests")
 			return
 		}
 		if err = fn(w, r, owner); err != nil {

@@ -4,6 +4,9 @@ param(
     [string]$Models = 'deepseek-flash',
     [string]$Listen = '127.0.0.1:4319',
     [string]$OllamaLocal = '',
+    [int]$DailyFen = 0,
+    [int]$MonthlyFen = 0,
+    [string]$ResearchDir = '',
     [string]$Data = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -15,6 +18,11 @@ if (-not (Test-Path -LiteralPath $binary -PathType Leaf)) {
 if (-not $Data) { $Data = Join-Path $root '.local/go-live' }
 $flags = @('--deepseek', $Models, '--listen', $Listen, '--data', $Data)
 if ($OllamaLocal) { $flags += @('--ollama-local', $OllamaLocal) }
+if ($DailyFen -ne 0 -or $MonthlyFen -ne 0) {
+    if ($DailyFen -lt 211 -or $MonthlyFen -lt 211) { throw 'CNY caps must each be at least 211 fen.' }
+    $flags += @('--deepseek-daily-fen', $DailyFen, '--deepseek-monthly-fen', $MonthlyFen)
+}
+if ($ResearchDir) { $flags += @('--research-dir', $ResearchDir) }
 $prompted = -not $env:DEEPSEEK_API_KEY
 try {
     if ($prompted) {

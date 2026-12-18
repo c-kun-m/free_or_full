@@ -38,6 +38,11 @@ type Policy struct {
 	RunSeconds   int              `json:"run_seconds"`
 	Routes       map[string]Route `json:"routes"`
 	ModelLimits  map[string]int   `json:"model_limits"`
+	CloudChats   bool             `json:"cloud_chats,omitempty"`
+	PriceID      string           `json:"price_id,omitempty"`
+	DailyFen     int64            `json:"daily_fen,omitempty"`
+	MonthlyFen   int64            `json:"monthly_fen,omitempty"`
+	LibraryDaily int              `json:"library_daily"`
 }
 
 func Preset(name string) (Policy, error) {
@@ -106,6 +111,7 @@ type Ledger struct {
 	db     *sql.DB
 	now    func() time.Time
 	models []string
+	host   HostLimits
 }
 
 func Open(db *sql.DB, now func() time.Time) (*Ledger, error) {
@@ -113,6 +119,12 @@ func Open(db *sql.DB, now func() time.Time) (*Ledger, error) {
 }
 
 func OpenFor(db *sql.DB, now func() time.Time, models []string) (*Ledger, error) {
+	return OpenLimited(db, now, models, HostLimits{})
+}
+func OpenLimited(db *sql.DB, now func() time.Time, models []string, host HostLimits) (*Ledger, error) {
+	if !host.Valid() || slices.Contains(models, Flash) != host.Paid() || host.Paid() && (len(models) < 2 || models[0] == Flash) {
+		return nil, Invalid
+	}
 	_, err := db.Exec(`
     CREATE TABLE IF NOT EXISTS policies(owner TEXT PRIMARY KEY REFERENCES devices(id),body TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS attempts(
@@ -122,11 +134,67 @@ func OpenFor(db *sql.DB, now func() time.Time, models []string) (*Ledger, error)
     );
     CREATE INDEX IF NOT EXISTS attempts_window ON attempts(owner,created_ms);
     CREATE INDEX IF NOT EXISTS attempts_run ON attempts(owner,run);
-    UPDATE attempts SET state='unknown' WHERE state='reserved';`)
+    UPDATE attempts SET state='unknown' WHERE state='reserved';` + costSchema)
 	if err != nil {
 		return nil, err
 	}
-	return &Ledger{db, now, slices.Clone(models)}, nil
+	ledger := &Ledger{db, now, slices.Clone(models), host}
+	if err = ledger.disableUnavailable(); err != nil {
+		return nil, err
+	}
+	return ledger, nil
+}
+
+// Persist the disabled state. Returning an off preset only on read would
+// leave the capture trigger active and revive old consents on the next boot.
+func (l *Ledger) disableUnavailable() error {
+	rows, err := l.db.Query("SELECT owner,body FROM policies")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	resets := map[string]Policy{}
+	for rows.Next() {
+		var owner string
+		var raw []byte
+		var p Policy
+		if err = rows.Scan(&owner, &raw); err != nil {
+			return err
+		}
+		if err = json.Unmarshal(raw, &p); err != nil {
+			return err
+		}
+		l.adaptCatalog(&p)
+		if l.validate(p) != nil {
+			off, e := l.Preset("off")
+			if e != nil {
+				off = Policy{}
+			}
+			off.Version = p.Version + 1
+			resets[owner] = off
+		}
+	}
+	if err = rows.Err(); err != nil {
+		return err
+	}
+	if len(resets) == 0 {
+		return nil
+	}
+	tx, err := l.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for owner, p := range resets {
+		raw, err := json.Marshal(p)
+		if err != nil {
+			return err
+		}
+		if _, err = tx.Exec("UPDATE policies SET body=? WHERE owner=?", string(raw), owner); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 type query interface{ QueryRow(string, ...any) *sql.Row }
@@ -143,7 +211,7 @@ func (l *Ledger) Preset(name string) (Policy, error) {
 	}
 	for key, r := range p.Routes {
 		r.Model = l.models[0]
-		if key == "research" && len(l.models) > 1 {
+		if key == "research" && len(l.models) > 1 && l.models[1] != Flash {
 			r.Model = l.models[1]
 		}
 		p.Routes[key] = r
@@ -151,6 +219,18 @@ func (l *Ledger) Preset(name string) (Policy, error) {
 	return p, nil
 }
 
+func (l *Ledger) adaptCatalog(p *Policy) {
+	// Adding a host capability must not change the user's existing local routes.
+	if p.PriceID == "" && p.ModelLimits != nil {
+		if l.host.Paid() {
+			if _, ok := p.ModelLimits[Flash]; !ok {
+				p.ModelLimits[Flash] = p.Daily
+			}
+		} else {
+			delete(p.ModelLimits, Flash)
+		}
+	}
+}
 func (l *Ledger) policy(q query, owner string) (Policy, error) {
 	var raw []byte
 	err := q.QueryRow("SELECT body FROM policies WHERE owner=?", owner).Scan(&raw)
@@ -164,8 +244,9 @@ func (l *Ledger) policy(q query, owner string) (Policy, error) {
 	if err = json.Unmarshal(raw, &p); err != nil {
 		return p, err
 	}
+	l.adaptCatalog(&p)
 	// Never substitute another model into an enabled policy after a restart.
-	if err := p.validateFor(l.models); err != nil {
+	if err := l.validate(p); err != nil {
 		off, e := l.Preset("off")
 		off.Version = p.Version
 		return off, e
@@ -177,7 +258,7 @@ func (l *Ledger) Save(owner string, p Policy) (Policy, error) {
 	if p.DreamAt == "" && !p.DreamEnabled {
 		p.DreamAt = "02:00"
 	}
-	if err := p.validateFor(l.models); err != nil {
+	if err := l.validate(p); err != nil {
 		return Policy{}, err
 	}
 	tx, err := l.db.Begin()
@@ -205,6 +286,7 @@ func (l *Ledger) Save(owner string, p Policy) (Policy, error) {
 }
 
 type Usage struct {
+	Spending
 	Today      int       `json:"today"`
 	Week       int       `json:"week"`
 	Held       int       `json:"held_today"`
@@ -216,6 +298,7 @@ type Usage struct {
 type Request struct {
 	Owner, Run, ID, Lane, Model string
 	Version                     int
+	Library                     bool
 }
 type counts struct {
 	Usage
@@ -225,8 +308,7 @@ type counts struct {
 
 func read(q query, r Request, at time.Time) (counts, error) {
 	// Fixed Asia/Shanghai billing boundaries; device clock and timezone are ignored.
-	at = at.In(time.FixedZone("CST", 8*3600))
-	day := time.Date(at.Year(), at.Month(), at.Day(), 0, 0, 0, 0, at.Location())
+	day, _ := windows(at)
 	week := day.AddDate(0, 0, -(int(day.Weekday())+6)%7)
 	var c counts
 	c.DayResets = day.AddDate(0, 0, 1)
@@ -246,7 +328,16 @@ func read(q query, r Request, at time.Time) (counts, error) {
 }
 
 func (l *Ledger) Usage(owner string) (Usage, error) {
-	c, err := read(l.db, Request{Owner: owner}, l.now())
+	tx, err := l.db.Begin()
+	if err != nil {
+		return Usage{}, err
+	}
+	defer tx.Rollback()
+	now := l.now()
+	c, err := read(tx, Request{Owner: owner}, now)
+	if err == nil {
+		c.Spending, err = spending(tx, owner, now)
+	}
 	return c.Usage, err
 }
 
@@ -306,10 +397,16 @@ func (l *Ledger) Reserve(r Request) (time.Duration, error) {
 	if n != 1 {
 		return 0, Conflict
 	}
+	if err = l.reserveExtras(tx, r, p, now); err != nil {
+		return 0, err
+	}
 	return time.Duration(remaining) * time.Millisecond, tx.Commit()
 }
 func (l *Ledger) Settle(r Request, duration time.Duration) error {
+	if r.Model == Flash {
+		return Invalid
+	}
 	elapsed := max(int64(1), duration.Milliseconds())
-	_, err := l.db.Exec("UPDATE attempts SET state='settled',duration_ms=? WHERE owner=? AND id=? AND state IN ('reserved','unknown')", elapsed, r.Owner, r.ID)
+	_, err := l.db.Exec("UPDATE attempts SET state='settled',duration_ms=? WHERE owner=? AND id=? AND model=? AND run=? AND state IN ('reserved','unknown')", elapsed, r.Owner, r.ID, r.Model, r.Run)
 	return err
 }

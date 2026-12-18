@@ -221,11 +221,13 @@ final class AssistantModel: ObservableObject {
                         let event = try JSONDecoder().decode(EventMessage.self, from: data)
                         guard self.epoch == expected else { return }
                         if event.event_seq <= self.cursor { continue }
-                        if let id = event.payload.chat_id {
+                        if let id = event.payload.chat_id,
+                           event.payload.needsRefresh(cachedVersion: self.chats.first { $0.id == id }?.version) {
                             let turn = try await api.get("v1/chats/" + id, as: ChatTurnRecord.self)
                             guard self.epoch == expected else { return }
                             self.merge(turn)
-                        } else if let id = event.payload.task_id {
+                        } else if let id = event.payload.task_id,
+                                  event.payload.needsRefresh(cachedVersion: self.tasks.first { $0.id == id }?.version) {
                             let record = try await api.get("v1/tasks/" + id, as: TaskRecord.self)
                             guard self.epoch == expected else { return }
                             self.merge(record)

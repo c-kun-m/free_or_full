@@ -17,24 +17,25 @@ struct ContentView: View {
             NavigationStack {
                 ScrollViewReader { proxy in
                     List {
-                        Section {
-                            Label(model.connection, systemImage: "desktopcomputer")
-                            if let issue = model.connectionIssue {
-                                Text(issue).font(.caption).foregroundStyle(.secondary)
-                                Button("重新连接") { Task { await model.reconnect() } }
-                            }
-                            if !model.isPaired {
-                                Text("配对电脑后，在这里输入文字或使用语音，与助手聊天。")
-                                Button("配对电脑") { showPairing = true }
-                            } else if model.isConnected && !model.agentConfigured {
-                                Text(model.chatModels == nil ? "电脑尚未启用助手模型，请在电脑上配置模型后重启服务。" : "请先在「设置」里选择对话模型。")
-                                    .font(.caption).foregroundStyle(.secondary)
-                            } else if let name = model.chatModel {
-                                Label(model.isDemo ? "离线模拟 · " + name : name, systemImage: "cpu")
-                                    .font(.caption).foregroundStyle(.secondary)
+                        if !model.isPaired {
+                            WelcomeSection { showPairing = true }
+                        } else {
+                            Section {
+                                Label(model.connection, systemImage: "desktopcomputer")
+                                if let issue = model.connectionIssue {
+                                    Text(issue).font(.caption).foregroundStyle(.secondary)
+                                    Button("重新连接") { Task { await model.reconnect() } }
+                                }
+                                if model.isConnected && !model.agentConfigured {
+                                    Text(model.chatModels == nil ? "电脑尚未启用助手模型，请在电脑上配置模型后重启服务。" : "请先在「设置」里选择对话模型。")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                } else if let name = model.chatModel {
+                                    Label(model.isDemo ? "离线模拟 · " + name : name, systemImage: "cpu")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }
                             }
                         }
-                        if model.visibleChats.isEmpty {
+                        if model.isConnected && model.agentConfigured && model.visibleChats.isEmpty {
                             Section {
                                 Text("有什么可以帮你？").font(.title3)
                                 Text(model.chatModels == nil ? "可以询问以前的记录，也可以让电脑里的 Codex 处理项目。" : "输入文字，或点击麦克风说话。你可以随时打断回答。")
@@ -63,11 +64,10 @@ struct ContentView: View {
                                 }
                             }.id(turn.id)
                         }
-                        Color.clear.frame(height: 1).listRowSeparator(.hidden).id("bottom")
                     }
                     .buttonStyle(.borderless)
-                    .onChange(of: model.visibleChats.last?.id) { _, _ in
-                        withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
+                    .onChange(of: model.visibleChats.last?.id) { _, id in
+                        if let id { withAnimation { proxy.scrollTo(id, anchor: .bottom) } }
                     }
                 }
                 .navigationTitle("助手")
@@ -207,4 +207,42 @@ struct ContentView: View {
         }.padding().background(.bar)
     }
 
+}
+
+private struct WelcomeSection: View {
+    let pair: () -> Void
+
+    var body: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 12) {
+                Image(systemName: "laptopcomputer.and.iphone")
+                    .font(.system(size: 38, weight: .medium)).foregroundStyle(.tint)
+                    .accessibilityHidden(true)
+                Text("先连接你的电脑").font(.title2.bold())
+                Text("启动电脑上的助手服务，准备好连接地址、证书指纹和一次性配对码。")
+                    .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Button(action: pair) {
+                    Text("配对电脑").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent).controlSize(.large)
+                .accessibilityIdentifier("startPairing")
+            }
+            .padding(.vertical, 12)
+        }
+        Section("配对后") {
+            feature("waveform", "文字和语音", "打字或点麦克风提问，随时打断回答。")
+            feature("books.vertical", "记忆由你确认", "查看整理草稿和来源，修改后再保存。")
+            feature("slider.horizontal.3", "控制后台用量", "按任务选择模型，设置上限或暂停。")
+        }
+    }
+
+    private func feature(_ icon: String, _ title: String, _ detail: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Image(systemName: icon).frame(width: 24).foregroundStyle(.tint).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.headline)
+                Text(detail).font(.subheadline).foregroundStyle(.secondary)
+            }
+        }.padding(.vertical, 6)
+    }
 }

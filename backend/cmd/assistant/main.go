@@ -21,12 +21,15 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"syscall"
 	"time"
 
+	"phoneassistant/internal/budget"
 	"phoneassistant/internal/gateway"
 	"phoneassistant/internal/harness"
 	"phoneassistant/internal/providers"
+	"phoneassistant/internal/research"
 	"phoneassistant/internal/scheduler"
 	"phoneassistant/internal/storage"
 )
@@ -87,14 +90,21 @@ func run() error {
 	google := flag.String("gemini", "", "Comma-separated chat models (GEMINI_API_KEY)")
 	deep := flag.String("deepseek", "", "Comma-separated chat models, e.g. deepseek-flash (DEEPSEEK_API_KEY)")
 	local := flag.String("ollama-local", "", "Local-only Ollama models for chat and analysis")
+	daily := flag.Int64("deepseek-daily-fen", 0, "CNY billing only: shared background daily cap in fen, also requires monthly cap")
+	monthly := flag.Int64("deepseek-monthly-fen", 0, "CNY billing only: shared background monthly cap in fen")
+	folder := flag.String("research-dir", "", "Dedicated public .md/.txt library for local research only")
 	flag.Parse()
+	limits := budget.HostLimits{DailyFen: *daily, MonthlyFen: *monthly, Library: *folder != ""}
+	if !limits.Valid() {
+		return errors.New("DeepSeek CNY caps require both day and month, each 211 to 100000000 fen")
+	}
 	var client *providers.Client
 	mode := "demo"
 	if flag.NArg() != 0 {
 		return errors.New("unexpected positional argument")
 	}
 	if *demo {
-		if *open != "" || *google != "" || *local != "" || *deep != "" {
+		if *open != "" || *google != "" || *local != "" || *deep != "" || limits.Library || limits.Paid() {
 			return errors.New("--demo cannot be combined with live models")
 		}
 	} else {
@@ -104,6 +114,18 @@ func run() error {
 		if err != nil {
 			return err
 		}
+	}
+	if limits.Paid() && !slices.Contains(client.Models(), budget.Flash) {
+		return errors.New("background CNY limits require --deepseek deepseek-flash")
+	}
+	var lib scheduler.Library
+	if limits.Library {
+		directory, err := research.New(*folder)
+		if err != nil {
+			return errors.New("unavailable or unsafe research directory")
+		}
+		defer directory.Close()
+		lib = directory
 	}
 	if *dir == "" {
 		*dir = filepath.Join(".local", "go-"+mode)
@@ -134,7 +156,7 @@ func run() error {
 		jobs, err = scheduler.New(db.DB)
 	} else {
 		rt = harness.NewLive(db, client, client.Models())
-		jobs, err = scheduler.NewLocal(db.DB, client, client.Background())
+		jobs, err = scheduler.NewConfigured(db.DB, client, client.Background(), limits, lib)
 	}
 	defer rt.Close()
 	if err != nil {
@@ -153,6 +175,9 @@ func run() error {
 		fmt.Println("Phone Assistant · OFFLINE DEMO · no external actions")
 	} else {
 		fmt.Println("Phone Assistant · LIVE · configured cloud chat may incur API charges")
+		if limits.Paid() {
+			fmt.Printf("DeepSeek Flash background available by device opt-in (CNY), shared caps %d fen/day and %d fen/month\n", *daily, *monthly)
+		}
 	}
 	fmt.Println("Pairing code (one use, 5 minutes):", code)
 	fmt.Printf("TLS certificate SHA-256: %x\n", sha256.Sum256(cert.Certificate[0]))

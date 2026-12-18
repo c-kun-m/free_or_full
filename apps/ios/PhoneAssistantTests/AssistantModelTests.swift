@@ -56,6 +56,25 @@ final class AssistantModelTests: XCTestCase {
         try await model.synchronize()
         return (model, file)
     }
+    func testEventsSkipOnlyVersionsAlreadyInCache() throws {
+        let event = try JSONDecoder().decode(EventPayload.self, from: Data(#"{"chat_id":"a","version":2}"#.utf8))
+        XCTAssertTrue(event.needsRefresh(cachedVersion: nil))
+        XCTAssertTrue(event.needsRefresh(cachedVersion: 1))
+        XCTAssertFalse(event.needsRefresh(cachedVersion: 2))
+        XCTAssertFalse(event.needsRefresh(cachedVersion: 3))
+        let legacy = try JSONDecoder().decode(EventPayload.self, from: Data(#"{"task_id":"a"}"#.utf8))
+        XCTAssertTrue(legacy.needsRefresh(cachedVersion: 3))
+    }
+
+    func testLocalOnlyMemoryFlagSurvivesOfflineSnapshot() async throws {
+        let transport = TestTransport()
+        let (model, file) = try await makeModel(transport)
+        let json = #"{"id":"first","category":"research","text":"本地参考","state":"confirmed","updated_at":"2026-12-18","version":2,"run_id":"job","local_only":true}"#
+        let entry = try JSONDecoder().decode(MemoryEntry.self, from: Data(json.utf8))
+        model.keepMemory([entry], generation: model.connectionGeneration)
+        XCTAssertEqual(LocalSnapshot.load(from: file)?.offlineMemory?.first?.local_only, true)
+    }
+
     func testLiveModelRequiresSelectionAndPinsUncertainMessageAcrossRestart() async throws {
         let transport = TestTransport()
         await transport.liveModels()

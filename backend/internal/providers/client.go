@@ -93,6 +93,9 @@ var upstream = &harness.Fault{Code: 502, Message: "模型连接或响应异常�
 var incomplete = &harness.Fault{Code: 502, Message: "模型未完整返回回答，已停止且未自动重试"}
 
 func (c *Client) post(ctx context.Context, endpoint string, body any) (io.ReadCloser, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	data, err := json.Marshal(body)
 	if err != nil {
 		return nil, upstream
@@ -114,19 +117,21 @@ func (c *Client) post(ctx context.Context, endpoint string, body any) (io.ReadCl
 		return nil, upstream
 	}
 	res, err := c.http.Do(req)
-	if ctx.Err() != nil {
-		if res != nil {
-			res.Body.Close()
-		}
-		return nil, ctx.Err()
-	}
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		return nil, upstream
 	}
+	// Let metered callers verify a fully buffered receipt even on concurrent
+	// cancellation. The request context still aborts outstanding I/O.
 	if res.StatusCode == 200 {
 		return res.Body, nil
 	}
 	res.Body.Close()
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	switch res.StatusCode {
 	case 401, 403:
 		return nil, &harness.Fault{Code: 502, Message: "模型授权失败，请在电脑上检查凭证和模型权限"}
@@ -198,6 +203,9 @@ func (c *Client) Generate(ctx context.Context, in harness.Input, emit func(strin
 		return empty, err
 	}
 	defer res.Close()
+	if err := ctx.Err(); err != nil {
+		return empty, err
+	}
 	err = readStream(res, kind, emit)
 	if ctx.Err() != nil {
 		return empty, ctx.Err()

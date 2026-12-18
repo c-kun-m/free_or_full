@@ -54,6 +54,37 @@ private actor SettingsTransport: CompanionTransport {
 
 @MainActor
 final class AnalysisSettingsTests: XCTestCase {
+    func testCloudBudgetRequiresConsentAndNeverUploadsLocalLibrary() async throws {
+        let price = FlashPrice(id: "current", model: AnalysisPolicy.flash, currency: "CNY",
+            valid_until: "2027-01-18", active: true, reserve_micro: 2105344, input_per_million: 2, output_per_million: 8)
+        let host = HostBudget(daily_fen: 500, monthly_fen: 2000, library: true)
+        let api = SettingsTransport()
+        var p = await api.policy
+        p.model_limits[AnalysisPolicy.flash] = 2
+        XCTAssertFalse(p.visibleModels.contains(AnalysisPolicy.flash))
+        p.routes["memory"]?.model = AnalysisPolicy.flash
+        XCTAssertNotNil(p.budgetProblem(host: host, price: price))
+        p.price_id = price.id
+        p.daily_fen = 210
+        p.monthly_fen = 2000
+        XCTAssertNotNil(p.budgetProblem(host: host, price: price))
+        p.daily_fen = 211
+        XCTAssertNil(p.budgetProblem(host: host, price: price))
+        p.dream_enabled = true
+        p.collect_chats = true
+        XCTAssertNotNil(p.budgetProblem(host: host, price: price))
+        p.cloud_chats = true
+        XCTAssertNil(p.budgetProblem(host: host, price: price))
+        p.routes["research"]?.model = AnalysisPolicy.flash
+        p.library_daily = 1
+        XCTAssertNotNil(p.budgetProblem(host: host, price: price))
+        p.disableCloud()
+        XCTAssertTrue(p.cloudCategories.isEmpty)
+        XCTAssertNil(p.price_id)
+        XCTAssertNil(p.cloud_chats)
+        XCTAssertEqual(p.routes["memory"]?.limit, 0)
+    }
+
     func testDraftValidationPauseAndConflict() async throws {
         let api = SettingsTransport()
         let settings = AnalysisSettings(api: api, demo: false)

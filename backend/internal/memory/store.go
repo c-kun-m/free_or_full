@@ -16,17 +16,18 @@ import (
 
 var Invalid = errors.New("invalid memory input")
 var Conflict = errors.New("memory changed")
-var credential = regexp.MustCompile(`(?i)(sk-[a-z0-9_-]{12,}|bearer\s+[a-z0-9._-]{10,}|-----BEGIN .{0,24}PRIVATE KEY-----)`)
+var credential = regexp.MustCompile(`(?i)((?:^|[^a-z0-9_])sk-[a-z0-9_-]{12,}|bearer\s+[a-z0-9._-]{10,}|-----BEGIN .{0,24}PRIVATE KEY-----)`)
 
 type Store struct{ DB *sql.DB }
 type Entry struct {
-	ID       string `json:"id"`
-	Category string `json:"category"`
-	Text     string `json:"text"`
-	State    string `json:"state"`
-	Version  int    `json:"version"`
-	Updated  string `json:"updated_at"`
-	Run      string `json:"run_id,omitempty"`
+	ID        string `json:"id"`
+	Category  string `json:"category"`
+	Text      string `json:"text"`
+	State     string `json:"state"`
+	Version   int    `json:"version"`
+	Updated   string `json:"updated_at"`
+	Run       string `json:"run_id,omitempty"`
+	LocalOnly bool   `json:"local_only,omitempty"`
 }
 type Edit struct {
 	Text    string `json:"text"`
@@ -52,12 +53,7 @@ func Open(db *sql.DB) (*Store, error) {
     CREATE TABLE IF NOT EXISTS memories(
         id TEXT PRIMARY KEY,owner TEXT NOT NULL REFERENCES devices(id), category TEXT NOT NULL,
         body TEXT NOT NULL,state TEXT NOT NULL,version INTEGER NOT NULL,updated TEXT NOT NULL,
-        run TEXT UNIQUE);
-    CREATE INDEX IF NOT EXISTS memory_recent ON memories(owner,updated DESC);
-    CREATE TABLE IF NOT EXISTS memory_terms(
-        term TEXT NOT NULL,id TEXT NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
-        PRIMARY KEY(term,id));
-    CREATE INDEX IF NOT EXISTS memory_postings ON memory_terms(id);
+        run TEXT UNIQUE,local_only INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS dream_sources(
         id TEXT PRIMARY KEY,owner TEXT NOT NULL REFERENCES devices(id), category TEXT NOT NULL,
         body TEXT NOT NULL DEFAULT '', chat TEXT UNIQUE REFERENCES records(id) ON DELETE CASCADE,
@@ -69,7 +65,72 @@ func Open(db *sql.DB) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err = initIndex(db); err != nil {
+		return nil, err
+	}
 	return &Store{db}, nil
+}
+
+// Partition postings by device so a rare query doesn't visit every memory, or
+// every other device's matches. Keep the old index intact if migration fails.
+func initIndex(db *sql.DB) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var hasScope bool
+	if err = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('memories') WHERE name='local_only')").Scan(&hasScope); err != nil {
+		return err
+	}
+	if !hasScope {
+		// Pre-library versions never created a library-derived memory.
+		if _, err = tx.Exec("ALTER TABLE memories ADD COLUMN local_only INTEGER NOT NULL DEFAULT 0"); err != nil {
+			return err
+		}
+	}
+	var legacy bool
+	if err = tx.QueryRow(`SELECT count(*)>0 AND count(*) FILTER(WHERE name='owner')=0 FROM pragma_table_info('memory_terms')`).Scan(&legacy); err != nil {
+		return err
+	}
+	if legacy {
+		if _, err = tx.Exec("ALTER TABLE memory_terms RENAME TO memory_terms_legacy"); err != nil {
+			return err
+		}
+	}
+	// Scanning the ascending index backwards orders both updated and rowid
+	// descending, including multiple writes in the same millisecond.
+	if _, err = tx.Exec(`
+	    DROP INDEX IF EXISTS memory_recent;
+	    CREATE INDEX IF NOT EXISTS memory_chronology ON memories(owner,updated);
+	    CREATE TABLE IF NOT EXISTS memory_terms(
+	        owner TEXT NOT NULL DEFAULT '', term TEXT NOT NULL,
+	        id TEXT NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
+	        PRIMARY KEY(owner,term,id)) WITHOUT ROWID;`); err != nil {
+		return err
+	}
+	if legacy {
+		if _, err = tx.Exec(`INSERT INTO memory_terms(owner,term,id)
+		    SELECT m.owner,t.term,t.id FROM memory_terms_legacy t JOIN memories m ON t.id=m.id
+		    WHERE m.state='confirmed';
+		    DROP TABLE memory_terms_legacy;`); err != nil {
+			return err
+		}
+	}
+	// Previous applications only provide (term,id). Fill in the partition
+	// from the parent in the same statement so a rollback can still save.
+	if _, err = tx.Exec(`
+	    CREATE INDEX IF NOT EXISTS memory_postings ON memory_terms(id);
+	    CREATE TRIGGER IF NOT EXISTS memory_terms_fill_owner AFTER INSERT ON memory_terms
+	    WHEN NEW.owner=''
+	    BEGIN
+	        UPDATE memory_terms SET owner=(
+	            SELECT owner FROM memories WHERE id=NEW.id AND state='confirmed')
+	        WHERE owner='' AND term=NEW.term AND id=NEW.id;
+	    END;`); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // An eligible chat is tracked by reference from acceptance through success.
@@ -156,17 +217,10 @@ func index(tx *sql.Tx, e Entry) error {
 	if _, err := tx.Exec("DELETE FROM memory_terms WHERE id=?", e.ID); err != nil {
 		return err
 	}
-	stmt, err := tx.Prepare("INSERT INTO memory_terms(term,id) VALUES(?,?)")
-	if err != nil {
-		return err
-	}
-	defer stmt.Close()
-	for _, term := range terms(e.Text, 512) {
-		if _, err = stmt.Exec(term, e.ID); err != nil {
-			return err
-		}
-	}
-	return nil
+	keys, _ := json.Marshal(terms(e.Text, 512))
+	_, err := tx.Exec(`INSERT INTO memory_terms(owner,term,id)
+	    SELECT m.owner,word.value,m.id FROM memories m CROSS JOIN json_each(?) word WHERE m.id=?`, string(keys), e.ID)
+	return err
 }
 
 // Save is reserved for an explicit user action. Generated candidates use Draft.
@@ -190,7 +244,7 @@ func (s *Store) Save(owner, id string, x Edit) (Entry, error) {
 		_, err = tx.Exec("INSERT INTO memories(id,owner,category,body,state,version,updated) VALUES(?,?,?,?,?,?,?)", e.ID, owner, e.Category, body, e.State, e.Version, e.Updated)
 	} else {
 		var version int
-		err = tx.QueryRow("SELECT category,version,COALESCE(run,'') FROM memories WHERE id=? AND owner=?", id, owner).Scan(&e.Category, &version, &e.Run)
+		err = tx.QueryRow("SELECT category,version,COALESCE(run,''),local_only FROM memories WHERE id=? AND owner=?", id, owner).Scan(&e.Category, &version, &e.Run, &e.LocalOnly)
 		if err != nil {
 			return e, err
 		}
@@ -208,12 +262,12 @@ func (s *Store) Save(owner, id string, x Edit) (Entry, error) {
 	return e, tx.Commit()
 }
 
-func Draft(tx *sql.Tx, owner, run, category, text string) error {
+func Draft(tx *sql.Tx, owner, run, category, text string, localOnly bool) error {
 	body, err := clean(text, 8000)
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec("INSERT INTO memories(id,owner,category,body,state,version,updated,run) VALUES(?,?,?,?,'pending',1,?,?)", storage.ID(), owner, category, body, storage.Now(), run)
+	_, err = tx.Exec("INSERT INTO memories(id,owner,category,body,state,version,updated,run,local_only) VALUES(?,?,?,?,'pending',1,?,?,?)", storage.ID(), owner, category, body, storage.Now(), run, localOnly)
 	return err
 }
 
@@ -221,16 +275,26 @@ func (s *Store) List(owner, q string) ([]Entry, error) {
 	if len(q) > 512 {
 		return nil, Invalid
 	}
-	rows, err := s.DB.Query(`SELECT id,category,body,state,version,updated,COALESCE(run,'') FROM memories
-      WHERE owner=? AND instr(lower(body),lower(?))>0 ORDER BY updated DESC,rowid DESC LIMIT 100`, owner, strings.TrimSpace(q))
+	q = strings.TrimSpace(q)
+	query := `SELECT id,category,body,state,version,updated,COALESCE(run,''),local_only FROM memories WHERE owner=?`
+	args := []any{owner}
+	if q != "" {
+		if strings.ToLower(q) == strings.ToUpper(q) {
+			query += " AND instr(body,?)>0"
+		} else {
+			query += " AND instr(lower(body),lower(?))>0"
+		}
+		args = append(args, q)
+	}
+	rows, err := s.DB.Query(query+" ORDER BY updated DESC,rowid DESC LIMIT 100", args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	out := []Entry{}
+	out := make([]Entry, 0, 100)
 	for rows.Next() {
 		var e Entry
-		if err = rows.Scan(&e.ID, &e.Category, &e.Text, &e.State, &e.Version, &e.Updated, &e.Run); err != nil {
+		if err = rows.Scan(&e.ID, &e.Category, &e.Text, &e.State, &e.Version, &e.Updated, &e.Run, &e.LocalOnly); err != nil {
 			return nil, err
 		}
 		out = append(out, e)
@@ -238,16 +302,44 @@ func (s *Store) List(owner, q string) ([]Entry, error) {
 	return out, rows.Err()
 }
 
+// Recall is safe for external or unknown destinations. Confirming or editing
+// a library-derived note never expands where it may be sent.
 func Recall(db *sql.DB, owner, query string) ([]string, error) {
+	return recall(db, owner, query, false)
+}
+
+func RecallLocal(db *sql.DB, owner, query string) ([]string, error) {
+	return recall(db, owner, query, true)
+}
+
+func recall(db *sql.DB, owner, query string, local bool) ([]string, error) {
+	query = strings.TrimSpace(query)
 	tokens := terms(query, 64)
 	out := []string{}
+	var rows *sql.Rows
+	var err error
 	if len(tokens) == 0 {
-		return out, nil
+		// A single Chinese character has no bigram. Match a literal keyword
+		// without indexing every individual character in all documents.
+		word := strings.TrimFunc(query, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsPunct(r) })
+		r, n := utf8.DecodeRuneInString(word)
+		if n != len(word) || !unicode.Is(unicode.Han, r) {
+			return out, nil
+		}
+		tokens = []string{word}
+		rows, err = db.Query(`SELECT body FROM memories
+		    WHERE owner=? AND state='confirmed' AND (local_only=0 OR ?) AND instr(body,?)>0
+		    ORDER BY updated DESC,rowid DESC LIMIT 4`, owner, local, word)
+	} else {
+		keys, _ := json.Marshal(tokens)
+		rows, err = db.Query(`WITH hits AS (
+          SELECT id,count(*) AS score FROM memory_terms
+          WHERE owner=?1 AND term IN (SELECT value FROM json_each(?2)) GROUP BY id
+        )
+        SELECT m.body FROM hits CROSS JOIN memories m ON m.id=hits.id
+        WHERE m.owner=?1 AND m.state='confirmed' AND (m.local_only=0 OR ?3)
+        ORDER BY hits.score DESC,m.updated DESC,m.rowid DESC LIMIT 4`, owner, string(keys), local)
 	}
-	keys, _ := json.Marshal(tokens)
-	rows, err := db.Query(`SELECT m.body FROM memory_terms t JOIN memories m ON m.id=t.id
-        WHERE m.owner=? AND m.state='confirmed' AND t.term IN (SELECT value FROM json_each(?))
-        GROUP BY m.id ORDER BY count(*) DESC,m.updated DESC,m.rowid DESC LIMIT 4`, owner, string(keys))
 	if err != nil {
 		return nil, err
 	}
@@ -257,8 +349,34 @@ func Recall(db *sql.DB, owner, query string) ([]string, error) {
 		if err = rows.Scan(&body); err != nil {
 			return nil, err
 		}
-		runes := []rune(body)
-		out = append(out, string(runes[:min(300, len(runes))]))
+		out = append(out, excerpt(body, query, tokens))
 	}
 	return out, rows.Err()
+}
+
+// Center a long excerpt on the phrase or a matched query term, including
+// hits beyond character 300. Count Unicode characters, not UTF-8 bytes.
+func excerpt(body, query string, tokens []string) string {
+	const limit = 300
+	if len(body) <= limit || utf8.RuneCountInString(body) <= limit {
+		return body
+	}
+	full := []rune(body)
+	folded := strings.ToLower(body)
+	needle := strings.ToLower(query)
+	pos := strings.Index(folded, needle)
+	if pos < 0 || utf8.RuneCountInString(needle) > limit {
+		for _, term := range tokens {
+			if i := strings.Index(folded, term); i >= 0 {
+				needle, pos = term, i
+				break
+			}
+		}
+	}
+	start := 0
+	if pos >= 0 {
+		before := (limit - utf8.RuneCountInString(needle)) / 2
+		start = min(len(full)-limit, max(0, utf8.RuneCountInString(folded[:pos])-before))
+	}
+	return string(full[start : start+limit])
 }

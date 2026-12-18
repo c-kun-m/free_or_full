@@ -58,13 +58,13 @@ private struct ConnectedSettings: View {
             } else if let saved = settings.saved, let draft = Binding($settings.draft) {
                 usage(saved)
                 analysis
-                PolicyEditor(draft: draft, choose: settings.select)
+                PolicyEditor(draft: draft, host: settings.host, price: settings.price, choose: settings.select)
                 Section {
-                    if let problem = draft.wrappedValue.problem {
+                    if let problem = settings.validation {
                         Text(problem).foregroundStyle(.red)
                     }
                     Button(settings.dirty ? "保存后台设置" : "后台设置已保存") { confirmSave = true }
-                        .disabled(!settings.dirty || draft.wrappedValue.problem != nil)
+                        .disabled(!settings.dirty || settings.validation != nil)
                     if settings.dirty {
                         Button("撤销修改", role: .cancel) { settings.draft = saved }
                     }
@@ -92,7 +92,7 @@ private struct ConnectedSettings: View {
         .alert("保存后台设置？", isPresented: $confirmSave) {
             Button("保存") { Task { await settings.save() } }
             Button("取消", role: .cancel) {}
-        } message: { Text("新额度会立即生效，正在运行的分析将停止。已用次数会保留。") }
+        } message: { Text(settings.draft?.confirmation ?? "新设置立即生效。") }
         .alert("使用云端 API 对话？", isPresented: Binding(get: { proposedModel != nil }, set: { if !$0 { proposedModel = nil } }),
                presenting: proposedModel) { name in
             Button("允许并切换") { model.chooseChatModel(name) }
@@ -157,6 +157,7 @@ private struct ConnectedSettings: View {
                 LabeledContent("Dreaming · 北京时间", value: saved.dream_at ?? "02:00")
             }
             if let counts = settings.usage {
+                BudgetUsage(usage: counts, policy: saved)
                 meter("今日", used: counts.today, limit: saved.daily)
                 meter("本周", used: counts.week, limit: saved.weekly)
                 LabeledContent("占用时长", value: "\(Int(ceil(Double(counts.used_or_reserved_ms) / 1000))) / \(saved.daily_seconds) 秒")
@@ -203,16 +204,21 @@ private struct ConnectedSettings: View {
                     Button("停止当前分析", role: .destructive) { Task { await settings.stop() } }
                 }
             }
-            Button(demo ? "模拟一次分析" : "在电脑上分析一次") { Task { await settings.start() } }
+            if settings.saved?.routes[settings.category]?.model == AnalysisPolicy.flash {
+                Label("将发送到 DeepSeek 并计入后台额度", systemImage: "cloud").foregroundStyle(.orange)
+            }
+            Button(demo ? "模拟一次分析" : "按当前配置分析一次") { Task { await settings.start() } }
                 .disabled(!settings.canRun)
         } header: { Text(demo ? "限额演示" : "单次分析") } footer: {
-            Text(demo ? "先在下方选择预设并保存。每次用模拟数据测试一次请求。" : "只使用你在这里输入的内容，笔记和草稿保存在配对电脑上。不会自动执行或上网搜索。")
+            Text(demo ? "先在下方选择预设并保存。每次用模拟数据测试一次请求。" : "按已保存的类别和模型处理，云端类别可能产生费用。笔记和结果保存在电脑上。")
         }
     }
 }
 
 private struct PolicyEditor: View {
     @Binding var draft: AnalysisPolicy
+    let host: HostBudget?
+    let price: FlashPrice?
     let choose: (String) -> Void
 
     var body: some View {
@@ -234,6 +240,8 @@ private struct PolicyEditor: View {
                     if !enabled && draft.dream_at != nil {
                         draft.dream_enabled = false
                         draft.collect_chats = false
+                        draft.disableCloud()
+                        if draft.library_daily != nil { draft.library_daily = 0 }
                     }
                 }
             if draft.enabled {
@@ -246,12 +254,13 @@ private struct PolicyEditor: View {
         } header: { Text("编辑后台设置") } footer: { Text("修改预设和上限后，请在底部保存。暂停不会重置用量。") }
         if draft.enabled {
             if draft.dream_at != nil { DreamScheduleEditor(policy: $draft) }
+            BackgroundBudget(draft: $draft, host: host, price: price)
             ForEach(AnalysisPolicy.categories, id: \.self) { key in
                 if let current = draft.routes[key] {
                     let route = Binding(get: { draft.routes[key] ?? current }, set: { draft.routes[key] = $0 })
                     Section(AnalysisPolicy.names[key] ?? key) {
                         Picker("分析模型", selection: route.model) {
-                            ForEach(draft.model_limits.keys.sorted(), id: \.self) { name in
+                            ForEach(draft.visibleModels, id: \.self) { name in
                                 Text(name == "builtin/extractive" ? "本地文本摘录" : name).tag(name)
                             }
                         }
@@ -260,7 +269,7 @@ private struct PolicyEditor: View {
                 }
             }
             Section("各模型每日上限") {
-                ForEach(draft.model_limits.keys.sorted(), id: \.self) { key in
+                ForEach(draft.visibleModels, id: \.self) { key in
                     number(key, Binding(get: { draft.model_limits[key] ?? 0 }, set: { draft.model_limits[key] = $0 }))
                 }
             }

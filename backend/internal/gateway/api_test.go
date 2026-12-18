@@ -22,6 +22,55 @@ type client struct {
 	token string
 }
 
+func TestStreamingCannotStarveCancelOrPause(t *testing.T) {
+	c, code, stop := service(t, filepath.Join(t.TempDir(), "rate.sqlite"))
+	defer stop()
+	c.pair(code)
+	var turn storage.Record
+	c.call("POST", "/v1/chats", storage.Command{RequestID: "held", Prompt: "hold"}, 202, &turn)
+	path := "/v1/chats/" + turn.ID
+	// A minute of live updates, a reconnect burst, and even a client
+	// exhausting both data channels still leave an independent stop path.
+	for range 1200 {
+		c.call("GET", path, nil, 200, nil)
+	}
+	c.call("GET", path, nil, 429, nil)
+	for range 239 {
+		c.call("GET", "/v1/info", nil, 200, nil)
+	}
+	c.call("GET", "/v1/info", nil, 429, nil)
+	c.call("POST", path+"/cancel", nil, 200, &turn)
+	if turn.Status != "cancelled" {
+		t.Fatal(turn.Status)
+	}
+	c.call("POST", "/v2/background/pause", map[string]int{"version": 0}, 200, nil)
+	for range 118 {
+		c.call("POST", path+"/cancel", nil, 200, nil)
+	}
+	c.call("POST", path+"/cancel", nil, 429, nil)
+	c.api.limits.Lock()
+	c.api.reset = time.Time{}
+	c.api.limits.Unlock()
+	c.call("GET", path, nil, 200, nil)
+	c.call("GET", "/v1/info", nil, 200, nil)
+	c.call("POST", path+"/cancel", nil, 200, nil)
+}
+
+func TestUnknownDevicesDoNotReceiveStreamingAllowance(t *testing.T) {
+	c, _, stop := service(t, filepath.Join(t.TempDir(), "unauthorized.sqlite"))
+	defer stop()
+	c.token = "not-a-paired-device"
+	for range 240 {
+		c.call("GET", "/v1/chats/invalid", nil, 401, nil)
+	}
+	c.call("GET", "/v1/chats/invalid", nil, 429, nil)
+	// A separate, small public pool protects pairing.
+	for range 5 {
+		c.call("POST", "/v1/pairings/claim", map[string]string{}, 400, nil)
+	}
+	c.call("POST", "/v1/pairings/claim", map[string]string{}, 429, nil)
+}
+
 func service(t *testing.T, path string) (*client, string, func()) {
 	t.Helper()
 	db, err := storage.Open(path)

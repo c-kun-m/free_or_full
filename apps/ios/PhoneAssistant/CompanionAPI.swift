@@ -5,8 +5,12 @@ import CryptoKit
 enum ClientError: LocalizedError {
     case message(String)
     case http(Int, String)
+    case certificateMismatch
     var errorDescription: String? {
-        switch self { case .message(let text), .http(_, let text): return text }
+        switch self {
+        case .message(let text), .http(_, let text): return text
+        case .certificateMismatch: return "电脑证书与配对指纹不一致，连接已阻止。请在电脑上核对证书指纹和地址。"
+        }
     }
     var requiresPairing: Bool { if case .http(401, _) = self { return true }; return false }
     var rejectedSubmission: Bool {
@@ -26,6 +30,9 @@ protocol CompanionTransport: Sendable {
 final class PinnedTrust: NSObject, URLSessionDelegate, @unchecked Sendable {
     private let fingerprint: String
     private let host: String
+    private let lock = NSLock()
+    private var mismatched = false
+    var rejectedPin: Bool { lock.withLock { mismatched } }
     init(fingerprint: String, host: String) {
         self.fingerprint = fingerprint
         self.host = host
@@ -42,6 +49,7 @@ final class PinnedTrust: NSObject, URLSessionDelegate, @unchecked Sendable {
         }
         let der = SecCertificateCopyData(leaf) as Data
         let actual = SHA256.hash(data: der).map { String(format: "%02x", $0) }.joined()
+        lock.withLock { mismatched = actual != fingerprint }
         // Trust only the exact certificate manually paired from the desktop.
         guard actual == fingerprint else {
             completionHandler(.cancelAuthenticationChallenge, nil)
@@ -55,6 +63,7 @@ actor CompanionAPI: CompanionTransport {
     private let base: URL
     private let token: String
     private let session: URLSession
+    private let trust: PinnedTrust
     init(config: ConnectionConfig) throws {
         guard let components = URLComponents(string: config.address.trimmingCharacters(in: .whitespacesAndNewlines)),
               components.scheme == "https", let host = components.host, !host.isEmpty,
@@ -74,7 +83,8 @@ actor CompanionAPI: CompanionTransport {
         token = config.token
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 20
-        session = URLSession(configuration: configuration, delegate: PinnedTrust(fingerprint: fingerprint, host: host), delegateQueue: nil)
+        trust = PinnedTrust(fingerprint: fingerprint, host: host)
+        session = URLSession(configuration: configuration, delegate: trust, delegateQueue: nil)
     }
     private func request(_ path: String) -> URLRequest {
         var request = URLRequest(url: base.appendingPathComponent(path))
@@ -82,7 +92,18 @@ actor CompanionAPI: CompanionTransport {
         return request
     }
     private func decode<T: Decodable & Sendable>(_ request: URLRequest, as: T.Type) async throws -> T {
-        let (data, response) = try await session.data(for: request)
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch {
+            // URLSession surfaces a rejected server-trust challenge as a
+            // cancellation on some iOS versions. Preserve real task cancellation.
+            if !Task.isCancelled && trust.rejectedPin && (error is CancellationError || error is URLError) {
+                throw ClientError.certificateMismatch
+            }
+            throw error
+        }
         guard let http = response as? HTTPURLResponse else { throw ClientError.message("电脑返回了无效响应。") }
         guard (200..<300).contains(http.statusCode) else {
             let error = (try? JSONSerialization.jsonObject(with: data)) as? [String: String]

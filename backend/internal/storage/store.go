@@ -31,9 +31,14 @@ type notification struct {
 
 // A short coalescing window keeps bursts of partial model output from
 // waking every socket for every token. The durable log remains authoritative.
-func (s *Store) notify() {
+func (s *Store) notify(expected <-chan struct{}) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if expected == s.changed {
+		s.publishLocked()
+	}
+}
+func (s *Store) publishLocked() {
 	close(s.changed)
 	s.changed = make(chan struct{})
 	s.pending = false
@@ -234,9 +239,14 @@ func (s *Store) Save(r *Record, digest []byte) error {
 	if len(s.tail) > 128 {
 		s.tail = s.tail[1:]
 	}
-	if !s.pending {
+	if next.Version == 1 {
+		// A new turn can wake listeners now. If this overtakes the pending
+		// coalescing timer it also publishes all earlier committed versions.
+		s.publishLocked()
+	} else if !s.pending {
 		s.pending = true
-		time.AfterFunc(12*time.Millisecond, s.notify)
+		expected := s.changed
+		time.AfterFunc(12*time.Millisecond, func() { s.notify(expected) })
 	}
 	return nil
 }

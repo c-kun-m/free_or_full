@@ -47,6 +47,58 @@ func TestMemoryReviewAndOptInRecall(t *testing.T) {
 	c.call("POST", "/v1/chats", storage.Command{RequestID: "x", ModelID: "openai/chat", Prompt: "q", UseMemory: true, Temporary: true}, 400, nil)
 }
 
+func TestLocalMemoryNeverReachesCloudChat(t *testing.T) {
+	c, model, stop := live(t, filepath.Join(t.TempDir(), "scope.sqlite"), []string{"ollama/local"})
+	defer stop()
+	var owner string
+	if err := c.api.db.DB.QueryRow("SELECT id FROM devices").Scan(&owner); err != nil {
+		t.Fatal(err)
+	}
+	var ordinary memory.Entry
+	c.call("POST", "/v2/memories", memory.Edit{Text: "红茶偏好"}, 200, &ordinary)
+	tx, err := c.api.db.DB.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	// A local block of four results cannot consume all cloud ranking slots.
+	for range 4 {
+		if err = memory.Draft(tx, owner, storage.ID(), "research", "红茶参考资料", true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	var entries []memory.Entry
+	c.call("GET", "/v2/memories", nil, 200, &entries)
+	if len(entries) != 5 {
+		t.Fatal(entries)
+	}
+	for _, e := range entries {
+		if e.ID == ordinary.ID {
+			continue
+		}
+		if !e.LocalOnly {
+			t.Fatal(e)
+		}
+		c.call("PUT", "/v2/memories/"+e.ID, memory.Edit{Version: e.Version, Text: e.Text}, 200, nil)
+	}
+	for _, q := range []string{"红茶", "茶？"} {
+		for _, id := range []string{"ollama/local", "openai/chat", "gemini/chat"} {
+			c.chat(storage.Command{RequestID: storage.ID(), ModelID: id, Prompt: q, UseMemory: true})
+			in := <-model
+			if id == "ollama/local" {
+				if !strings.Contains(in.Prompt, "参考资料") {
+					t.Fatal("local snippet missing")
+				}
+			} else if strings.Contains(in.Prompt, "参考资料") || !strings.Contains(in.Prompt, ordinary.Text) {
+				t.Fatal("incorrect cloud filtering", in)
+			}
+		}
+	}
+}
+
 func TestOnlyAuthorizedNewChatsBecomeSources(t *testing.T) {
 	c, model, stop := live(t, filepath.Join(t.TempDir(), "mem.sqlite"), []string{scheduler.Extractive})
 	defer stop()

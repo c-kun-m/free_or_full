@@ -21,6 +21,11 @@ struct AnalysisPolicy: Codable, Equatable, Sendable {
     var dream_enabled: Bool? = nil
     var dream_at: String? = nil
     var collect_chats: Bool? = nil
+    var price_id: String? = nil
+    var daily_fen: Int? = nil
+    var monthly_fen: Int? = nil
+    var cloud_chats: Bool? = nil
+    var library_daily: Int? = nil
 
     var problem: String? {
         guard (0...10000).contains(daily), (0...70000).contains(weekly),
@@ -46,6 +51,15 @@ struct AnalysisPolicy: Codable, Equatable, Sendable {
         for (key, route) in routes where copy.model_limits[route.model] != nil {
             copy.routes[key]?.model = route.model
         }
+        if copy.enabled {
+            copy.price_id = price_id
+            copy.daily_fen = daily_fen
+            copy.monthly_fen = monthly_fen
+            copy.cloud_chats = cloud_chats
+            copy.library_daily = library_daily
+        } else {
+            copy.disableCloud()
+        }
         return copy
     }
 }
@@ -53,6 +67,8 @@ struct AnalysisPolicy: Codable, Equatable, Sendable {
 struct AnalysisUsage: Decodable, Sendable {
     let today, week, held_today, unknown_today, used_or_reserved_ms: Int
     let day_resets, week_resets: String
+    let today_micro, month_micro, held_micro, unknown_micro: Int?
+    let month_input, month_output, library_today: Int?
 }
 
 struct AnalysisRun: Decodable, Sendable {
@@ -62,16 +78,26 @@ struct AnalysisRun: Decodable, Sendable {
     var active: Bool { ["running", "cancel_requested"].contains(status) }
     var label: String {
         if let reason {
-            return ["daily": "今日额度已用完", "weekly": "本周额度已用完", "category": "此类任务今日额度已用完",
+            return ["cost_daily": "本设备今日可用金额不足", "cost_monthly": "本设备本月可用金额不足",
+                    "host_daily": "电脑共享日额度不足", "host_monthly": "电脑共享月额度不足",
+                    "price_expired": "电脑计价表已失效，未调用云端", "cost_unknown": "用量未确认，已保留预留金额，未自动重试",
+                    "private_input": "含疑似凭证，已阻止发送", "input_size": "内容过长，未提交计费请求",
+                    "library_daily": "资料库今日检索次数已用完", "library_error": "资料库不可用，未继续分析",
+                    "daily": "今日额度已用完", "weekly": "本周额度已用完", "category": "此类任务今日额度已用完",
                     "model": "此模型今日额度已用完", "per_run": "达到单次上限", "time": "已达到时长上限",
-                    "invalid_draft": "草稿不符合保存要求，请检查来源。", "disabled": "后台分析已关闭或暂停", "execution_error": "分析失败，请检查电脑上的本地模型。"][reason] ?? reason
+                    "invalid_draft": "草稿不符合保存要求，请检查来源。", "disabled": "后台分析已关闭或暂停", "execution_error": "分析失败，请检查电脑上的模型和授权。"][reason] ?? reason
         }
         return ["running": "分析中", "cancel_requested": "正在停止", "cancelled": "已停止", "interrupted": "电脑服务已中断",
                 "succeeded": "已完成", "failed": "分析失败"][status] ?? status
     }
 }
 
-private struct ModelCatalog: Decodable, Sendable { let demo: Bool; let models: [String] }
+private struct ModelCatalog: Decodable, Sendable {
+    let demo: Bool
+    let models: [String]
+    let host: HostBudget?
+    let price: FlashPrice?
+}
 private struct LatestAnalysis: Decodable, Sendable { let run: AnalysisRun? }
 private struct PolicyRevision: Encodable, Sendable { let version: Int }
 private struct AnalysisRequest: Encodable, Sendable {
@@ -86,6 +112,9 @@ final class AnalysisSettings: ObservableObject {
     @Published private(set) var usage: AnalysisUsage?
     @Published private(set) var latest: AnalysisRun?
     @Published private(set) var available: Bool?
+    @Published private(set) var host: HostBudget?
+    @Published private(set) var price: FlashPrice?
+    var validation: String? { draft?.budgetProblem(host: host, price: price) }
     @Published private(set) var busy = false
     @Published var issue: String?
     @Published var draft: AnalysisPolicy?
@@ -130,6 +159,8 @@ final class AnalysisSettings: ObservableObject {
         await perform {
             let catalog = try await api.get("v2/models", as: ModelCatalog.self)
             guard catalog.demo == demo else { throw ClientError.message("连接已变化，请重新连接电脑。") }
+            host = catalog.host
+            price = catalog.price
             available = !catalog.models.isEmpty
             guard available == true else { return }
             presets = try await api.get(base + "presets", as: [String: AnalysisPolicy].self)
@@ -141,7 +172,8 @@ final class AnalysisSettings: ObservableObject {
     }
 
     func save() async {
-        guard let draft, dirty, draft.problem == nil else { return }
+        guard var draft, dirty, validation == nil else { return }
+        if !draft.sendsChats { draft.cloud_chats = nil }
         await perform {
             let next = try await api.put(base + "policy", body: draft, as: AnalysisPolicy.self)
             saved = next

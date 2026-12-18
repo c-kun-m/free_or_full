@@ -1,9 +1,9 @@
 name: iOS client
 on:
   push:
-    paths: ['apps/ios/**', 'scripts/check-ios.sh', '.github/workflows/ios.yml']
+    paths: ['apps/ios/**', 'scripts/check-ios.sh', 'scripts/check-ios-loopback.py', '.github/workflows/ios.yml']
   pull_request:
-    paths: ['apps/ios/**', 'scripts/check-ios.sh', '.github/workflows/ios.yml']
+    paths: ['apps/ios/**', 'backend/**', 'scripts/check-ios.sh', 'scripts/check-ios-loopback.py', '.github/workflows/ios.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -20,6 +20,17 @@ jobs:
         run: brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
       - name: Build and test native iOS client
         run: bash scripts/check-ios.sh
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - name: Exercise simulator against the loopback-only Go demo
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          mkdir -p .local
+          go -C backend build -trimpath -o ../.local/assistant ./cmd/assistant
+          python3 scripts/check-ios-loopback.py
       - name: Save test results
         if: always()
         uses: actions/upload-artifact@v4

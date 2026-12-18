@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, mkdir, writeFile } from 'node:fs/promises';
 import https from 'node:https';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
@@ -64,8 +64,14 @@ async function legacy(dir) {
 }
 
 async function native(dir, live = false) {
-  const deep = live === 'deepseek';
+  const deep = live === 'deepseek' || live === 'controlled';
   const mode = deep ? ['--deepseek', 'deepseek-flash'] : live ? ['--ollama-local', 'pa-fixture:1'] : ['--demo'];
+  if (live === 'controlled') {
+    const library=join(dir,'public-reference');
+    await mkdir(library);
+    await writeFile(join(library,'beans.md'),'咖啡产地与品种记录。供分析的本地资料。');
+    mode.push('--deepseek-daily-fen','500','--deepseek-monthly-fen','2500','--research-dir',library);
+  }
   const child = spawn(exe, [...mode,'--listen','127.0.0.1:0','--data',dir],
     { windowsHide: true, env: deep ? {...process.env,DEEPSEEK_API_KEY:'offline-fixture-only'} : process.env, stdio: ['ignore','pipe','inherit'] });
   const closed = once(child, 'close');
@@ -246,10 +252,13 @@ async function checkBackground(request){
   console.log('background quota: 2/2, foreground accepted');
 }
 
-for (const start of [legacy,native]){
+// Isolate the native service for alternating old/new binary measurements.
+// Run each comparison on an otherwise idle host, using PA_DEMO_EXE.
+const nativeBenchOnly=process.argv.includes('--bench-native');
+for (const start of nativeBenchOnly ? [native] : [legacy,native]){
   await withHost(start,verify);
   console.log(start.name,'v1 HTTPS/WSS contract passed');
-  if (process.argv.includes('--bench')){
+  if (nativeBenchOnly || process.argv.includes('--bench')){
     const a=await withHost(start,sample);
     const b=await withHost(start,sample);
     for(const key of Object.keys(a)){
@@ -258,6 +267,7 @@ for (const start of [legacy,native]){
     }
   }
 }
+if (nativeBenchOnly) process.exit(0);
 await withHost(native,checkBackground);
 
 async function checkDreams(request, deep) {
@@ -301,6 +311,43 @@ async function checkDreams(request, deep) {
 await withHost(native, request=>checkDreams(request,false));
 await withHost(dir=>native(dir,'deepseek'), request=>checkDreams(request,true));
 console.log('Dreaming, provenance, approval, recall and forgetting passed. DeepSeek configured without cloud traffic.');
+
+// Explicit host limits expose Flash, but this test never grants an executing
+// cloud route. Research reads a synthetic local fixture only.
+await withHost(dir=>native(dir,'controlled'), async request=>{
+  const {price,host,models}=await request('/v2/models');
+  assert.deepEqual(models,['builtin/extractive','deepseek/deepseek-flash']);
+  assert.equal(price.reserve_micro,2105344);
+  assert.equal(price.currency,'CNY');
+  assert.equal(host.library,true);
+  assert.equal(host.daily_fen,500);
+  const path='/v2/background/policy';
+  const {standard}=await request('/v2/background/presets');
+  assert.equal(standard.routes.research.model,'builtin/extractive');
+  const unsafe=structuredClone(standard);
+  unsafe.routes.research.model=price.model;
+  await request(path,unsafe,400,{},'PUT');
+  Object.assign(unsafe,{price_id:price.id,daily_fen:300,monthly_fen:1000,library_daily:1});
+  await request(path,unsafe,400,{},'PUT');
+  standard.library_daily=1;
+  const saved=await request(path,standard,200,{},'PUT');
+  for (const [id,expected] of [['first','succeeded'],['next','blocked']]) {
+    const job={request_id:id,category:'research',note:'咖啡品种',version:saved.version};
+    let result=await request('/v2/runs',job,202);
+    for(let i=0;i<100 && result.status==='running';i++) {
+      await delay(15);
+      result=await request('/v2/runs/'+result.id);
+    }
+    assert.equal(result.status,expected);
+    if(id==='first') assert.match(result.output,/beans\.md/);
+    else assert.equal(result.reason,'library_daily');
+  }
+  const usage=await request('/v2/usage');
+  assert.equal(usage.library_today,1);
+  assert.equal(usage.month_micro,0);
+  assert.equal(usage.today,1);
+});
+console.log('CNY consent gates and offline library quota passed, cloud spending zero');
 
 // Optional live-mode smoke test. Bind our own server before launching the
 // companion. Refuse an occupied port so an installed Ollama never sees tests.

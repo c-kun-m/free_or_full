@@ -2,6 +2,7 @@ package providers
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"io"
 	"strings"
@@ -9,7 +10,7 @@ import (
 
 // Only user-visible text is forwarded. Reasoning, thought parts, tool calls
 // and untrusted provider error payloads never enter chat or application logs.
-func parse(kind, data string) (string, bool, error) {
+func parse(kind string, data []byte) (string, bool, error) {
 	switch kind {
 	case "deepseek":
 		var event struct {
@@ -19,10 +20,10 @@ func parse(kind, data string) (string, bool, error) {
 				Finish string `json:"finish_reason"`
 			}
 		}
-		if data == "[DONE]" {
+		if bytes.Equal(data, []byte("[DONE]")) {
 			return "", false, incomplete
 		}
-		if json.Unmarshal([]byte(data), &event) != nil || event.Error != nil {
+		if json.Unmarshal(data, &event) != nil || event.Error != nil {
 			return "", false, upstream
 		}
 		if len(event.Choices) == 0 {
@@ -38,7 +39,7 @@ func parse(kind, data string) (string, bool, error) {
 			Type  string
 			Delta json.RawMessage
 		}
-		if json.Unmarshal([]byte(data), &event) != nil || event.Type == "" {
+		if json.Unmarshal(data, &event) != nil || event.Type == "" {
 			return "", false, upstream
 		}
 		switch event.Type {
@@ -66,7 +67,7 @@ func parse(kind, data string) (string, bool, error) {
 				FinishReason string
 			}
 		}
-		if json.Unmarshal([]byte(data), &event) != nil || event.Error != nil {
+		if json.Unmarshal(data, &event) != nil || event.Error != nil {
 			return "", false, upstream
 		}
 		if len(event.Candidates) == 0 {
@@ -90,7 +91,7 @@ func parse(kind, data string) (string, bool, error) {
 			Done    bool
 			Reason  string `json:"done_reason"`
 		}
-		if json.Unmarshal([]byte(data), &event) != nil || event.Error != "" {
+		if json.Unmarshal(data, &event) != nil || event.Error != "" {
 			return "", false, upstream
 		}
 		if event.Done && event.Reason != "" && event.Reason != "stop" {
@@ -104,28 +105,39 @@ func parse(kind, data string) (string, bool, error) {
 func readStream(r io.Reader, kind string, emit func(string) error) error {
 	scanner := bufio.NewScanner(io.LimitReader(r, 8<<20))
 	scanner.Buffer(make([]byte, 4096), 1<<20)
-	var payload strings.Builder
+	// Reuse one SSE frame buffer. Decoding completes before the next scan.
+	var payload []byte
 	total := 0
+	waitDeepSeekDone := false
 	for scanner.Scan() {
-		line := scanner.Text()
+		line := scanner.Bytes()
 		if kind != "ollama" {
-			if line != "" {
-				if part, ok := strings.CutPrefix(line, "data:"); ok {
-					if payload.Len() > 0 {
-						payload.WriteByte('\n')
+			if len(line) != 0 {
+				if part, ok := bytes.CutPrefix(line, []byte("data:")); ok {
+					if len(payload) > 0 {
+						payload = append(payload, '\n')
 					}
-					payload.WriteString(strings.TrimPrefix(part, " "))
-					if payload.Len() > 1<<20 {
+					part = bytes.TrimPrefix(part, []byte(" "))
+					if len(payload)+len(part) > 1<<20 {
 						return upstream
 					}
+					payload = append(payload, part...)
 				}
 				continue
 			}
-			line = payload.String()
-			payload.Reset()
+			line = payload
+			payload = payload[:0]
 		}
-		if line == "" {
+		if len(line) == 0 {
 			continue
+		}
+		// A DeepSeek stop reason ends the choice. Only the following [DONE]
+		// completes its SSE response. EOF or extra data here is not success.
+		if waitDeepSeekDone {
+			if bytes.Equal(line, []byte("[DONE]")) {
+				return nil
+			}
+			return incomplete
 		}
 		text, done, err := parse(kind, line)
 		if err != nil {
@@ -140,11 +152,14 @@ func readStream(r io.Reader, kind string, emit func(string) error) error {
 				return err
 			}
 		}
-		if done && total > 0 {
-			return nil
-		}
 		if done {
-			return incomplete
+			if total == 0 {
+				return incomplete
+			}
+			if kind != "deepseek" {
+				return nil
+			}
+			waitDeepSeekDone = true
 		}
 	}
 	return incomplete

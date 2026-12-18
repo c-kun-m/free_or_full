@@ -48,7 +48,18 @@ struct EventMessage: Decodable, Sendable {
     let type: String
     let payload: EventPayload
 }
-struct EventPayload: Decodable, Sendable { let task_id: String?; let chat_id: String? }
+struct EventPayload: Decodable, Sendable {
+    let task_id: String?
+    let chat_id: String?
+    let version: Int?
+
+    // POST replies and snapshots can arrive before their event. An old
+    // companion with no version still requires a fetch.
+    func needsRefresh(cachedVersion: Int?) -> Bool {
+        guard let version, let cachedVersion else { return true }
+        return version > cachedVersion
+    }
+}
 struct Acceptance: Decodable, Sendable { let accepted: Bool }
 struct ChatTurnRecord: Codable, Identifiable, Sendable {
     let id: String

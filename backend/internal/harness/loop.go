@@ -17,6 +17,15 @@ type Input struct {
 	Model, Prompt, ToolResult string
 	History                   []Message
 }
+
+// Usage reports upstream billable token counts. Zero values mean missing evidence.
+type Usage struct {
+	InputTokens  int64
+	OutputTokens int64
+}
+type MeteredProvider interface {
+	GenerateMetered(context.Context, Input, func(string) error) (Usage, error)
+}
 type Response struct{ Tool string }
 type Provider interface {
 	Generate(context.Context, Input, func(string) error) (Response, error)

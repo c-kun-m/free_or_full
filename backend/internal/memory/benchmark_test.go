@@ -1,0 +1,104 @@
+package memory
+
+import (
+	"crypto/sha256"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+
+	"phoneassistant/internal/storage"
+)
+
+// Stable synthetic IDs avoid a physically sorted index by accident. Use one
+// seed transaction so fixture creation never measures 10,000 fsyncs.
+func benchmarkStore(b *testing.B) *Store {
+	b.Helper()
+	db, err := storage.Open(filepath.Join(b.TempDir(), "memory.sqlite"))
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.Cleanup(func() { db.DB.Close() })
+	m, err := Open(db.DB)
+	if err != nil {
+		b.Fatal(err)
+	}
+	tx, err := db.DB.Begin()
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec("INSERT INTO devices(id,name,digest) VALUES('phone','phone',x'01'),('other','other',x'02')"); err != nil {
+		b.Fatal(err)
+	}
+	for i := range 10000 {
+		sum := sha256.Sum256([]byte(fmt.Sprint(i)))
+		device, body := "other", "晚上散步，喜欢燕麦咖啡"
+		if i%5 == 0 {
+			device, body = "phone", "早餐喜欢燕麦咖啡"
+			if i%250 == 0 {
+				body += "，也喝西湖龙井"
+			}
+		}
+		entry := Entry{ID: fmt.Sprintf("%x", sum[:16]), Text: fmt.Sprintf("%s 记录 %d", body, i), State: "confirmed", Updated: time.Unix(1735689600+int64(i), 0).UTC().Format(time.RFC3339)}
+		if _, err = tx.Exec("INSERT INTO memories(id,owner,category,body,state,version,updated) VALUES(?,?,'memory',?,?,1,?)", entry.ID, device, entry.Text, entry.State, entry.Updated); err != nil {
+			b.Fatal(err)
+		}
+		if err = index(tx, entry); err != nil {
+			b.Fatal(err)
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		b.Fatal(err)
+	}
+	return m
+}
+
+// Microsecond clock for the individual operation percentiles.
+var benchmarkClock = func() func() float64 {
+	start := time.Now()
+	return func() float64 { return float64(time.Since(start).Nanoseconds()) / 1e3 }
+}
+
+func BenchmarkMemory(b *testing.B) {
+	m := benchmarkStore(b)
+	for _, tc := range []struct {
+		name, query string
+		list        bool
+		count       int
+	}{
+		{"RareHan", "西湖龙井", false, 4},
+		{"CommonHan", "喜欢燕麦咖啡", false, 4},
+		{"OtherOwnerOnly", "晚上散步", false, 0},
+		{"Recent", "", true, 100},
+		{"Substring", "西湖龙井", true, 40},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			us := make([]float64, 0, b.N)
+			now := benchmarkClock()
+			b.ResetTimer()
+			for range b.N {
+				start := now()
+				var got int
+				var err error
+				if tc.list {
+					items, e := m.List("phone", tc.query)
+					got, err = len(items), e
+				} else {
+					items, e := Recall(m.DB, "phone", tc.query)
+					got, err = len(items), e
+				}
+				us = append(us, now()-start)
+				if err != nil || got != tc.count {
+					b.Fatalf("got %d matches, expected %d: %v", got, tc.count, err)
+				}
+			}
+			b.StopTimer()
+			slices.Sort(us)
+			b.ReportMetric(us[(len(us)-1)/2], "p50-us")
+			b.ReportMetric(us[(95*len(us)+99)/100-1], "p95-us")
+		})
+	}
+}

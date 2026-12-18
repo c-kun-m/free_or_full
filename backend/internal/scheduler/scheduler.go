@@ -8,6 +8,7 @@ import (
 	"errors"
 	"log"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"phoneassistant/internal/budget"
 	"phoneassistant/internal/harness"
 	"phoneassistant/internal/memory"
+	"phoneassistant/internal/research"
 	"phoneassistant/internal/storage"
 )
 
@@ -39,7 +41,11 @@ type active struct {
 	id     string
 	cancel context.CancelFunc
 }
+type Library interface {
+	Search(context.Context, string) ([]research.Hit, error)
+}
 type Scheduler struct {
+	library  Library
 	db       *sql.DB
 	provider harness.Provider
 	demo     bool
@@ -53,20 +59,32 @@ type Scheduler struct {
 }
 
 func New(db *sql.DB) (*Scheduler, error) {
-	return open(db, harness.DemoModel{}, []string{budget.Economy, budget.Research}, true)
+	return open(db, harness.DemoModel{}, []string{budget.Economy, budget.Research}, true, budget.HostLimits{}, nil)
 }
 
 func NewLocal(db *sql.DB, provider harness.Provider, models []string) (*Scheduler, error) {
+	return NewConfigured(db, provider, models, budget.HostLimits{}, nil)
+}
+func NewConfigured(db *sql.DB, provider harness.Provider, models []string, limits budget.HostLimits, lib Library) (*Scheduler, error) {
+	if limits.Library != (lib != nil) {
+		return nil, budget.Invalid
+	}
 	for _, id := range models {
 		if id != Extractive && !strings.HasPrefix(id, "ollama/") {
 			return nil, budget.Invalid
 		}
 	}
-	return open(db, provider, models, false)
+	if limits.Paid() {
+		if _, ok := provider.(harness.MeteredProvider); !ok {
+			return nil, budget.Invalid
+		}
+		models = append(slices.Clone(models), budget.Flash)
+	}
+	return open(db, provider, models, false, limits, lib)
 }
 
-func open(db *sql.DB, provider harness.Provider, models []string, demo bool) (*Scheduler, error) {
-	ledger, err := budget.OpenFor(db, time.Now, models)
+func open(db *sql.DB, provider harness.Provider, models []string, demo bool, limits budget.HostLimits, lib Library) (*Scheduler, error) {
+	ledger, err := budget.OpenLimited(db, time.Now, models, limits)
 	if err != nil {
 		return nil, err
 	}
@@ -86,7 +104,7 @@ func open(db *sql.DB, provider harness.Provider, models []string, demo bool) (*S
 	if err = mem.EnableCapture(); err != nil {
 		return nil, err
 	}
-	return &Scheduler{db: db, provider: provider, demo: demo, Ledger: ledger, Memory: mem, running: map[string]active{}, wake: make(chan struct{}, 1)}, nil
+	return &Scheduler{db: db, library: lib, provider: provider, demo: demo, Ledger: ledger, Memory: mem, running: map[string]active{}, wake: make(chan struct{}, 1)}, nil
 }
 func (d *Scheduler) Close() {
 	d.mu.Lock()
@@ -238,48 +256,13 @@ func (d *Scheduler) startLocked(owner string, job Job, prompt string, sources []
 	go func() {
 		defer d.wg.Done()
 		defer cancel()
-		d.execute(ctx, owner, p, r, prompt)
+		d.execute(ctx, owner, p, r, prompt, sources)
 	}()
 	return r, nil
 }
 
-func (d *Scheduler) execute(ctx context.Context, owner string, p budget.Policy, r Result, prompt string) {
-	attempt := func(ctx context.Context, call func(context.Context) error) error {
-		req := budget.Request{Owner: owner, Run: r.ID, ID: storage.ID(), Lane: r.Category, Model: r.Model, Version: r.Policy}
-		limit, err := d.Ledger.Reserve(req)
-		if err != nil {
-			return err
-		}
-		child, cancel := context.WithTimeout(ctx, limit)
-		defer cancel()
-		start := time.Now()
-		eligible, err := d.Memory.Eligible(owner)
-		if err == nil && !eligible {
-			err = context.Canceled
-		}
-		if err == nil {
-			err = child.Err()
-		}
-		if err == nil {
-			err = call(child)
-		}
-		if e := d.Ledger.Settle(req, time.Since(start)); e != nil {
-			return e
-		}
-		return err
-	}
-	var output string
-	provider := d.provider
-	if r.Model == Extractive || (d.demo && r.Scheduled) {
-		provider = extractive{category: r.Category}
-	}
-	err := harness.Loop(ctx, provider, harness.Input{Model: r.Model, Prompt: prompt}, p.PerRun+1, attempt, func(part string) error {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		output += part
-		return nil
-	})
+func (d *Scheduler) execute(ctx context.Context, owner string, p budget.Policy, r Result, prompt string, sources []memory.Source) {
+	output, err := d.generate(ctx, owner, p, r, prompt, sources)
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	defer delete(d.running, owner)
@@ -291,11 +274,17 @@ func (d *Scheduler) execute(ctx context.Context, owner string, p budget.Policy, 
 	switch {
 	case !allowed || authErr != nil:
 		r.Status = "cancelled"
+	case errors.Is(err, budget.Limit("cost_unknown")):
+		r.Status = "failed"
+		r.Reason = "cost_unknown"
 	case errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded):
 		r.Status = "blocked"
 		r.Reason = "time"
 	case ctx.Err() != nil:
 		r.Status = "cancelled"
+	case errors.Is(err, errLibrary):
+		r.Status = "failed"
+		r.Reason = "library_error"
 	case errors.As(err, &limit):
 		r.Status = "blocked"
 		r.Reason = string(limit)
@@ -306,7 +295,7 @@ func (d *Scheduler) execute(ctx context.Context, owner string, p budget.Policy, 
 		r.Status = "succeeded"
 		r.Output = output
 	}
-	err = d.finish(owner, r)
+	err = d.finish(owner, r, r.Category == "research" && p.LibraryDaily > 0)
 	if err != nil {
 		log.Print("analysis completion: ", err)
 	}
