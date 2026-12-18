@@ -26,7 +26,7 @@ func (s step) Generate(ctx context.Context, in harness.Input, emit func(string) 
 func (d *Scheduler) generate(ctx context.Context, owner string, p budget.Policy, r Result, prompt string, sources []memory.Source) (string, error) {
 	var output strings.Builder
 	var usage harness.Usage
-	paid := r.Model == budget.Flash
+	paid := budget.PaidModel(r.Model)
 	search := r.Category == "research" && p.LibraryDaily > 0
 	if paid && (search || memory.Sensitive(prompt)) {
 		return "", budget.Limit("private_input")

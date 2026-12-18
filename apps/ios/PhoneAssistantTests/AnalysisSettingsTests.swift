@@ -110,6 +110,65 @@ final class AnalysisSettingsTests: XCTestCase {
         XCTAssertEqual(p.routes["memory"]?.limit, 0)
     }
 
+    func testDollarsRequireMatchingModelReceiptAndGrant() async throws {
+        let google = "gemini/gemini-3.1-flash-lite"
+        let nano = "openai/gpt-5-nano-2025-08-07"
+        let sheet = DollarSheet(id: "current", active: true, valid_until: "2027-01-18", prices: [
+            .init(model: google, input_cents_per_million: 25, output_cents_per_million: 150, reserve_micro: 360448),
+            .init(model: nano, input_cents_per_million: 5, output_cents_per_million: 40, reserve_micro: 20410)
+        ])
+        let host = HostBudget(daily_fen: 500, monthly_fen: 2000, library: true, daily_cents: 50, monthly_cents: 400)
+        let api = SettingsTransport()
+        var plan = await api.policy
+        plan.model_limits[nano] = 2
+        plan.model_limits[google] = 2
+        plan.model_limits[AnalysisPolicy.flash] = 2
+        XCTAssertFalse(plan.visibleModels.contains(nano))
+        plan.routes["memory"]?.model = nano
+        func issue() -> String? { plan.budgetProblem(host: host, price: nil, usd: sheet) }
+        XCTAssertNotNil(issue())
+        plan.usd_price_id = "old"
+        plan.daily_cents = 3
+        plan.monthly_cents = 40
+        XCTAssertNotNil(issue())
+        plan.usd_price_id = sheet.id
+        XCTAssertTrue(plan.visibleModels.contains(nano))
+        XCTAssertFalse(plan.visibleModels.contains(AnalysisPolicy.flash))
+        XCTAssertNil(issue())
+        plan.dream_enabled = true
+        plan.collect_chats = true
+        XCTAssertEqual(plan.chatDestination, nano)
+        XCTAssertNotNil(issue())
+        plan.cloud_chats = true
+        XCTAssertNil(issue())
+        plan.routes["research"]?.model = google
+        plan.daily_cents = 36
+        XCTAssertNotNil(issue())
+        plan.daily_cents = 37
+        XCTAssertNil(issue())
+        plan.daily_cents = 51
+        XCTAssertNotNil(issue())
+        plan.daily_cents = 50
+        plan.library_daily = 1
+        XCTAssertNotNil(issue())
+        plan.library_daily = 0
+        XCTAssertNil(issue())
+        XCTAssertTrue(plan.confirmation.contains(nano))
+        XCTAssertTrue(plan.confirmation.contains(google))
+        XCTAssertTrue(plan.confirmation.contains("50 美分"))
+        let roundTrip = try JSONDecoder().decode(AnalysisPolicy.self, from: JSONEncoder().encode(plan))
+        XCTAssertEqual(roundTrip, plan)
+        plan.routes["reflection"]?.model = AnalysisPolicy.flash
+        plan.price_id = "cny"
+        plan.disableUSD()
+        XCTAssertNil(plan.cloud_chats)
+        XCTAssertNil(plan.monthly_cents)
+        XCTAssertEqual(plan.routes["memory"]?.limit, 0)
+        XCTAssertFalse(AnalysisPolicy.isCloud(plan.routes["memory"]?.model))
+        XCTAssertEqual(plan.routes["reflection"]?.model, AnalysisPolicy.flash)
+        XCTAssertEqual(plan.price_id, "cny")
+    }
+
     func testDraftValidationPauseAndConflict() async throws {
         let api = SettingsTransport()
         let settings = AnalysisSettings(api: api, demo: false)

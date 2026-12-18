@@ -354,7 +354,7 @@ struct MemoryEditor: View {
                     if entry?.local_only == true {
                         Text("这条记忆来自电脑资料库。确认或修改后，仍然只有本地模型可以使用。")
                     } else {
-                        Text(mode == "save" ? "保存后成为可检索的已确认记忆。请勿填写密码或密钥。" : "加入队列后按设置中的模型执行。如果选用 DeepSeek，排队内容会发送到云端。")
+                        Text(mode == "save" ? "保存后成为可检索的已确认记忆。请勿填写密码或密钥。" : "加入队列后按设置中的模型执行。如果选用 GPT、Gemini 或 DeepSeek，排队内容会发送到相应云端。")
                     }
                 }
                 if let entry, entry.profile != nil {

@@ -26,6 +26,9 @@ type Route struct {
 }
 type Policy struct {
 	ToolCaps
+	USDPriceID   string           `json:"usd_price_id,omitempty"`
+	DailyCents   int64            `json:"daily_cents,omitempty"`
+	MonthlyCents int64            `json:"monthly_cents,omitempty"`
 	Version      int              `json:"version"`
 	Enabled      bool             `json:"enabled"`
 	Paused       bool             `json:"paused"`
@@ -124,7 +127,7 @@ func OpenFor(db *sql.DB, now func() time.Time, models []string) (*Ledger, error)
 	return OpenLimited(db, now, models, HostLimits{})
 }
 func OpenLimited(db *sql.DB, now func() time.Time, models []string, host HostLimits) (*Ledger, error) {
-	if !host.Valid() || slices.Contains(models, Flash) != host.Paid() || host.Paid() && (len(models) < 2 || models[0] == Flash) {
+	if !host.Valid() || !host.catalogOK(models) {
 		return nil, Invalid
 	}
 	_, err := db.Exec(`
@@ -136,7 +139,7 @@ func OpenLimited(db *sql.DB, now func() time.Time, models []string, host HostLim
     );
     CREATE INDEX IF NOT EXISTS attempts_window ON attempts(owner,created_ms);
     CREATE INDEX IF NOT EXISTS attempts_run ON attempts(owner,run);
-    UPDATE attempts SET state='unknown' WHERE state='reserved';` + costSchema + toolSchema)
+    UPDATE attempts SET state='unknown' WHERE state='reserved';` + costSchema + usdSchema + toolSchema)
 	if err != nil {
 		return nil, err
 	}
@@ -213,7 +216,7 @@ func (l *Ledger) Preset(name string) (Policy, error) {
 	}
 	for key, r := range p.Routes {
 		r.Model = l.models[0]
-		if key == "research" && len(l.models) > 1 && l.models[1] != Flash {
+		if key == "research" && len(l.models) > 1 && !PaidModel(l.models[1]) {
 			r.Model = l.models[1]
 		}
 		p.Routes[key] = r
@@ -223,6 +226,17 @@ func (l *Ledger) Preset(name string) (Policy, error) {
 
 func (l *Ledger) adaptCatalog(p *Policy) {
 	// Adding a host capability must not change the user's existing local routes.
+	if p.ModelLimits != nil {
+		for _, id := range []string{GPTNano, GPTMini, GeminiLite} {
+			if slices.Contains(l.models, id) {
+				if _, ok := p.ModelLimits[id]; !ok {
+					p.ModelLimits[id] = p.Daily
+				}
+			} else {
+				delete(p.ModelLimits, id)
+			}
+		}
+	}
 	if p.PriceID == "" && p.ModelLimits != nil {
 		if l.host.Paid() {
 			if _, ok := p.ModelLimits[Flash]; !ok {
@@ -410,7 +424,7 @@ func (l *Ledger) Reserve(r Request) (time.Duration, error) {
 	return time.Duration(remaining) * time.Millisecond, tx.Commit()
 }
 func (l *Ledger) Settle(r Request, duration time.Duration) error {
-	if r.Model == Flash {
+	if PaidModel(r.Model) {
 		return Invalid
 	}
 	elapsed := max(int64(1), duration.Milliseconds())

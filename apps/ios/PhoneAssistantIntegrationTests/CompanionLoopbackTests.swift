@@ -68,12 +68,17 @@ final class CompanionLoopbackTests: XCTestCase {
         XCTAssertEqual(settings.host?.library, true)
         XCTAssertEqual(settings.host?.daily_fen, 500)
         XCTAssertEqual(settings.price?.minimumFen, 211)
+        XCTAssertEqual(settings.usd?.prices.map(\.minimum), [3, 37])
+        XCTAssertEqual(settings.host?.monthly_cents, 300)
+        XCTAssertFalse(settings.draft?.visibleModels.contains(where: AnalysisPolicy.isCloud) ?? true)
         settings.select("standard")
         settings.draft?.dream_enabled = true
         settings.draft?.dream_at = currentWindow()
         settings.draft?.library_daily = 1
         // Validation must prevent combining the local tool and a cloud route.
         settings.draft?.routes["research"]?.model = AnalysisPolicy.flash
+        XCTAssertNotNil(settings.validation)
+        settings.draft?.routes["research"]?.model = "gemini/gemini-3.1-flash-lite"
         XCTAssertNotNil(settings.validation)
         settings.draft?.routes["research"]?.model = "builtin/extractive"
         XCTAssertNil(settings.validation)
@@ -99,6 +104,7 @@ final class CompanionLoopbackTests: XCTestCase {
         XCTAssertEqual(settings.latest?.reason, "library_daily")
         XCTAssertEqual(settings.usage?.library_today, 1)
         XCTAssertEqual(settings.usage?.month_micro, 0)
+        XCTAssertEqual(settings.usage?.usd_month_micro, 0)
         await api.close()
         print("iOS loopback verified local documents, excluded symlinks and checked budget")
     }

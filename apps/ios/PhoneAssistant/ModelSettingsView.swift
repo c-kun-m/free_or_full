@@ -58,7 +58,7 @@ private struct ConnectedSettings: View {
             } else if let saved = settings.saved, let draft = Binding($settings.draft) {
                 usage(saved)
                 analysis
-                PolicyEditor(draft: draft, host: settings.host, price: settings.price, choose: settings.select)
+                PolicyEditor(draft: draft, host: settings.host, price: settings.price, usd: settings.usd, choose: settings.select)
                 Section {
                     if let problem = settings.validation {
                         Text(problem).foregroundStyle(.red)
@@ -204,8 +204,8 @@ private struct ConnectedSettings: View {
                     Button("停止当前分析", role: .destructive) { Task { await settings.stop() } }
                 }
             }
-            if settings.saved?.routes[settings.category]?.model == AnalysisPolicy.flash {
-                Label("将发送到 DeepSeek 并计入后台额度", systemImage: "cloud").foregroundStyle(.orange)
+            if let target = settings.saved?.routes[settings.category]?.model, AnalysisPolicy.isCloud(target) {
+                Label("将发送到 \(target) 并计入后台额度", systemImage: "cloud").foregroundStyle(.orange)
             }
             Button(demo ? "模拟一次分析" : "按当前配置分析一次") { Task { await settings.start() } }
                 .disabled(!settings.canRun)
@@ -219,6 +219,7 @@ private struct PolicyEditor: View {
     @Binding var draft: AnalysisPolicy
     let host: HostBudget?
     let price: FlashPrice?
+    let usd: DollarSheet?
     let choose: (String) -> Void
 
     var body: some View {
@@ -256,7 +257,8 @@ private struct PolicyEditor: View {
         } header: { Text("编辑后台设置") } footer: { Text("修改预设和上限后，请在底部保存。暂停不会重置用量。") }
         if draft.enabled {
             if draft.dream_at != nil { DreamScheduleEditor(policy: $draft) }
-            BackgroundBudget(draft: $draft, host: host, price: price)
+            BackgroundBudget(draft: $draft, host: host, price: price, usd: usd)
+                .onChange(of: draft.chatDestination) { _, _ in draft.cloud_chats = nil }
             ForEach(AnalysisPolicy.categories, id: \.self) { key in
                 if let current = draft.routes[key] {
                     let route = Binding(get: { draft.routes[key] ?? current }, set: { draft.routes[key] = $0 })

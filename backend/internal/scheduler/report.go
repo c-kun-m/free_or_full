@@ -94,6 +94,7 @@ type Day struct {
 	Library    int    `json:"library"`
 	Unknown    int    `json:"unknown"`
 	Reserved   int    `json:"reserved"`
+	USDMicro   int64  `json:"usd_micro"`
 	Micro      int64  `json:"amount_micro"`
 	Elapsed    int64  `json:"elapsed_ms"`
 }
@@ -160,8 +161,9 @@ func (d *Scheduler) Report(owner string) (Report, error) {
         count(*) FILTER(WHERE lane='memory'),count(*) FILTER(WHERE lane='reflection'),
         count(*) FILTER(WHERE lane='research'),count(*) FILTER(WHERE r.tool='web'),count(*) FILTER(WHERE r.tool='codex'),
         count(l.attempt),count(*) FILTER(WHERE a.state='unknown'),count(*) FILTER(WHERE a.state='reserved'),
-        coalesce(sum(c.amount),0),coalesce(sum(a.duration_ms),0)
+        coalesce(sum(c.amount),0),coalesce(sum(u.amount),0),coalesce(sum(a.duration_ms),0)
         FROM attempts a LEFT JOIN research_calls r ON r.attempt=a.id AND r.owner=a.owner
+        LEFT JOIN usd_costs u ON u.attempt=a.id AND u.owner=a.owner
         LEFT JOIN costs c ON c.attempt=a.id AND c.owner=a.owner
         LEFT JOIN library_calls l ON l.attempt=a.id AND l.owner=a.owner
         WHERE a.owner=? AND a.created_ms>=? AND a.created_ms<? GROUP BY 1`,
@@ -172,7 +174,7 @@ func (d *Scheduler) Report(owner string) (Report, error) {
 	defer rows.Close()
 	for rows.Next() {
 		var day Day
-		if err = rows.Scan(&day.Date, &day.Total, &day.Memory, &day.Reflection, &day.Research, &day.Web, &day.Codex, &day.Library, &day.Unknown, &day.Reserved, &day.Micro, &day.Elapsed); err != nil {
+		if err = rows.Scan(&day.Date, &day.Total, &day.Memory, &day.Reflection, &day.Research, &day.Web, &day.Codex, &day.Library, &day.Unknown, &day.Reserved, &day.Micro, &day.USDMicro, &day.Elapsed); err != nil {
 			return Report{}, err
 		}
 		for i, ref := range report.Days {

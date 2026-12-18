@@ -56,12 +56,18 @@ func (r receipt) counts() (harness.Usage, bool) {
 // validity are separate: a truncated or discarded answer can still be billed.
 func (c *Client) GenerateMetered(ctx context.Context, in harness.Input, emit func(string) error) (harness.Usage, error) {
 	var unknown harness.Usage
-	if in.Model != "deepseek/"+flashModel || !slices.Contains(c.models, in.Model) || c.deepSeekKey == "" ||
+	if !slices.Contains(c.models, in.Model) || len(in.Prompt) > 24000 || !utf8.ValidString(in.Prompt) ||
 		in.ToolResult != "" || len(in.History) != 0 || strings.TrimSpace(in.Prompt) == "" || emit == nil {
 		return unknown, harness.ErrInvalid
 	}
 	if err := ctx.Err(); err != nil {
 		return unknown, err
+	}
+	if in.Model != "deepseek/"+flashModel {
+		return c.usdText(ctx, in, emit)
+	}
+	if c.deepSeekKey == "" {
+		return unknown, harness.ErrInvalid
 	}
 	res, err := c.post(ctx, deepSeek, map[string]any{
 		"model":      flashModel,
@@ -102,7 +108,7 @@ func (c *Client) GenerateMetered(ctx context.Context, in harness.Input, emit fun
 	}
 	msg := choices[0].Message
 	if (msg.Role != "" && msg.Role != "assistant") || len(msg.ToolCalls) != 0 || strings.TrimSpace(msg.Content) == "" ||
-		len(msg.Content) > 64<<10 || strings.Contains(msg.Content, c.deepSeekKey) {
+		len(msg.Content) > 64<<10 || c.containsKey(msg.Content) {
 		return usage, incomplete
 	}
 	if err = emit(msg.Content); err != nil {

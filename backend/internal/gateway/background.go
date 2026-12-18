@@ -15,7 +15,7 @@ func (a *API) RegisterAnalysis(d *scheduler.Scheduler) {
 	a.rt.UsePersona(d.Persona)
 	a.registerCompanion(d)
 	a.route("GET /v2/models", func(w http.ResponseWriter, r *http.Request, owner string) error {
-		send(w, 200, map[string]any{"demo": a.rt.Demo(), "models": d.Ledger.Models(), "chat_models": a.rt.ChatModels(), "host": d.Ledger.Host(), "price": d.Ledger.Price()})
+		send(w, 200, map[string]any{"demo": a.rt.Demo(), "models": d.Ledger.Models(), "chat_models": a.rt.ChatModels(), "host": d.Ledger.Host(), "price": d.Ledger.Price(), "usd": d.Ledger.USD()})
 		return nil
 	})
 	if len(d.Ledger.Models()) == 0 {

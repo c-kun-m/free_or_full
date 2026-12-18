@@ -27,9 +27,12 @@ var validUntil = time.Date(2027, 1, 18, 0, 0, 0, 0, shanghai)
 
 type HostLimits struct {
 	ToolCaps
-	DailyFen   int64 `json:"daily_fen"`
-	MonthlyFen int64 `json:"monthly_fen"`
-	Library    bool  `json:"library"`
+	USDModels    string `json:"-"`
+	DailyCents   int64  `json:"daily_cents"`
+	MonthlyCents int64  `json:"monthly_cents"`
+	DailyFen     int64  `json:"daily_fen"`
+	MonthlyFen   int64  `json:"monthly_fen"`
+	Library      bool   `json:"library"`
 }
 
 func (h HostLimits) Paid() bool { return h.DailyFen > 0 && h.MonthlyFen > 0 }
@@ -38,7 +41,7 @@ func enough(daily, monthly int64) bool {
 		daily*microPerFen >= reserveMicro && monthly*microPerFen >= reserveMicro
 }
 func (h HostLimits) Valid() bool {
-	return h.ToolCaps.valid() && (h.DailyFen == 0 && h.MonthlyFen == 0 || enough(h.DailyFen, h.MonthlyFen))
+	return h.ToolCaps.valid() && h.USDValid() && (h.DailyFen == 0 && h.MonthlyFen == 0 || enough(h.DailyFen, h.MonthlyFen))
 }
 
 type Price struct {
@@ -68,11 +71,14 @@ func (l *Ledger) validate(p Policy) error {
 	if !p.ToolCaps.within(l.host.ToolCaps) {
 		return Invalid
 	}
-	if p.LibraryDaily < 0 || p.LibraryDaily > 1000 || p.LibraryDaily > 0 && (!l.host.Library || p.Routes["research"].Model == Flash) {
+	if p.LibraryDaily < 0 || p.LibraryDaily > 1000 || p.LibraryDaily > 0 && (!l.host.Library || PaidModel(p.Routes["research"].Model)) {
 		return Invalid
 	}
-	if p.CloudChats != (p.CollectChats && p.Routes["memory"].Model == Flash) {
+	if p.CloudChats != (p.CollectChats && PaidModel(p.Routes["memory"].Model)) {
 		return Invalid
+	}
+	if err := l.validateUSD(p); err != nil {
+		return err
 	}
 	if p.PriceID == "" {
 		if p.DailyFen != 0 || p.MonthlyFen != 0 {
@@ -107,6 +113,7 @@ const costSchema = `
     CREATE INDEX IF NOT EXISTS library_window ON library_calls(owner,created_ms);`
 
 type Spending struct {
+	DollarSpending
 	TodayMicro   int64     `json:"today_micro"`
 	MonthMicro   int64     `json:"month_micro"`
 	HeldMicro    int64     `json:"held_micro"`
@@ -140,17 +147,20 @@ func spending(q query, owner string, at time.Time) (Spending, error) {
         (SELECT count(*) FROM research_calls WHERE owner=?2 AND created_ms>=?1 AND tool='codex')
         FROM costs c JOIN attempts a ON a.id=c.attempt WHERE c.owner=?2 AND c.created_ms>=?3`,
 		day.UnixMilli(), owner, month.UnixMilli()).Scan(&s.TodayMicro, &s.MonthMicro, &s.HeldMicro, &s.UnknownMicro, &s.MonthInput, &s.MonthOutput, &s.LibraryToday, &s.WebToday, &s.CodexToday)
+	if err == nil {
+		err = s.dollars(q, owner, day, month)
+	}
 	return s, err
 }
 
 func (l *Ledger) reserveExtras(tx *sql.Tx, r Request, p Policy, now time.Time) error {
-	day, month := windows(now)
+	day, _ := windows(now)
 	ms := now.UnixMilli()
 	if tool := external(r.Model); tool != "" {
 		return l.reserveTool(tx, r, p, now, tool)
 	}
 	if r.Library {
-		if r.Lane != "research" || !l.host.Library || p.LibraryDaily <= 0 || r.Model == Flash {
+		if r.Lane != "research" || !l.host.Library || p.LibraryDaily <= 0 || PaidModel(r.Model) {
 			return Invalid
 		}
 		var count int
@@ -164,31 +174,10 @@ func (l *Ledger) reserveExtras(tx *sql.Tx, r Request, p Policy, now time.Time) e
 			return err
 		}
 	}
-	if r.Model != Flash {
-		return nil
+	if q, ok := quote(r.Model); ok {
+		return q.hold(tx, r, p, l.host, now)
 	}
-	if !current(now) || p.PriceID != PriceID || !l.host.Paid() {
-		return Limit("price_expired")
-	}
-	var today, monthly, allToday, allMonthly int64
-	err := tx.QueryRow(`SELECT coalesce(sum(amount) FILTER(WHERE owner=?1 AND created_ms>=?2),0),
-        coalesce(sum(amount) FILTER(WHERE owner=?1),0),coalesce(sum(amount) FILTER(WHERE created_ms>=?2),0),
-        coalesce(sum(amount),0) FROM costs WHERE created_ms>=?3`, r.Owner, day.UnixMilli(), month.UnixMilli()).Scan(&today, &monthly, &allToday, &allMonthly)
-	if err != nil {
-		return err
-	}
-	switch {
-	case today+reserveMicro > p.DailyFen*microPerFen:
-		return Limit("cost_daily")
-	case monthly+reserveMicro > p.MonthlyFen*microPerFen:
-		return Limit("cost_monthly")
-	case allToday+reserveMicro > l.host.DailyFen*microPerFen:
-		return Limit("host_daily")
-	case allMonthly+reserveMicro > l.host.MonthlyFen*microPerFen:
-		return Limit("host_monthly")
-	}
-	_, err = tx.Exec("INSERT INTO costs(attempt,owner,created_ms,price_id,amount) VALUES(?,?,?,?,?)", r.ID, r.Owner, ms, PriceID, reserveMicro)
-	return err
+	return nil
 }
 
 // Check remains necessary after reserving: the user can revoke a device or
@@ -205,7 +194,7 @@ func (l *Ledger) Check(r Request) error {
 	if !ok {
 		return Conflict
 	}
-	if r.Model == Flash && !current(l.now()) {
+	if PaidModel(r.Model) && !current(l.now()) {
 		return Limit("price_expired")
 	}
 	return nil
@@ -221,7 +210,8 @@ func (l *Ledger) Release(r Request) error {
 // SettlePaid never credits an uncertain response. It allows a later verified
 // receipt for an unknown attempt, and an identical receipt bills only once.
 func (l *Ledger) SettlePaid(r Request, duration time.Duration, input, output int64) error {
-	if r.Model != Flash {
+	q, ok := quote(r.Model)
+	if !ok {
 		return Invalid
 	}
 	tx, err := l.db.Begin()
@@ -231,8 +221,8 @@ func (l *Ledger) SettlePaid(r Request, duration time.Duration, input, output int
 	defer tx.Rollback()
 	var state string
 	var in, out sql.NullInt64
-	err = tx.QueryRow(`SELECT a.state,c.input,c.output FROM attempts a JOIN costs c ON c.attempt=a.id
-      WHERE a.id=? AND a.owner=? AND a.run=? AND a.model=? AND c.price_id=?`, r.ID, r.Owner, r.Run, r.Model, PriceID).Scan(&state, &in, &out)
+	err = tx.QueryRow(`SELECT a.state,c.input,c.output FROM attempts a JOIN `+q.table+` c ON c.attempt=a.id
+      WHERE a.id=? AND a.owner=? AND a.run=? AND a.model=? AND c.price_id=?`, r.ID, r.Owner, r.Run, r.Model, q.price).Scan(&state, &in, &out)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Conflict
 	}
@@ -245,10 +235,10 @@ func (l *Ledger) SettlePaid(r Request, duration time.Duration, input, output int
 		}
 		return nil
 	}
-	known := input > 0 && input <= maxInput && output >= 0 && output <= maxOutput
+	known := input > 0 && input <= q.inputLimit && output >= 0 && output <= q.outputLimit
 	if known {
 		state = "settled"
-		_, err = tx.Exec("UPDATE costs SET amount=?,input=?,output=? WHERE attempt=?", input*inputRate+output*outputRate, input, output, r.ID)
+		_, err = tx.Exec("UPDATE "+q.table+" SET amount=?,input=?,output=? WHERE attempt=?", q.micro(input, output), input, output, r.ID)
 		if err != nil {
 			return err
 		}

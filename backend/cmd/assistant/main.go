@@ -92,6 +92,9 @@ func run() error {
 	local := flag.String("ollama-local", "", "Local-only Ollama models for chat and analysis")
 	daily := flag.Int64("deepseek-daily-fen", 0, "CNY billing only: shared background daily cap in fen, also requires monthly cap")
 	monthly := flag.Int64("deepseek-monthly-fen", 0, "CNY billing only: shared background monthly cap in fen")
+	usd := flag.String("usd-models", "", "Comma-separated pinned background API IDs, with openai/ or gemini/ prefix")
+	cents := flag.Int64("usd-daily-cents", 0, "Shared daily background limit in US cents, also requires monthly cap and --usd-models")
+	monthCents := flag.Int64("usd-monthly-cents", 0, "Shared monthly background limit in US cents")
 	folder := flag.String("research-dir", "", "Dedicated public .md/.txt library for local research only")
 	web := flag.String("research-web", "", "Public search provider: wikipedia-zh, wikipedia-en or searxng:<public-host>")
 	webDaily := flag.Int("web-daily", 0, "Shared daily web operations (1-1000, opt-in only)")
@@ -104,7 +107,10 @@ func run() error {
 	if !(budget.HostLimits{ToolCaps: caps}).Valid() || *codexDaily == 0 && (*codexBin != "" || *codexHome != "") {
 		return errors.New("research tools need a named provider or model and its daily limit")
 	}
-	limits := budget.HostLimits{ToolCaps: caps, DailyFen: *daily, MonthlyFen: *monthly, Library: *folder != ""}
+	limits := budget.HostLimits{ToolCaps: caps, USDModels: *usd, DailyCents: *cents, MonthlyCents: *monthCents, DailyFen: *daily, MonthlyFen: *monthly, Library: *folder != ""}
+	if !limits.USDValid() {
+		return errors.New("USD background requires supported model IDs and both USD caps covering the largest reserve (3 cents for GPT nano, 31 for GPT mini, 37 for Gemini Lite)")
+	}
 	if !limits.Valid() {
 		return errors.New("DeepSeek CNY caps require both day and month, each 211 to 100000000 fen")
 	}
@@ -114,7 +120,7 @@ func run() error {
 		return errors.New("unexpected positional argument")
 	}
 	if *demo {
-		if *open != "" || *google != "" || *local != "" || *deep != "" || limits.Library || limits.Paid() || caps != (budget.ToolCaps{}) {
+		if *open != "" || *google != "" || *local != "" || *deep != "" || limits.Library || limits.Paid() || limits.USDModels != "" || caps != (budget.ToolCaps{}) {
 			return errors.New("--demo cannot be combined with live models")
 		}
 	} else {
@@ -127,6 +133,11 @@ func run() error {
 	}
 	if limits.Paid() && !slices.Contains(client.Models(), budget.Flash) {
 		return errors.New("background CNY limits require --deepseek deepseek-flash")
+	}
+	for _, model := range limits.USDModelIDs() {
+		if !slices.Contains(client.Models(), model) {
+			return errors.New("USD background model must also be enabled with --openai or --gemini and its API key")
+		}
 	}
 	var tools []research.Tool
 	if caps.WebDaily > 0 {
@@ -202,6 +213,9 @@ func run() error {
 		fmt.Println("Phone Assistant · LIVE · configured cloud chat may incur API charges")
 		for _, s := range jobs.ToolSpecs() {
 			fmt.Printf("Research tool %s requires device quota and separate plan approval\n", s.Target)
+		}
+		if limits.USDModels != "" {
+			fmt.Printf("Text-only USD background available by device opt-in, shared caps %d cents/day and %d cents/month\n", *cents, *monthCents)
 		}
 		if limits.Paid() {
 			fmt.Printf("DeepSeek Flash background available by device opt-in (CNY), shared caps %d fen/day and %d fen/month\n", *daily, *monthly)

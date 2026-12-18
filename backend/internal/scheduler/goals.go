@@ -53,7 +53,7 @@ func (d *Scheduler) goalRoute(g goals.Goal, p budget.Policy, automatic bool) err
 	switch g.Method {
 	case goals.Outline:
 	case goals.Library:
-		if d.library == nil || p.LibraryDaily < 1 || route.Model == budget.Flash {
+		if d.library == nil || p.LibraryDaily < 1 || budget.PaidModel(route.Model) {
 			return errGoalTool
 		}
 	default:

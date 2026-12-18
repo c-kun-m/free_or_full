@@ -5,6 +5,7 @@ struct DreamReport: Decodable, Sendable {
         let date: String
         let total, memory, reflection, research, web, codex, library, unknown, reserved: Int
         let amount_micro, elapsed_ms: Int64
+        let usd_micro: Int64?
         var id: String { date }
         var cost: String { String(format: "¥%.6f", Double(amount_micro) / 1_000_000) }
     }
@@ -158,7 +159,7 @@ struct DreamReportView: View {
             Button("取消", role: .cancel) {}
         } message: { cmd in
             let target = policy?.routes[cmd.category]?.model ?? ""
-            Text("使用 \(target)，消耗后台额度。" + (target == AnalysisPolicy.flash ? "这一批资料会发给 DeepSeek，可能产生 API 费用。" : "处理结果先存为草稿。"))
+            Text("使用 \(target)，消耗后台额度。" + (AnalysisPolicy.isCloud(target) ? "这一批资料会发给所选的云端模型，可能产生 API 费用。" : "处理结果先存为草稿。"))
         }
         .alert("停止本次整理？", isPresented: Binding(get: { cancelling != nil }, set: { if !$0 { cancelling = nil } }), presenting: cancelling) { run in
             Button("停止", role: .destructive) { Task { await stop(run) } }
@@ -236,7 +237,10 @@ private struct SevenDayUsage: View {
                 Text("记忆 \(day.memory) · 反思 \(day.reflection) · 研究 \(day.research)").font(.subheadline)
                 Text("其中资料库 \(day.library)，联网 \(day.web)，Codex \(day.codex) 回合。").font(.caption)
                 LabeledContent("使用或预留时间", value: String(format: "%.1f 秒", Double(day.elapsed_ms) / 1000))
-                if day.amount_micro > 0 { LabeledContent("DeepSeek 记账与预留", value: day.cost) }
+                if day.amount_micro > 0 { LabeledContent("人民币记账与预留", value: day.cost) }
+                if let dollars = day.usd_micro, dollars > 0 {
+                    LabeledContent("美元记账与预留", value: String(format: "$%.6f", Double(dollars) / 1_000_000))
+                }
                 if day.unknown + day.reserved > 0 {
                     Text("待核对 \(day.unknown) 次，预留 \(day.reserved) 次。").foregroundStyle(.orange)
                 }

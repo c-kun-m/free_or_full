@@ -86,11 +86,15 @@ func NewConfigured(db *sql.DB, provider harness.Provider, models []string, limit
 			return nil, budget.Invalid
 		}
 	}
-	if limits.Paid() {
+	if limits.Paid() || limits.USDModels != "" {
 		if _, ok := provider.(harness.MeteredProvider); !ok {
 			return nil, budget.Invalid
 		}
-		models = append(slices.Clone(models), budget.Flash)
+		models = slices.Clone(models)
+		if limits.Paid() {
+			models = append(models, budget.Flash)
+		}
+		models = append(models, limits.USDModelIDs()...)
 	}
 	reg, err := research.Register(tools...)
 	if err != nil {

@@ -22,6 +22,9 @@ struct AnalysisPolicy: Codable, Equatable, Sendable {
     var dream_at: String? = nil
     var collect_chats: Bool? = nil
     var suggest_goals: Bool? = nil
+    var usd_price_id: String? = nil
+    var daily_cents: Int? = nil
+    var monthly_cents: Int? = nil
     var price_id: String? = nil
     var daily_fen: Int? = nil
     var monthly_fen: Int? = nil
@@ -58,6 +61,9 @@ struct AnalysisPolicy: Codable, Equatable, Sendable {
             copy.routes[key]?.model = route.model
         }
         if copy.enabled {
+            copy.usd_price_id = usd_price_id
+            copy.daily_cents = daily_cents
+            copy.monthly_cents = monthly_cents
             copy.price_id = price_id
             copy.daily_fen = daily_fen
             copy.monthly_fen = monthly_fen
@@ -80,6 +86,8 @@ struct AnalysisUsage: Decodable, Sendable {
     let today_micro, month_micro, held_micro, unknown_micro: Int?
     let month_input, month_output, library_today: Int?
     let web_today, codex_today: Int?
+    let usd_today_micro, usd_month_micro, usd_held_micro, usd_unknown_micro: Int?
+    let usd_month_input, usd_month_output: Int?
 }
 
 struct AnalysisRun: Decodable, Sendable {
@@ -91,6 +99,8 @@ struct AnalysisRun: Decodable, Sendable {
         if let reason {
             return ["cost_daily": "本设备今日可用金额不足", "cost_monthly": "本设备本月可用金额不足",
                     "host_daily": "电脑共享日额度不足", "host_monthly": "电脑共享月额度不足",
+                    "usd_cost_daily": "本设备今日美元额度不足", "usd_cost_monthly": "本设备本月美元额度不足",
+                    "usd_host_daily": "电脑共享美元日额度不足", "usd_host_monthly": "电脑共享美元月额度不足",
                     "price_expired": "电脑计价表已失效，未调用云端", "cost_unknown": "用量未确认，已保留预留金额，未自动重试",
                     "private_input": "含疑似凭证，已阻止发送", "input_size": "内容过长，未提交计费请求",
                     "library_daily": "资料库今日检索次数已用完", "library_error": "资料库不可用，未继续分析",
@@ -108,6 +118,7 @@ private struct ModelCatalog: Decodable, Sendable {
     let models: [String]
     let host: HostBudget?
     let price: FlashPrice?
+    let usd: DollarSheet?
 }
 private struct LatestAnalysis: Decodable, Sendable { let run: AnalysisRun? }
 private struct PolicyRevision: Encodable, Sendable { let version: Int }
@@ -125,7 +136,8 @@ final class AnalysisSettings: ObservableObject {
     @Published private(set) var available: Bool?
     @Published private(set) var host: HostBudget?
     @Published private(set) var price: FlashPrice?
-    var validation: String? { draft?.budgetProblem(host: host, price: price) }
+    @Published private(set) var usd: DollarSheet?
+    var validation: String? { draft?.budgetProblem(host: host, price: price, usd: usd) }
     @Published private(set) var busy = false
     @Published var issue: String?
     @Published var draft: AnalysisPolicy?
@@ -172,6 +184,7 @@ final class AnalysisSettings: ObservableObject {
             guard catalog.demo == demo else { throw ClientError.message("连接已变化，请重新连接电脑。") }
             host = catalog.host
             price = catalog.price
+            usd = catalog.usd
             available = !catalog.models.isEmpty
             guard available == true else { return }
             presets = try await api.get(base + "presets", as: [String: AnalysisPolicy].self)

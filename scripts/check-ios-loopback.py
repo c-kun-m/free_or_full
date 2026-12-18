@@ -39,12 +39,16 @@ def companion(binary, temp, *, library=False):
         (docs / 'alias.md').symlink_to(outside)
         (docs / 'indirect').symlink_to(temp, target_is_directory=True)
         flags = ['--deepseek', 'deepseek-flash', '--deepseek-daily-fen', '500',
-                 '--deepseek-monthly-fen', '3000', '--research-dir', str(docs)]
+                 '--deepseek-monthly-fen', '3000', '--research-dir', str(docs),
+                 '--openai', 'gpt-5-nano-2025-08-07', '--gemini', 'gemini-3.1-flash-lite',
+                 '--usd-models', 'openai/gpt-5-nano-2025-08-07,gemini/gemini-3.1-flash-lite',
+                 '--usd-daily-cents', '50', '--usd-monthly-cents', '300']
     log = temp / (name + '.log')
     with log.open('wb') as stream:
         server = subprocess.Popen([str(binary), *flags, '--listen', '127.0.0.1:0',
                                    '--data', str(temp / name)], cwd=temp, stdout=stream,
-                                  env={'PATH': os.defpath, 'DEEPSEEK_API_KEY': 'fixture-only'})
+                                  env={'PATH': os.defpath, 'DEEPSEEK_API_KEY': 'fixture-only',
+                                       'OPENAI_API_KEY': 'fixture-only', 'GEMINI_API_KEY': 'fixture-only'})
         try:
             for _ in range(200):
                 if server.poll() is not None:
