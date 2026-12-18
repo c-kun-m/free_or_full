@@ -119,19 +119,20 @@ struct GoalService: Sendable {
 extension AnalysisPolicy {
     var researchModel: String { routes["research"]?.model ?? "" }
 
-    func researchProblem(for goal: StewardGoal) -> String? {
+    func researchProblem(for goal: StewardGoal) -> String? { researchProblem(forMethod: goal.method) }
+    func researchProblem(forMethod method: String) -> String? {
         if !enabled || paused { return "请先在「设置」开启或恢复后台分析。" }
         guard let route = routes["research"], route.limit > 0 else { return "请先为研究任务分配次数。" }
-        if goal.method == "web" {
+        if method == "web" {
             return web_provider != nil && (web_daily ?? 0) > 0 ? nil : "请在电脑配置联网服务，再在「设置」分配联网次数。"
         }
-        if goal.method == "codex" {
+        if method == "codex" {
             return codex_model != nil && (codex_daily ?? 0) > 0 ? nil : "请在电脑配置独立的 Codex 档案，再在「设置」分配回合。"
         }
         guard (model_limits[route.model] ?? 0) > 0 else {
             return "请在「设置」为研究提纲和对应模型分配次数。"
         }
-        if goal.method == "library" && ((library_daily ?? 0) == 0 || route.model == Self.flash) {
+        if method == "library" && ((library_daily ?? 0) == 0 || route.model == Self.flash) {
             return "请为本地资料库分配检索次数，并选择本地模型。"
         }
         return nil

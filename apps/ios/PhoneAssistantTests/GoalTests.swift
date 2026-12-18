@@ -26,6 +26,43 @@ final class GoalTests: XCTestCase {
         XCTAssertFalse(plan.valid)
     }
 
+    func testQuickResearchIsExplicitAndScopedToOneQuestion() throws {
+        for (raw, method) in [("问一下 Codex，怎么分组", "codex"), ("请让电脑上的 Code X 研究一下 怎么分组", "codex"),
+                              ("CODEX: 怎么分组", "codex"), ("帮我联网搜索：怎么分组", "web"),
+                              ("查本地资料库 怎么分组", "library")] {
+            let instruction = try XCTUnwrap(ResearchPrompt.parse(raw))
+            XCTAssertEqual(instruction.question, "怎么分组")
+            XCTAssertEqual(instruction.method, method)
+            XCTAssertEqual(instruction.original, raw)
+            let plan = instruction.plan(question: "  实际 \n   问题  ")
+            XCTAssertEqual(plan.request_id, instruction.id.uuidString)
+            XCTAssertEqual(plan.questions, ["实际 问题"])
+            XCTAssertEqual(plan.days, 1)
+            XCTAssertTrue(plan.valid)
+        }
+        for text in ["你了解 Codex 吗", "如何联网搜索", "用CodexFoo", "我昨天查资料库", "Codex 是什么"] {
+            XCTAssertNil(ResearchPrompt.parse(text))
+        }
+        let empty = try XCTUnwrap(ResearchPrompt.parse("问 Codex"))
+        XCTAssertFalse(empty.plan(question: empty.question).valid)
+        XCTAssertFalse(empty.plan(question: String(repeating: "问", count: 241)).valid)
+    }
+
+    func testQuickResearchRejectsReplayedModifiedOrStartedSteps() throws {
+        let request = try XCTUnwrap(ResearchPrompt.parse("问 Codex 问题")).plan(question: "问题")
+        let literal = #"{"id":"G","title":"问题","method":"codex","state":"ready","version":1,"priority":1,"completed":0,"attempts":0,"steps":[{"number":1,"question":"问题","state":"queued","attempts":0}],"automatic":false,"expires_ms":4102444800000,"updated_ms":1}"#
+        func permitted(_ raw: String) throws -> Bool {
+            request.permitsImmediateRun(try JSONDecoder().decode(StewardGoal.self, from: Data(raw.utf8)))
+        }
+        XCTAssertTrue(try permitted(literal))
+        for (a,b) in [("ready","proposed"),("queued","running"),("codex","web"),("false","true"),
+                      (#""version":1"#,#""version":2"#), (#""question":"问题""#,#""question":"其他""#),
+                      (#""queued","attempts":0"#,#""queued","attempts":1"#),
+                      (#""id":"G""#, #""id":"G","origin":"dream""#), ("4102444800000","1")] {
+            XCTAssertFalse(try permitted(literal.replacingOccurrences(of: a, with: b)))
+        }
+    }
+
     func testEditingHasNewIdAndKeepsSteps() throws {
         let bytes = Data(#"{"id":"G","title":"准备","method":"checklist","state":"paused","version":2,"priority":2,"completed":1,"attempts":0,"steps":[{"number":1,"question":"整理","state":"done","attempts":0}],"automatic":false,"expires_ms":1,"updated_ms":1}"#.utf8)
         let old = try JSONDecoder().decode(StewardGoal.self, from: bytes)

@@ -12,6 +12,7 @@ struct ContentView: View {
     @State private var tab = 0
     @State private var dictationPrefix = ""
     @State private var showPairing = false
+    @State private var delegated: ResearchPrompt?
 
     private var conversations: [ChatTurnRecord] {
         var seen = Set<String>()
@@ -136,6 +137,9 @@ struct ContentView: View {
 
     private var composed: some View {
         pages
+        .sheet(item: $delegated) { prompt in
+            if let api = model.api { QuickResearch(prompt, api: api, voice: voice).environmentObject(model) }
+        }
         .sheet(item: $day.sticker) { prompt in StickerEditor(prompt: prompt) }
         .sheet(item: $day.alternatives) { choice in
             ExpenseChoice(alternatives: choice).environmentObject(model).environmentObject(day)
@@ -170,12 +174,16 @@ struct ContentView: View {
                 model.draft = dictationPrefix + (dictationPrefix.isEmpty ? "" : " ") + capture.text
             }
         }
-        .onChange(of: voice.bargeCount) { _, _ in interrupt() }
+        .onChange(of: voice.bargeCount) { _, _ in
+            if delegated != nil { delegated = nil }
+            else { interrupt() }
+        }
     }
 
     var body: some View {
         spoken
         .onChange(of: model.connectionGeneration) { _, _ in
+            delegated = nil
             day.show(day.reply?.allowAutomaticRead == false ? nil : day.reply)
             hush()
         }
@@ -192,7 +200,7 @@ struct ContentView: View {
     }
 
     private var canRead: Bool {
-        scenePhase == .active && tab == 0 && !showPairing && (!voice.isRecording || voice.monitoring)
+        scenePhase == .active && tab == 0 && !showPairing && delegated == nil && (!voice.isRecording || voice.monitoring)
     }
     private func hush() { model.silence(); voice.stop() }
     private func read(_ text: String) {
@@ -211,7 +219,19 @@ struct ContentView: View {
     private func submit() {
         hush()
         let text = model.draft
-        if let sticker = StickerPrompt.parse(text) {
+        if let request = ResearchPrompt.parse(text), !model.isConnected || model.chatModels != nil {
+            model.nextContext = .regular
+            if model.isConnected && model.hasMemory && model.api != nil {
+                day.show(nil)
+                delegated = request
+            } else {
+                day.show(DayReply("请先连接支持研究任务的电脑。问题已留在输入框，没有发给聊天模型。"))
+            }
+        } else if ["研究进度", "查看研究进度", "查看目标", "查看电脑任务"].contains(text.trimmingCharacters(in: .whitespacesAndNewlines)) {
+            model.draft = ""
+            day.show(nil)
+            tab = 3
+        } else if let sticker = StickerPrompt.parse(text) {
             model.draft = ""
             model.nextContext = .regular
             day.show(nil)

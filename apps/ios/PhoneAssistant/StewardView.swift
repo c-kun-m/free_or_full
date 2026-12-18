@@ -67,7 +67,7 @@ struct StewardView: View {
             Section(title) {
                 ForEach(items) { item in
                     NavigationLink {
-                        GoalDetail(service: service, initial: item)
+                        GoalDetail(service: service, initial: item, voice: voice)
                     } label: {
                         VStack(alignment: .leading, spacing: 8) {
                             Label(item.title, systemImage: item.symbol).font(.headline).lineLimit(2)
@@ -180,6 +180,12 @@ private struct GoalEditor: View {
 
 struct GoalDetail: View {
     let service: GoalService
+    @ObservedObject var voice: VoiceController
+    let quick: Bool
+    let initialIssue: String?
+    @Environment(\.scenePhase) private var phase
+    @AppStorage("pa.bargeWhileReading") private var allowBarge = false
+    @State private var readOnSuccess: Bool
     @Environment(\.dismiss) private var dismiss
     @State private var goal: StewardGoal
     @State private var policy: AnalysisPolicy?
@@ -188,8 +194,13 @@ struct GoalDetail: View {
     @State private var working = false
     @State private var issue: String?
 
-    init(service: GoalService, initial: StewardGoal) {
+    init(service: GoalService, initial: StewardGoal, voice: VoiceController, quick: Bool = false,
+         automaticRead: Bool = false, initialIssue: String? = nil) {
         self.service = service
+        self.voice = voice
+        self.quick = quick
+        self.initialIssue = initialIssue
+        _readOnSuccess = State(initialValue: automaticRead)
         _goal = State(initialValue: initial)
     }
     private var method: String { goal.method }
@@ -213,6 +224,7 @@ struct GoalDetail: View {
                 LabeledContent("推进方式", value: goal.methodName)
                 LabeledContent("截止时间", value: goal.expires.formatted(date: .abbreviated, time: .shortened))
                 LabeledContent("已尝试", value: "\(goal.attempts) / 12 步")
+                if let initialIssue { Text(initialIssue).foregroundStyle(.orange) }
                 if let reason = goal.reasonText { Text(reason).font(.footnote).foregroundStyle(.orange) }
                 if let issue { Text(issue).foregroundStyle(.red) }
             }
@@ -223,7 +235,13 @@ struct GoalDetail: View {
                     if step.state == "running" { ProgressView("正在处理") }
                     if step.state == "held" { Text("已搁置，请核对后再推进。").foregroundStyle(.secondary) }
                     if let name = step.model { Text(name).font(.caption).foregroundStyle(.secondary) }
-                    if let text = step.result { Text(text).textSelection(.enabled) }
+                    if let text = step.result {
+                        Text(text).textSelection(.enabled)
+                        Button("朗读结果", systemImage: "speaker.wave.2") {
+                            readOnSuccess = false
+                            voice.speak(text, allowBarge: quick && allowBarge)
+                        }.buttonStyle(.borderless)
+                    }
                     if let refs = step.sources {
                         ForEach(Array(refs.enumerated()), id: \.offset) { _, ref in
                             if let raw = ref.url, let url = URL(string: raw), url.scheme == "https" {
@@ -244,12 +262,27 @@ struct GoalDetail: View {
                 Button("删除目标", role: .destructive) { operation = "delete" }
             }
         }
+        .safeAreaInset(edge: .bottom) {
+            if voice.isSpeaking {
+                Button("停止朗读") { voice.stopSpeaking() }.padding().frame(maxWidth: .infinity).background(.bar)
+            }
+        }
+        .onChange(of: goal.state, initial: true) { _, state in
+            guard readOnSuccess else { return }
+            if state != "running" { readOnSuccess = false }
+            if state == "done", phase == .active, let text = goal.steps.last?.result {
+                voice.speak(text, allowBarge: quick && allowBarge)
+            }
+        }
+        .onChange(of: phase) { _, next in if next != .active { readOnSuccess = false } }
+        .onChange(of: voice.audioInterrupted) { _, _ in readOnSuccess = false }
+        .onDisappear { readOnSuccess = false; if voice.isSpeaking { voice.stopSpeaking() } }
         .navigationTitle("目标详情")
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load() }
         .task { await load() }
-        .task(id: goal.state) {
-            while goal.state == "running" && !Task.isCancelled {
+        .task(id: phase == .active && goal.state == "running") {
+            while phase == .active && goal.state == "running" && !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(1)) } catch { return }
                 if !working && operation == nil { await load() }
             }
