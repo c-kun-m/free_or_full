@@ -1,0 +1,178 @@
+#!/usr/bin/env python3
+"""Build desktop previews from a clean Git checkout and an existing simulator Release archive."""
+import argparse
+import hashlib
+import io
+import os
+from pathlib import Path, PurePosixPath
+import plistlib
+import re
+import stat
+import subprocess
+import time
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[1]
+VERSION = '0.5.0'
+APP = 'PhoneAssistant.app/'
+SHOTS = ('chat-screen', 'pairing-screen', 'activity-trend', 'local-spending-summary',
+         'notification-delivery-state', 'sticker-studio')
+SOURCE = ['backend', 'apps', 'docs', 'scripts', 'packages', '.github/workflows',
+          '.gitattributes', '.gitignore', 'package.json', 'README.md', 'TECHNICAL_ARCHITECTURE.md',
+          'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'tsconfig.json']
+ALLOWED = {'.swift', '.go', '.ts', '.mjs', '.json', '.yaml', '.yml', '.ps1', '.sh', '.py',
+           '.mod', '.sum', '.md', '.png'}
+SIM = 'PhoneAssistant-Simulator.zip'
+TARGETS = {'Mac': [('darwin', 'arm64'), ('darwin', 'amd64')], 'Windows': [('windows', 'amd64')]}
+SECRET = re.compile(rb'(?:\bsk-[a-zA-Z0-9_-]{26,}|(?:^|\n)[ \t]*-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----)')
+
+
+def invoke(*args, env=None):
+    return subprocess.check_output(args, cwd=ROOT, env=env)
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def relative(name):
+    path = PurePosixPath(name)
+    if (not name or path.is_absolute() or '..' in path.parts or ':' in name or '\\' in name
+            or '.local' in path.parts or name != str(path)):
+        raise ValueError(f'unsafe archive name {name!r}')
+
+
+def check_sim(raw):
+    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        if archive.testzip():
+            raise ValueError('damaged simulator archive')
+        names = set()
+        for member in archive.infolist():
+            name = member.filename
+            relative(name.rstrip('/'))
+            if not name.startswith(APP) or name in names or stat.S_ISLNK(member.external_attr >> 16):
+                raise ValueError('unexpected simulator member')
+            names.add(name)
+            if not member.is_dir() and not re.fullmatch(
+                    r'(PhoneAssistant|Info\.plist|PkgInfo|Assets\.car|AppIcon[^/]*\.png|_CodeSignature/CodeResources)',
+                    name[len(APP):]):
+                raise ValueError(f'unexpected simulator file {name}')
+        info = plistlib.loads(archive.read(APP + 'Info.plist'))
+        if (info.get('CFBundleIdentifier') != 'com.phoneassistant.mobile'
+                or info.get('CFBundleShortVersionString') != VERSION
+                or info.get('CFBundleSupportedPlatforms') != ['iPhoneSimulator']
+                or not info.get('NSAlarmKitUsageDescription')
+                or not archive.read(APP + 'Assets.car')
+                or not archive.read(APP + 'PhoneAssistant').startswith(b'\xcf\xfa\xed\xfe\x0c\x00\x00\x01')):
+            raise ValueError('wrong version, platform, or architecture')
+
+
+def sources(revision):
+    # Never use untracked files, local configuration, test reports, or development credentials.
+    raw = invoke('git', 'archive', '--format=zip', revision, '--', *SOURCE)
+    result = {}
+    with zipfile.ZipFile(io.BytesIO(raw)) as z:
+        for member in z.infolist():
+            if member.is_dir():
+                continue
+            name = member.filename
+            relative(name)
+            if stat.S_ISLNK(member.external_attr >> 16) or (PurePosixPath(name).suffix not in ALLOWED
+                                                            and name not in {'.gitattributes', '.gitignore'}):
+                raise ValueError(f'unexpected source file {name}')
+            data = z.read(member)
+            if name.endswith('.png') and not name.startswith('apps/ios/PhoneAssistant/Assets.xcassets/'):
+                raise ValueError(f'unexpected source image {name}')
+            if SECRET.search(data):
+                raise ValueError(f'potential embedded credential in {name}')
+            result[name] = data
+    return result
+
+
+def third_party(env):
+    out = {'licenses/go/LICENSE': (Path(invoke('go', 'env', 'GOROOT', env=env).decode().strip()) / 'LICENSE').read_bytes()}
+    template = '{{if .Module}}{{if not .Module.Main}}{{.Module.Path}}@{{.Module.Version}}|{{.Module.Dir}}{{end}}{{end}}'
+    modules = invoke('go', '-C', 'backend', 'list', '-deps', '-f', template, './cmd/assistant', env=env)
+    for item in sorted(set(modules.decode().splitlines())):
+        if not item:
+            continue
+        name, folder = item.split('|', 1)
+        files = [p for p in Path(folder).iterdir() if p.is_file() and p.name.startswith(('LICENSE', 'COPYING', 'NOTICE'))]
+        if not files:
+            raise ValueError(f'no license for {name}')
+        for file in files:
+            out[f'licenses/{name}/{file.name}'] = file.read_bytes()
+    return out
+
+
+def build(output, target, revision):
+    files = {}
+    for system, arch in TARGETS[target]:
+        env = {**os.environ, 'GOOS': system, 'GOARCH': arch, 'CGO_ENABLED': '0', 'GOWORK': 'off'}
+        name = 'assistant.exe' if system == 'windows' else f'assistant-{system}-{arch}'
+        exe = output / 'bin' / name
+        invoke('go', '-C', 'backend', 'build', '-trimpath', '-buildvcs=true', '-o', exe, './cmd/assistant', env=env)
+        metadata = invoke('go', 'version', '-m', exe, env=env).decode()
+        for expected in ('vcs.revision=' + revision, 'vcs.modified=false', 'GOOS=' + system, 'GOARCH=' + arch, 'CGO_ENABLED=0'):
+            if expected not in metadata:
+                raise ValueError(f'check {name} build information for {expected}')
+        files[target.lower() + '/' + name] = exe.read_bytes()
+        files.update(third_party(env))
+    return files
+
+
+def write_zip(path, entries, stamp):
+    root = path.stem + '/'
+    with zipfile.ZipFile(path, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
+        for name, data in sorted(entries.items()):
+            relative(name)
+            meta = zipfile.ZipInfo(root + name, stamp)
+            meta.create_system = 3
+            executable = name.startswith('mac/') or name.endswith(('.sh', '.py'))
+            meta.external_attr = (stat.S_IFREG | (0o755 if executable else 0o644)) << 16
+            archive.writestr(meta, data, compress_type=zipfile.ZIP_DEFLATED)
+    with zipfile.ZipFile(path) as z:
+        if z.testzip() or {p.filename for p in z.infolist()} != {root + name for name in entries}:
+            raise ValueError('failed verification for ' + path.name)
+        for name, data in entries.items():
+            if z.read(root + name) != data:
+                raise ValueError('written data mismatch for ' + name)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--simulator', required=True, type=Path)
+    parser.add_argument('--screenshots', type=Path, help='Optional folder of reviewed, synthetic UI test screenshots')
+    parser.add_argument('--output', type=Path, default=ROOT / '.local' / 'v05-dist')
+    args = parser.parse_args()
+    output = args.output.resolve()
+    (output / 'bin').mkdir(exist_ok=True, parents=True)
+    revision = invoke('git', 'rev-parse', 'HEAD').decode().strip()
+    stamp = time.gmtime(int(invoke('git', 'log', '-1', '--format=%ct')))[:6]
+    app = args.simulator.read_bytes()
+    check_sim(app)
+    common = sources(revision)
+    common['REVISION.txt'] = ('Phone Assistant ' + VERSION + '\n' + revision + '\n').encode()
+    if args.screenshots:
+        for name in SHOTS:
+            filename = 'ui-' + name + '.png'
+            raw = (args.screenshots / filename).read_bytes()
+            if not raw.startswith(b'\x89PNG\r\n\x1a\n'):
+                raise ValueError(filename)
+            common['screenshots/' + filename] = raw
+    products = {'PhoneAssistant-Simulator-v05.zip': digest(app)}
+    (output / 'PhoneAssistant-Simulator-v05.zip').write_bytes(app)
+    for target in TARGETS:
+        files = {**common, **build(output, target, revision)}
+        if target == 'Mac':
+            files['simulator/' + SIM] = app
+        filename = f'PhoneAssistant-v05-{target}.zip'
+        write_zip(output / filename, files, stamp)
+        products[filename] = digest((output / filename).read_bytes())
+    checksums = ''.join(f'{value}  {name}\n' for name, value in sorted(products.items()))
+    (output / 'SHA256SUMS.txt').write_bytes(checksums.encode())
+    print(checksums, end='')
+
+
+if __name__ == '__main__':
+    main()

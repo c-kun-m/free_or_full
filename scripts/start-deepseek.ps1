@@ -13,6 +13,9 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $binary = Join-Path $root '.local/assistant.exe'
 if (-not (Test-Path -LiteralPath $binary -PathType Leaf)) {
+    $binary = Join-Path $root 'windows/assistant.exe'
+}
+if (-not (Test-Path -LiteralPath $binary -PathType Leaf)) {
     throw 'Build .local/assistant.exe first. See docs/HARNESS_VALIDATION.md.'
 }
 if (-not $Data) { $Data = Join-Path $root '.local/go-live' }
