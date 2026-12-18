@@ -71,11 +71,74 @@ final class AgendaTests: XCTestCase {
             XCTAssertEqual(item.rule, rule, text)
             XCTAssertEqual(item.channel, channel, text)
         }
-        for bad in ["提醒我开会","明天下午25点提醒我开会","提醒我今天十点买票","提醒我十点和十一点开会","明天 9:75 提醒我散步","二月三十号九点提醒我复盘","取消明天八点的闹钟","提醒我3秒后出门","每天明早八点提醒我开会"] {
+        for bad in ["提醒我开会","明天下午25点提醒我开会","提醒我今天十点买票","提醒我十点和十一点开会","明天 9:75 提醒我散步","二月三十号九点提醒我复盘","提醒我3秒后出门","每天明早八点提醒我开会"] {
             guard case .clarify = LocalCommand.parse(bad, now: now, calendar: cal) else { XCTFail(bad); continue }
         }
         XCTAssertNil(LocalCommand.parse("你觉得智能闹钟应该怎么开发？"))
         XCTAssertEqual(LocalCommand.parse("明天有哪些行程"), .upcoming(1))
+    }
+
+    func testExistingSchedulesAreSelectedNotRecreated() throws {
+        let now = try date(18, 14, 0)
+        let morning = try date(19, 8, 0)
+        let a = AgendaItem(title: "带合同", date: morning, channel: .alarm, calendar: cal)
+        let b = AgendaItem(title: "开会", date: morning, channel: .alarm, calendar: cal)
+        let c = AgendaItem(title: "开会", date: morning, calendar: cal)
+        guard case .agenda(let direct) = LocalCommand.parse("明早八点带合同", now: now, calendar: cal) else { return XCTFail() }
+        XCTAssertEqual(direct.date, morning)
+        XCTAssertEqual(direct.title, "带合同")
+        func options(_ text: String, _ rows: [AgendaItem]? = nil) throws -> [AgendaOption] {
+            guard case .changeAgenda(let change) = LocalCommand.parse(text, now: now, calendar: cal) else {
+                XCTFail("not an edit " + text)
+                return []
+            }
+            return change.candidates(rows ?? [a,b,c], now: now, calendar: cal)
+        }
+        let paused = try options("取消明天八点的闹钟")
+        XCTAssertEqual(paused.count, 2)
+        XCTAssertTrue(paused.allSatisfy { $0.value.paused })
+        let shifted = try XCTUnwrap(options("把带合同的闹钟推迟十五分钟").first)
+        XCTAssertEqual(shifted.original, a)
+        XCTAssertEqual(shifted.value.date, try date(19, 8, 15))
+        XCTAssertEqual(shifted.value.id, a.id)
+        let moved = try XCTUnwrap(options("把明天八点的带合同闹钟改到九点半").first)
+        XCTAssertEqual(moved.value.date, try date(19, 9, 30))
+        let changed = try XCTUnwrap(options("把带合同闹钟改到后天下午两点").first)
+        XCTAssertEqual(changed.value.date, try date(20, 14, 0))
+        XCTAssertTrue(try options("暂停后天的闹钟").isEmpty)
+        XCTAssertTrue(try options("关闭今天的行程").isEmpty)
+        XCTAssertEqual(try options("删除开会提醒").count, 2)
+        var recurring = a
+        recurring.rule = .daily
+        XCTAssertTrue(try options("把带合同提醒改到明早九点", [recurring]).isEmpty)
+        XCTAssertTrue(try options("把带合同提醒推迟20小时", [recurring]).isEmpty)
+        recurring.paused = true
+        let resumed = try XCTUnwrap(options("恢复每天的带合同闹钟", [recurring]).first)
+        XCTAssertFalse(resumed.value.paused)
+        for bad in ["删除所有提醒","把开会闹钟改成坏时间","把开会闹钟推迟0分钟"] {
+            guard case .clarify = LocalCommand.parse(bad, now: now, calendar: cal) else { XCTFail(bad); continue }
+        }
+    }
+
+    func testProposedChangeRequiresSelectionAndRetryDoesNotReinstall() async throws {
+        let book = DayBook(url: nil)
+        let alerts = FakeAlerts()
+        let model = AgendaModel(book: book, scheduler: alerts)
+        let day = DayModel(book: book)
+        let item = AgendaItem(title: "开会", date: Date().addingTimeInterval(3600))
+        try await model.save(item)
+        let intent = try XCTUnwrap(LocalCommand.parse("把开会提醒推迟半小时"))
+        await day.command(intent, original: "把开会提醒推迟半小时")
+        let proposed = try XCTUnwrap(day.agendaReview?.options.first)
+        XCTAssertEqual(alerts.installs.count, 1)
+        let before = try await book.one(AgendaItem.self, id: item.id)
+        XCTAssertEqual(before?.date, item.date)
+        try await model.save(proposed.value)
+        try await model.save(proposed.value)
+        XCTAssertEqual(alerts.installs.count, 2)
+        XCTAssertEqual(alerts.removals.count, 1)
+        XCTAssertEqual(model.entries.count, 1)
+        XCTAssertEqual(model.entries.first?.date, item.date.addingTimeInterval(1800))
     }
 
     func testRecurrenceAndPrivacy() throws {

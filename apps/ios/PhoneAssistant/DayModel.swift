@@ -37,6 +37,7 @@ final class DayModel: ObservableObject {
     @Published var alternatives: ExpenseAlternatives?
     @Published var sheet: ExpenseDraft?
     @Published var agendaDraft: AgendaDraft?
+    @Published var agendaReview: AgendaReview?
     @Published var reply: DayReply?
     @Published var issue: String?
     @Published private(set) var saving = false
@@ -105,6 +106,15 @@ final class DayModel: ObservableObject {
                 let interval = query.period.interval(at: date, offset: query.offset)
                 let groups = try await book.activities(interval, title: query.title, unit: query.unit)
                 if id == latestCommand && !Task.isCancelled { reply = DayReply(query.answer(groups)) }
+            } catch { if id == latestCommand { reply = DayReply(error.localizedDescription) } }
+        case .changeAgenda(let change):
+            do {
+                let rows = try await book.list(AgendaItem.self, limit: 1000)
+                guard !Task.isCancelled && id == latestCommand else { return }
+                let options = change.candidates(rows, now: date)
+                if options.isEmpty {
+                    reply = DayReply("没有找到可这样修改的提醒。请核对时间和关键词，或在「今日」手动编辑。当前行程未改变。")
+                } else { agendaReview = AgendaReview(change: change, options: options, original: original) }
             } catch { if id == latestCommand { reply = DayReply(error.localizedDescription) } }
         case .agenda(let event):
             agendaDraft = AgendaDraft(item: event, original: original)

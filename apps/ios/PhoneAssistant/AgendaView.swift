@@ -258,7 +258,7 @@ struct AgendaEditor: View {
             let state = try await agenda.save(item)
             if let original = draft.original {
                 let when = item.next(after: Date())?.formatted(date: .abbreviated, time: .shortened) ?? ""
-                day.reply = DayReply("「\(item.title)」\(when)，\(state.text)。")
+                day.reply = DayReply("「\(item.displayTitle)」\(when)，\(state.text)。", allowAutomaticRead: !item.hideDetail)
                 if model.draft == original { model.draft = "" }
             }
             dismiss()

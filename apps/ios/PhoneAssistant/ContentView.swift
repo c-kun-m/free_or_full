@@ -167,6 +167,9 @@ struct ContentView: View {
         .sheet(item: $day.sheet) { draft in
             ExpenseEditor(draft: draft).environmentObject(model).environmentObject(day)
         }
+        .sheet(item: $day.agendaReview) { review in
+            AgendaReviewView(review: review).environmentObject(model).environmentObject(agenda).environmentObject(day)
+        }
         .sheet(item: $day.agendaDraft) { draft in
             AgendaEditor(draft: draft).environmentObject(model).environmentObject(agenda).environmentObject(day)
         }

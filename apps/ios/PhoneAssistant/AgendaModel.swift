@@ -103,8 +103,11 @@ final class AgendaModel: ObservableObject {
         }
         let current = try await book.one(AgendaItem.self, id: item.id)
         if var existing = current {
-            if item.revision + 1 == existing.revision {
+            if item.revision < Int.max && item.revision + 1 == existing.revision {
                 existing.revision = item.revision
+                // Tickets are allocated locally when replacing the system
+                // schedule and are not part of a user's retried edit.
+                existing.ticket = item.ticket
                 if existing == item {
                     try await capture(at: now)
                     return statuses[item.id] ?? .unavailable

@@ -9,6 +9,10 @@ enum AgendaCommands {
     static func parse(_ input: String, now: Date, calendar: Calendar) -> LocalCommand? {
         var t = input.folding(options: .widthInsensitive, locale: Locale(identifier: "zh_CN"))
             .filter { !$0.isWhitespace && !",，。；;!！?".contains($0) }
+        if !signals.contains(where: { t.contains($0) }),
+           t.range(of: #"^(?:明早|明天|今天|后天|今晚|明晚)(?:上午|下午|晚上|早上)?[0-9一二两三四五六七八九十零〇]{1,3}(?:点钟?|时|:)(?:半|一刻|三刻|[0-9一二两三四五六七八九十零〇]{1,3}分?)?(?:带|拿|取|去|开会|出发|接|还书|寄|交|买|上课|出门)"#, options: .regularExpression) != nil {
+            t += "提醒"
+        }
         guard signals.contains(where: { t.contains($0) }) ||
             ["今天有什么安排","明天有什么安排","今天还有什么安排","今天有哪些安排","明天有哪些安排"].contains(t) else { return nil }
         if ["怎么","为什么","能不能","原理","设计","开发","实现","研究","请问","代码","如何"].contains(where: { t.contains($0) }) { return nil }

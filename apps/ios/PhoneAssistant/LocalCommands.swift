@@ -3,6 +3,7 @@ import Foundation
 enum LocalCommand: Equatable, Sendable {
     case activity(DayActivity)
     case activityReport(ActivityQuery)
+    case changeAgenda(AgendaChange)
     case agenda(AgendaItem)
     case upcoming(Int)
     case expenses([Expense])
@@ -14,6 +15,7 @@ enum LocalCommand: Equatable, Sendable {
         switch self {
         case .activity: "核对事项"
         case .activityReport: "本机统计"
+        case .changeAgenda: "核对行程变更"
         case .agenda: "核对行程"
         case .upcoming: "查看行程"
         case .expenses: "核对支出"
@@ -32,6 +34,7 @@ enum LocalCommand: Equatable, Sendable {
             if ExpenseCommands.explicit(text) { return .clarify("请把账目分成几组输入，每次最多 10 笔。") }
             return nil
         }
+        if let edit = AgendaChange.parse(text, now: now, calendar: calendar) { return edit }
         if let activity = ActivityCommands.parse(text, now: now, calendar: calendar) { return activity }
         if let correction = ExpenseCorrection.parse(text) { return correction }
         if let agenda = AgendaCommands.parse(text, now: now, calendar: calendar) { return agenda }
