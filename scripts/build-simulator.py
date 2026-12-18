@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+"""Build a standalone Apple silicon Simulator Release, without modifying a working Xcode project."""
+import argparse
+import os
+from pathlib import Path
+import platform
+import plistlib
+import shutil
+import subprocess
+import tempfile
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--output', type=Path, default=ROOT / '.local' / 'PhoneAssistant-Simulator.zip')
+    args = parser.parse_args()
+    if platform.system() != 'Darwin':
+        parser.error('Xcode on a Mac is required')
+    out = args.output.resolve()
+    if out.suffix.lower() != '.zip':
+        parser.error('Choose a .zip output')
+    out.parent.mkdir(exist_ok=True, parents=True)
+    with tempfile.TemporaryDirectory(prefix='pa-simulator-') as work:
+        stage = Path(work)
+        source = ROOT / 'apps' / 'ios'
+        shutil.copy2(source / 'project.yml', stage)
+        for group in ('PhoneAssistant', 'PhoneAssistantTests', 'PhoneAssistantUITests'):
+            (stage / group).mkdir()
+            for file in (source / group).glob('*.swift'):
+                shutil.copy2(file, stage / group)
+        catalog = Path('PhoneAssistant') / 'Assets.xcassets'
+        shutil.copytree(source / catalog, stage / catalog)
+        subprocess.run(['xcodegen', 'generate'], cwd=stage, check=True)
+        subprocess.run([
+            'xcodebuild', 'build', '-project', 'PhoneAssistant.xcodeproj', '-scheme', 'PhoneAssistant',
+            '-configuration', 'Release', '-destination', 'generic/platform=iOS Simulator',
+            '-derivedDataPath', str(stage / 'out'), 'ONLY_ACTIVE_ARCH=NO', 'ARCHS=arm64',
+            'CODE_SIGN_IDENTITY=-'
+        ], cwd=stage, check=True)
+        app = stage / 'out' / 'Build' / 'Products' / 'Release-iphonesimulator' / 'PhoneAssistant.app'
+        info = plistlib.loads((app / 'Info.plist').read_bytes())
+        if (info.get('CFBundleSupportedPlatforms') != ['iPhoneSimulator']
+                or info.get('CFBundleIdentifier') != 'com.phoneassistant.mobile'
+                or not (app / 'Assets.car').is_file()
+                or any(p.name in ('Loopback.json', 'LocalResearch.json') or p.suffix == '.xctest'
+                       for p in app.rglob('*'))):
+            raise ValueError('Unexpected app contents')
+        subprocess.run(['codesign', '--verify', '--strict', app], check=True)
+        with tempfile.TemporaryDirectory(prefix='pa-zip-', dir=out.parent) as temp:
+            bundle = Path(temp) / 'app.zip'
+            subprocess.run(['ditto', '-c', '-k', '--keepParent', app, bundle], check=True)
+            with zipfile.ZipFile(bundle) as z:
+                if z.testzip() or not z.read('PhoneAssistant.app/PhoneAssistant').startswith(
+                        b'\xcf\xfa\xed\xfe\x0c\x00\x00\x01'):
+                    raise ValueError('Invalid arm64 archive')
+            os.replace(bundle, out)
+        print(f'Built iOS Simulator {info["CFBundleShortVersionString"]} at {out}')
+
+
+if __name__ == '__main__':
+    main()

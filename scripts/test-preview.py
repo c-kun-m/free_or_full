@@ -1,0 +1,84 @@
+"""Offline tests for simulator selection and preview packaging. Run with python3 -B scripts/test-preview.py."""
+import io
+from pathlib import Path
+import plistlib
+import runpy
+import stat
+import tempfile
+import unittest
+import zipfile
+
+HERE = Path(__file__).resolve().parent
+LAUNCH = runpy.run_path(str(HERE / 'try-simulator.py'))
+PACK = runpy.run_path(str(HERE / 'package-preview.py'))
+
+
+def phone(name, state='Booted', model='iPhone-17'):
+    return {'deviceTypeIdentifier': 'com.apple.CoreSimulator.SimDeviceType.' + model,
+            'name': 'Renamed device', 'state': state, 'udid': name, 'isAvailable': True}
+
+
+def bundle(extra=None, arch=b'\xcf\xfa\xed\xfe\x0c\x00\x00\x01', platform='iPhoneSimulator'):
+    info = {'CFBundleIdentifier': 'com.phoneassistant.mobile',
+            'CFBundleShortVersionString': PACK['VERSION'], 'CFBundleSupportedPlatforms': [platform],
+            'NSAlarmKitUsageDescription': 'test'}
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, 'w') as z:
+        z.writestr(PACK['APP'] + 'Info.plist', plistlib.dumps(info))
+        z.writestr(PACK['APP'] + 'PhoneAssistant', arch)
+        z.writestr(PACK['APP'] + 'Assets.car', b'icon')
+        if extra:
+            z.writestr(extra, b'fixture')
+    return buf.getvalue()
+
+
+class PreviewTests(unittest.TestCase):
+    def test_choose_one_running_supported_iphone(self):
+        devices = {'com.apple.CoreSimulator.SimRuntime.iOS-26-2': [
+            phone('a'), phone('b', 'Shutdown'), phone('c', model='iPad-Pro')],
+            'com.apple.CoreSimulator.SimRuntime.iOS-17-0': [phone('old')],
+            'com.apple.CoreSimulator.SimRuntime.watchOS-26': [phone('wrong')]}
+        pick = LAUNCH['select_device']
+        self.assertEqual(pick({'devices': devices}, None), 'a')
+        for rejected in ['old', 'wrong', 'b', 'c', 'not-there']:
+            with self.assertRaises(ValueError):
+                pick({'devices': devices}, rejected)
+        devices['com.apple.CoreSimulator.SimRuntime.iOS-18-0'] = [phone('d')]
+        with self.assertRaises(ValueError):
+            pick({'devices': devices}, None)
+        self.assertEqual(pick({'devices': devices}, 'd'), 'd')
+
+    def test_reject_embedded_test_fixtures_and_device_binaries(self):
+        check = PACK['check_sim']
+        check(bundle())
+        for invalid in [bundle(arch=b'Intel'), bundle(platform='iPhoneOS'), bundle('../outside'),
+                        bundle('PhoneAssistant.app/Loopback.json'), bundle('PhoneAssistant.app/LocalResearch.json'),
+                        bundle('PhoneAssistant.app/Fake.xctest/test'), bundle('Other.app/Info.plist')]:
+            with self.assertRaises(ValueError):
+                check(invalid)
+
+    def test_archive_paths_and_secret_detection(self):
+        for bad in ['.local/go-demo/data', '../test', '/root', r'..\accounts', 'a//b', 'a/./b', 'C:/private']:
+            with self.assertRaises(ValueError):
+                PACK['relative'](bad)
+        for text in [b'sk-' + b'X' * 32, b'line\n' + b'-----BEGIN ' + b'PRIVATE KEY-----']:
+            self.assertIsNotNone(PACK['SECRET'].search(text))
+
+    def test_rebuild_same_content_and_preserve_execution_permissions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            file = Path(tmp) / 'Preview.zip'
+            payload = {'mac/assistant': b'app', 'scripts/launch.sh': b'launch', 'README.md': b'read'}
+            stamp = (2026, 12, 19, 1, 2, 4)
+            PACK['write_zip'](file, payload, stamp)
+            original = file.read_bytes()
+            PACK['write_zip'](file, dict(reversed(list(payload.items()))), stamp)
+            self.assertEqual(original, file.read_bytes())
+            with zipfile.ZipFile(file) as z:
+                for name in payload:
+                    mode = z.getinfo('Preview/' + name).external_attr >> 16
+                    self.assertTrue(stat.S_ISREG(mode))
+                    self.assertEqual(mode & 0o777, 0o644 if name == 'README.md' else 0o755)
+
+
+if __name__ == '__main__':
+    unittest.main()
