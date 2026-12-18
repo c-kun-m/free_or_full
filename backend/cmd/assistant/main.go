@@ -15,6 +15,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"math/big"
 	"net"
@@ -22,6 +23,8 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
+	"runtime/debug"
 	"slices"
 	"syscall"
 	"time"
@@ -83,41 +86,72 @@ func certificate(path string) (tls.Certificate, error) {
 	return tls.LoadX509KeyPair(path, path)
 }
 
-func run() error {
-	listDevices := flag.Bool("list-devices", false, "List paired device IDs in this data directory while the service is stopped")
-	revoke := flag.String("revoke-device", "", "Revoke one exact device ID offline and exit")
-	demo := flag.Bool("demo", false, "Use the isolated offline simulator")
-	listen := flag.String("listen", "127.0.0.1:4319", "HTTPS address")
-	dir := flag.String("data", "", "Private service data directory")
-	open := flag.String("openai", "", "Comma-separated chat models (OPENAI_API_KEY)")
-	google := flag.String("gemini", "", "Comma-separated chat models (GEMINI_API_KEY)")
-	deep := flag.String("deepseek", "", "Comma-separated chat models, e.g. deepseek-flash (DEEPSEEK_API_KEY)")
-	local := flag.String("ollama-local", "", "Local-only Ollama models for chat and analysis")
-	daily := flag.Int64("deepseek-daily-fen", 0, "CNY billing only: shared background daily cap in fen, also requires monthly cap")
-	monthly := flag.Int64("deepseek-monthly-fen", 0, "CNY billing only: shared background monthly cap in fen")
-	usd := flag.String("usd-models", "", "Comma-separated pinned background API IDs, with openai/ or gemini/ prefix")
-	cents := flag.Int64("usd-daily-cents", 0, "Shared daily background limit in US cents, also requires monthly cap and --usd-models")
-	monthCents := flag.Int64("usd-monthly-cents", 0, "Shared monthly background limit in US cents")
-	folder := flag.String("research-dir", "", "Dedicated public .md/.txt library for local research only")
-	web := flag.String("research-web", "", "Public search provider: wikipedia-zh, wikipedia-en or searxng:<public-host>")
-	webDaily := flag.Int("web-daily", 0, "Shared daily web operations (1-1000, opt-in only)")
-	codexBin := flag.String("codex-bin", "", "Absolute path to trusted Codex executable for isolated questions")
-	codexHome := flag.String("codex-profile-dir", "", "Private, dedicated, signed-in Codex profile (absolute path)")
-	codexModel := flag.String("codex-model", "", "Model for read-only Codex questions")
-	codexDaily := flag.Int("codex-daily", 0, "Shared daily Codex turn cap (1-100, not a currency cap)")
-	flag.Parse()
-	var hasRevoke bool
-	flag.Visit(func(f *flag.Flag) {
-		if f.Name == "revoke-device" {
+func version() string {
+	rev := ""
+	if info, ok := debug.ReadBuildInfo(); ok {
+		for _, item := range info.Settings {
+			if item.Key == "vcs.revision" && len(item.Value) >= 12 {
+				rev = " " + item.Value[:12]
+			}
+			if item.Key == "vcs.modified" && item.Value == "true" {
+				rev += "-dirty"
+			}
+		}
+	}
+	return "Phone Assistant 0.5.0 " + runtime.GOOS + "/" + runtime.GOARCH + rev
+}
+
+func run(ctx context.Context, args []string, out io.Writer) error {
+	options := flag.NewFlagSet("assistant", flag.ContinueOnError)
+	options.SetOutput(out)
+	showVersion := options.Bool("version", false, "Print version and exit")
+	listDevices := options.Bool("list-devices", false, "List paired device IDs in this data directory while the service is stopped")
+	revoke := options.String("revoke-device", "", "Revoke one exact device ID offline and exit")
+	demo := options.Bool("demo", false, "Use the isolated offline simulator")
+	listen := options.String("listen", "127.0.0.1:4319", "HTTPS address")
+	dir := options.String("data", "", "Private service data directory")
+	open := options.String("openai", "", "Comma-separated chat models (OPENAI_API_KEY)")
+	google := options.String("gemini", "", "Comma-separated chat models (GEMINI_API_KEY)")
+	deep := options.String("deepseek", "", "Comma-separated chat models, e.g. deepseek-flash (DEEPSEEK_API_KEY)")
+	local := options.String("ollama-local", "", "Local-only Ollama models for chat and analysis")
+	daily := options.Int64("deepseek-daily-fen", 0, "CNY billing only: shared background daily cap in fen, also requires monthly cap")
+	monthly := options.Int64("deepseek-monthly-fen", 0, "CNY billing only: shared background monthly cap in fen")
+	usd := options.String("usd-models", "", "Comma-separated pinned background API IDs, with openai/ or gemini/ prefix")
+	cents := options.Int64("usd-daily-cents", 0, "Shared daily background limit in US cents, also requires monthly cap and --usd-models")
+	monthCents := options.Int64("usd-monthly-cents", 0, "Shared monthly background limit in US cents")
+	folder := options.String("research-dir", "", "Dedicated public .md/.txt library for local research only")
+	web := options.String("research-web", "", "Public search provider: wikipedia-zh, wikipedia-en or searxng:<public-host>")
+	webDaily := options.Int("web-daily", 0, "Shared daily web operations (1-1000, opt-in only)")
+	codexBin := options.String("codex-bin", "", "Absolute path to trusted Codex executable for isolated questions")
+	codexHome := options.String("codex-profile-dir", "", "Private, dedicated, signed-in Codex profile (absolute path)")
+	codexModel := options.String("codex-model", "", "Model for read-only Codex questions")
+	codexDaily := options.Int("codex-daily", 0, "Shared daily Codex turn cap (1-100, not a currency cap)")
+	if err := options.Parse(args); err != nil {
+		return err
+	}
+	if *showVersion {
+		if len(args) != 1 {
+			return errors.New("--version must be used alone")
+		}
+		_, err := fmt.Fprintln(out, version())
+		return err
+	}
+	var hasRevoke, serviceFlags bool
+	options.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "revoke-device":
 			hasRevoke = true
+		case "list-devices", "data", "demo":
+		default:
+			serviceFlags = true
 		}
 	})
 	if hasRevoke && *revoke == "" {
 		return errors.New("a full device ID is required")
 	}
 	if *listDevices || *revoke != "" {
-		if flag.NArg() != 0 || *listDevices && *revoke != "" {
-			return errors.New("choose only --list-devices or --revoke-device <id>")
+		if serviceFlags || options.NArg() != 0 || *listDevices && *revoke != "" {
+			return errors.New("choose --list-devices or --revoke-device <id> with only --data and optional --demo")
 		}
 		mode := "live"
 		if *demo {
@@ -130,7 +164,7 @@ func run() error {
 		if err != nil {
 			return err
 		}
-		return json.NewEncoder(os.Stdout).Encode(devices)
+		return json.NewEncoder(out).Encode(devices)
 	}
 	caps := budget.ToolCaps{WebProvider: *web, WebDaily: *webDaily, CodexModel: *codexModel, CodexDaily: *codexDaily}
 	if !(budget.HostLimits{ToolCaps: caps}).Valid() || *codexDaily == 0 && (*codexBin != "" || *codexHome != "") {
@@ -145,7 +179,7 @@ func run() error {
 	}
 	var client *providers.Client
 	mode := "demo"
-	if flag.NArg() != 0 {
+	if options.NArg() != 0 {
 		return errors.New("unexpected positional argument")
 	}
 	if *demo {
@@ -212,8 +246,6 @@ func run() error {
 		return err
 	}
 	defer db.DB.Close()
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	var rt *harness.Runtime
 	var jobs *scheduler.Scheduler
 	if *demo {
@@ -237,22 +269,22 @@ func run() error {
 	srv := &http.Server{Handler: api, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: 90 * time.Second,
 		TLSConfig: &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}}
 	if *demo {
-		fmt.Println("Phone Assistant · OFFLINE DEMO · no external actions")
+		fmt.Fprintln(out, "Phone Assistant · OFFLINE DEMO · no external actions")
 	} else {
-		fmt.Println("Phone Assistant · LIVE · configured cloud chat may incur API charges")
+		fmt.Fprintln(out, "Phone Assistant · LIVE · configured cloud chat may incur API charges")
 		for _, s := range jobs.ToolSpecs() {
-			fmt.Printf("Research tool %s requires device quota and separate plan approval\n", s.Target)
+			fmt.Fprintf(out, "Research tool %s requires device quota and separate plan approval\n", s.Target)
 		}
 		if limits.USDModels != "" {
-			fmt.Printf("Text-only USD background available by device opt-in, shared caps %d cents/day and %d cents/month\n", *cents, *monthCents)
+			fmt.Fprintf(out, "Text-only USD background available by device opt-in, shared caps %d cents/day and %d cents/month\n", *cents, *monthCents)
 		}
 		if limits.Paid() {
-			fmt.Printf("DeepSeek Flash background available by device opt-in (CNY), shared caps %d fen/day and %d fen/month\n", *daily, *monthly)
+			fmt.Fprintf(out, "DeepSeek Flash background available by device opt-in (CNY), shared caps %d fen/day and %d fen/month\n", *daily, *monthly)
 		}
 	}
-	fmt.Println("Pairing code (one use, 5 minutes):", code)
-	fmt.Printf("TLS certificate SHA-256: %x\n", sha256.Sum256(cert.Certificate[0]))
-	fmt.Printf("Address: https://%s\n", listener.Addr())
+	fmt.Fprintln(out, "Pairing code (one use, 5 minutes):", code)
+	fmt.Fprintf(out, "TLS certificate SHA-256: %x\n", sha256.Sum256(cert.Certificate[0]))
+	fmt.Fprintf(out, "Address: https://%s\n", listener.Addr())
 	done := make(chan error, 1)
 	go func() { done <- srv.ServeTLS(listener, "", "") }()
 	select {
@@ -265,7 +297,9 @@ func run() error {
 	}
 }
 func main() {
-	if err := run(); err != nil {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := run(ctx, os.Args[1:], os.Stdout); err != nil && !errors.Is(err, flag.ErrHelp) {
 		log.Fatal(err)
 	}
 }
