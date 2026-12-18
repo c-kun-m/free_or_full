@@ -38,7 +38,19 @@ type execution struct {
 	owner  string
 	cancel context.CancelFunc
 	answer chan bool
+	// Last committed version of the current chat only. Protected by Runtime.mu.
+	chat *storage.Record
 }
+
+// Keep HTTP responses and runtime state independent, even if a client mutates
+// the nested metadata. Strings (including output) share immutable storage.
+func (e *execution) committed(r storage.Record) {
+	if r.Chat != nil {
+		r.Chat = &storage.Chat{TaskIDs: slices.Clone(r.Chat.TaskIDs)}
+		e.chat = &r
+	}
+}
+
 type Runtime struct {
 	personality atomic.Pointer[persona.Store]
 	mu          sync.Mutex
@@ -202,6 +214,7 @@ func (rt *Runtime) start(r storage.Record) {
 	run := &execution{cancel: cancel, owner: r.Device}
 	rt.active[r.ID] = run
 	if r.Chat != nil {
+		run.committed(r)
 		rt.chatID[r.Device] = r.ID
 	}
 	rt.wg.Add(1)
@@ -336,7 +349,13 @@ func (rt *Runtime) update(ref storage.Record, change func(*storage.Record)) erro
 		return context.Canceled
 	}
 	change(&current)
-	return rt.db.Save(&current, nil)
+	if err := rt.db.Save(&current, nil); err != nil {
+		return err
+	}
+	if run := rt.active[ref.ID]; run != nil && current.Chat != nil && current.Status == "running" {
+		run.committed(current)
+	}
+	return nil
 }
 
 // StopChat serializes with Submit. If a stop outruns its POST (or the phone
@@ -348,6 +367,10 @@ func (rt *Runtime) StopChat(owner, request string) (*storage.Record, error) {
 	}
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
+	if run := rt.active[rt.chatID[owner]]; run != nil && run.owner == owner && run.chat != nil && run.chat.RequestID == request {
+		turn, err := rt.cancelRecordLocked(*run.chat)
+		return &turn, err
+	}
 	rec, _, err := rt.db.ByRequest(owner, "chat", request)
 	if errors.Is(err, sql.ErrNoRows) {
 		_, err = rt.db.DB.Exec("INSERT INTO stopped_chats(owner,request) VALUES(?,?) ON CONFLICT DO NOTHING", owner, request)
@@ -356,7 +379,7 @@ func (rt *Runtime) StopChat(owner, request string) (*storage.Record, error) {
 	if err != nil {
 		return nil, err
 	}
-	turn, err := rt.cancelLocked(owner, "chat", rec.ID)
+	turn, err := rt.cancelRecordLocked(rec)
 	return &turn, err
 }
 
@@ -367,10 +390,18 @@ func (rt *Runtime) Cancel(owner, kind, id string) (storage.Record, error) {
 }
 
 func (rt *Runtime) cancelLocked(owner, kind, id string) (storage.Record, error) {
+	if run := rt.active[id]; kind == "chat" && run != nil && run.owner == owner && run.chat != nil {
+		return rt.cancelRecordLocked(*run.chat)
+	}
 	r, err := rt.db.Get(owner, kind, id)
 	if err != nil {
 		return r, err
 	}
+	return rt.cancelRecordLocked(r)
+}
+
+func (rt *Runtime) cancelRecordLocked(r storage.Record) (storage.Record, error) {
+	id := r.ID
 	switch r.Status {
 	case "queued", "running", "waiting_approval":
 	default:
@@ -383,11 +414,22 @@ func (rt *Runtime) cancelLocked(owner, kind, id string) (storage.Record, error) 
 	} else {
 		r.Status = "cancelled"
 	}
-	if err = rt.db.Save(&r, nil); err != nil {
+	// Notify the provider before waiting for the SQLite writer. No other
+	// callback can publish while we own mu. Acknowledge only a successful
+	// version-checked commit, including the matching event in the same txn.
+	if run != nil && r.Chat != nil {
+		run.cancel()
+	}
+	if err := rt.db.Save(&r, nil); err != nil {
 		return r, err
 	}
 	if run != nil {
-		run.cancel()
+		if r.Chat != nil {
+			// Future requests load the terminal record from the durable log.
+			run.chat = nil
+		} else {
+			run.cancel()
+		}
 	} else {
 		for i, p := range rt.pending {
 			if p.ID == id {

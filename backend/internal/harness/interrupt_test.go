@@ -2,6 +2,7 @@ package harness
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -36,6 +37,99 @@ func TestStopChatCompetesWithSubmission(t *testing.T) {
 		if !errors.Is(err, ErrConflict) && (err != nil || rec.Status != "cancelled") {
 			t.Fatal(rec, err)
 		}
+	}
+}
+
+type observedStop struct{ started, stopped chan struct{} }
+
+func (p observedStop) Generate(ctx context.Context, _ Input, emit func(string) error) (Response, error) {
+	if err := emit("first committed sentence"); err != nil {
+		return Response{}, err
+	}
+	close(p.started)
+	<-ctx.Done()
+	close(p.stopped)
+	return Response{}, ctx.Err()
+}
+
+func TestInterruptReachesProviderBeforeBlockedSQLiteButWaitsForDurableReceipt(t *testing.T) {
+	for _, method := range []string{"request", "id"} {
+		t.Run(method, func(t *testing.T) {
+			rt := setup(t)
+			p := observedStop{make(chan struct{}), make(chan struct{})}
+			rt.model = p
+			r, err := rt.Submit("a", "chat", storage.Command{RequestID: "quick", Prompt: "wait"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-p.started:
+			case <-time.After(2 * time.Second):
+				t.Fatal("provider never started")
+			}
+			// An ID guessed in another space must not affect the in-flight provider.
+			if _, err = rt.Cancel("b", "chat", r.ID); !errors.Is(err, sql.ErrNoRows) {
+				t.Fatal("cross device", err)
+			}
+			if _, err = rt.Cancel("a", "task", r.ID); !errors.Is(err, sql.ErrNoRows) {
+				t.Fatal("wrong kind", err)
+			}
+			r.TaskIDs = []string{"changed by caller"}
+			deadline := time.Now().Add(3 * time.Second)
+			for {
+				stored, err := rt.db.Get("a", "chat", r.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if stored.Version == 2 && stored.Output == "first committed sentence" {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("intermediate update not committed")
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+			conn, err := rt.db.DB.Conn(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			done := make(chan error, 1)
+			go func() {
+				if method == "request" {
+					_, e := rt.StopChat("a", "quick")
+					done <- e
+				} else {
+					_, e := rt.Cancel("a", "chat", r.ID)
+					done <- e
+				}
+			}()
+			select {
+			case <-p.stopped:
+			case <-time.After(1 * time.Second):
+				t.Fatal("database wait blocked provider interruption")
+			}
+			select {
+			case err := <-done:
+				t.Fatal("acknowledged before durable commit", err)
+			default:
+			}
+			if err = conn.Close(); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case err = <-done:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("missing receipt")
+			}
+			record, err := rt.Cancel("a", "chat", r.ID)
+			if err != nil || record.Status != "cancelled" || record.Version != 3 || record.Output != "first committed sentence" || len(record.TaskIDs) != 0 {
+				t.Fatal(record, err)
+			}
+		})
 	}
 }
 
