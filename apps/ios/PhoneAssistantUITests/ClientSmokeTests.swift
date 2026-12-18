@@ -38,6 +38,92 @@ final class ClientSmokeTests: XCTestCase {
         XCTAssertTrue(row.waitForNonExistence(timeout: 5))
     }
 
+    #if targetEnvironment(simulator)
+    @MainActor
+    func testLocalNotificationRoundTrip() {
+        let app = XCUIApplication()
+        app.launch()
+        XCTAssertTrue(app.tabBars.buttons["今日"].waitForExistence(timeout: 12))
+        app.tabBars.buttons["今日"].tap()
+        let create = app.buttons["newAgenda"]
+        XCTAssertTrue(create.waitForExistence(timeout: 6))
+        create.tap()
+        let input = app.textFields["agendaTitle"]
+        guard input.waitForExistence(timeout: 8) else { return XCTFail("Missing agenda editor") }
+        let name = "Meeting" + String(Int.random(in: 1000...9999))
+        input.tap()
+        input.typeText(name)
+        app.buttons["saveAgenda"].tap()
+        let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let alert = system.alerts.firstMatch
+        if alert.waitForExistence(timeout: 4) {
+            let message = alert.staticTexts.allElementsBoundByIndex.map(\.label).joined(separator: " ")
+            if message.localizedCaseInsensitiveContains("notification") || message.contains("通知") {
+                for label in ["Allow", "允许"] where alert.buttons[label].exists {
+                    alert.buttons[label].tap()
+                    break
+                }
+            }
+        }
+        let predicate = NSPredicate(format: "label CONTAINS[c] %@", name)
+        let row = app.buttons.matching(identifier: "agendaRow").matching(predicate).firstMatch
+        guard row.waitForExistence(timeout: 12) else { return XCTFail("Reminder missing after confirmation") }
+        XCTAssertTrue(row.label.contains("已安排"), row.label)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "Notification delivery state"
+        shot.lifetime = .keepAlways
+        add(shot)
+        row.tap()
+        let delete = app.buttons["删除行程"]
+        if !delete.isHittable { app.swipeUp() }
+        XCTAssertTrue(delete.waitForExistence(timeout: 6))
+        delete.tap()
+        app.buttons["确认删除"].tap()
+        XCTAssertTrue(row.waitForNonExistence(timeout: 6))
+    }
+    @MainActor
+    func testAlarmKitRoundTrip() throws {
+        guard #available(iOS 26.0, *) else { throw XCTSkip("AlarmKit not present") }
+        let app = XCUIApplication()
+        app.launch()
+        XCTAssertTrue(app.tabBars.buttons["今日"].waitForExistence(timeout: 12))
+        app.tabBars.buttons["今日"].tap()
+        app.buttons["newAgenda"].tap()
+        let channel = app.buttons["agendaChannel"]
+        guard channel.waitForExistence(timeout: 6) else { return XCTFail("Missing alert channel") }
+        channel.tap()
+        app.buttons["系统闹钟"].tap()
+        let input = app.textFields["agendaTitle"]
+        let name = "Alarm" + String(Int.random(in: 1000...9999))
+        input.tap()
+        input.typeText(name)
+        app.buttons["saveAgenda"].tap()
+        let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let alert = system.alerts.firstMatch
+        if alert.waitForExistence(timeout: 4) {
+            let message = alert.staticTexts.allElementsBoundByIndex.map(\.label).joined(separator: " ")
+            if message.localizedCaseInsensitiveContains("alarm") || message.contains("闹钟") {
+                for label in ["Allow", "允许"] where alert.buttons[label].exists {
+                    alert.buttons[label].tap()
+                    break
+                }
+            }
+        }
+        let row = app.buttons.matching(identifier: "agendaRow").matching(
+            NSPredicate(format: "label CONTAINS[c] %@", name)).firstMatch
+        guard row.waitForExistence(timeout: 10) else { return XCTFail("No alarm entry after confirmation") }
+        let scheduled = row.label.contains("已安排")
+        let state = row.label
+        row.tap()
+        let delete = app.buttons["删除行程"]
+        if !delete.isHittable { app.swipeUp() }
+        delete.tap()
+        app.buttons["确认删除"].tap()
+        XCTAssertTrue(row.waitForNonExistence(timeout: 6))
+        XCTAssertTrue(scheduled, state)
+    }
+    #endif
+
     @MainActor
     func testLaunchAndPairingForm() {
         let app = XCUIApplication()

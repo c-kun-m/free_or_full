@@ -1,0 +1,134 @@
+import Foundation
+import SwiftUI
+@preconcurrency import UserNotifications
+#if canImport(AlarmKit)
+import AlarmKit
+import ActivityKit
+#endif
+
+final class ForegroundAlerts: NSObject, UNUserNotificationCenterDelegate, @unchecked Sendable {
+    static let shared = ForegroundAlerts()
+    func userNotificationCenter(_ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification, withCompletionHandler handler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        handler([.banner, .list, .sound])
+    }
+}
+
+@MainActor
+final class SystemAlerts: AlertScheduling {
+    private let center = UNUserNotificationCenter.current()
+
+    init() { center.delegate = ForegroundAlerts.shared }
+
+    func snapshot() async -> AlertSnapshot {
+        let settings = await center.notificationSettings()
+        let ids = await center.pendingNotificationRequests().map(\.identifier)
+        var result = AlertSnapshot(notices: Set(ids),
+            canNotify: [.authorized, .provisional, .ephemeral].contains(settings.authorizationStatus),
+            audible: settings.soundSetting == .enabled && settings.authorizationStatus == .authorized)
+        #if canImport(AlarmKit)
+        if #available(iOS 26.0, *) {
+            let manager = AlarmManager.shared
+            if manager.authorizationState == .authorized {
+                result.alarms = try? Set(manager.alarms.map(\.id))
+            }
+        }
+        #endif
+        return result
+    }
+
+    func install(_ item: AgendaItem) async throws {
+        guard item.active, item.next(after: Date()) != nil else { throw AlertIssue.stale }
+        switch item.channel {
+        case .list: return
+        case .notification:
+            guard try await center.requestAuthorization(options: [.alert, .sound]) else { throw AlertIssue.denied }
+            let pending = await center.pendingNotificationRequests()
+            // Keep space for other app notifications. A weekday schedule uses
+            // five identifiers, individually verified after submission.
+            guard pending.count + item.notificationIDs.count <= 60 else { throw AlertIssue.tooMany }
+        case .alarm:
+            #if canImport(AlarmKit)
+            if #available(iOS 26.0, *) {
+                guard try await AlarmManager.shared.requestAuthorization() == .authorized else { throw AlertIssue.denied }
+            } else { throw AlertIssue.unsupported }
+            #else
+            throw AlertIssue.unsupported
+            #endif
+        }
+        let file = item.spoken ? try await SpokenSound.render(item) : nil
+        try Task.checkCancellation()
+        guard item.next(after: Date()) != nil else { throw AlertIssue.stale }
+        if item.channel == .notification {
+            let content = UNMutableNotificationContent()
+            content.title = "行程提醒"
+            content.body = item.displayTitle
+            content.threadIdentifier = "pa.agenda"
+            content.sound = file.map { .init(named: .init(rawValue: $0)) } ?? .default
+            for (id, components) in zip(item.notificationIDs, item.triggers) {
+                try Task.checkCancellation()
+                let trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: item.rule != .once)
+                guard trigger.nextTriggerDate() != nil else { throw AlertIssue.stale }
+                try await center.add(.init(identifier: id, content: content, trigger: trigger))
+            }
+            return
+        }
+        #if canImport(AlarmKit)
+        if #available(iOS 26.0, *) { try await installAlarm(item, file: file) }
+        else { throw AlertIssue.unsupported }
+        #else
+        throw AlertIssue.unsupported
+        #endif
+    }
+
+    func cancel(_ item: AgendaItem) async throws {
+        if item.channel == .notification {
+            center.removePendingNotificationRequests(withIdentifiers: item.notificationIDs)
+            center.removeDeliveredNotifications(withIdentifiers: item.notificationIDs)
+            let active = Set(await center.pendingNotificationRequests().map(\.identifier))
+            guard active.isDisjoint(with: item.notificationIDs) else { throw AlertIssue.unavailable }
+        } else if item.channel == .alarm {
+            #if canImport(AlarmKit)
+            if #available(iOS 26.0, *) {
+                let manager = AlarmManager.shared
+                if manager.authorizationState == .authorized, try manager.alarms.contains(where: { $0.id == item.ticket }) {
+                    try manager.cancel(id: item.ticket)
+                }
+            }
+            #endif
+        }
+        SpokenSound.discard(item.ticket)
+    }
+
+    func discardOldAudio(keeping tickets: Set<UUID>) { SpokenSound.clean(keeping: tickets) }
+
+    #if canImport(AlarmKit)
+    @available(iOS 26.0, *)
+    private struct Metadata: AlarmMetadata {}
+
+    @available(iOS 26.0, *)
+    private func installAlarm(_ item: AgendaItem, file: String?) async throws {
+        let label: LocalizedStringResource = "\(item.displayTitle)"
+        let alert: AlarmPresentation.Alert
+        if #available(iOS 26.1, *) {
+            alert = AlarmPresentation.Alert(title: label)
+        } else {
+            alert = AlarmPresentation.Alert(title: label, stopButton: AlarmButton(
+                text: "停止", textColor: .white, systemImageName: "stop.circle.fill"))
+        }
+        let attributes = AlarmAttributes<Metadata>(presentation: AlarmPresentation(alert: alert),
+            metadata: Metadata(), tintColor: .teal)
+        let schedule: Alarm.Schedule
+        if item.rule == .once { schedule = .fixed(item.date) }
+        else {
+            let days: [Locale.Weekday] = [.sunday,.monday,.tuesday,.wednesday,.thursday,.friday,.saturday]
+            let weekly = item.weekdays.map { days[$0 - 1] }
+            schedule = .relative(.init(time: .init(hour: item.hour, minute: item.minute), repeats: .weekly(weekly)))
+        }
+        let sound: AlertConfiguration.AlertSound = file.map { .named($0) } ?? .default
+        let config = AlarmManager.AlarmConfiguration<Metadata>.alarm(
+            schedule: schedule, attributes: attributes, sound: sound)
+        _ = try await AlarmManager.shared.schedule(id: item.ticket, configuration: config)
+    }
+    #endif
+}

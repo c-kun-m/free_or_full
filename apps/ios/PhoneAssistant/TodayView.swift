@@ -17,6 +17,7 @@ private extension ExpenseKind {
 
 struct TodayView: View {
     @EnvironmentObject private var day: DayModel
+    @EnvironmentObject private var agenda: AgendaModel
     @Environment(\.scenePhase) private var scenePhase
     @State private var removing: Expense?
     @State private var showBreakdown = false
@@ -38,13 +39,14 @@ struct TodayView: View {
 
     var body: some View {
         List {
+            AgendaSection()
             Section {
                 ExpenseOverview(header: header, showBreakdown: $showBreakdown)
             }.listRowInsets(EdgeInsets())
             if let error = day.issue {
                 Section {
                     Text(error).foregroundStyle(.red)
-                    Button("再试一次") { Task { await day.refresh() } }
+                    Button("再试一次") { Task { await day.refresh(); await agenda.refresh() } }
                 }
             }
             if showBreakdown && !day.spending.groups.isEmpty {
@@ -96,13 +98,14 @@ struct TodayView: View {
             }
         }
         .task(id: "\(day.period.rawValue)-\(day.offset)-\(day.displayed)") { await day.refresh() }
+        .task { await agenda.refresh() }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { Task { await day.refresh() } }
+            if phase == .active { Task { await day.refresh(); await agenda.refresh() } }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
-            Task { await day.refresh() }
+            Task { await day.refresh(); await agenda.refresh() }
         }
-        .refreshable { await day.refresh() }
+        .refreshable { await day.refresh(); await agenda.refresh() }
         .confirmationDialog("确定删除这笔支出？", isPresented: Binding(
             get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible, presenting: removing) { entry in
             Button("删除 \(entry.title) · \(Yuan.display(entry.fen))", role: .destructive) {

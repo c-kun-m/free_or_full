@@ -28,6 +28,7 @@ final class DayModel: ObservableObject {
     @Published var offset = 0
     @Published var displayed = 50
     @Published var sheet: ExpenseDraft?
+    @Published var agendaDraft: AgendaDraft?
     @Published var reply: DayReply?
     @Published var issue: String?
     @Published private(set) var saving = false
@@ -70,6 +71,23 @@ final class DayModel: ObservableObject {
         let id = UUID()
         latestCommand = id
         switch intent {
+        case .agenda(let event):
+            agendaDraft = AgendaDraft(item: event, original: original)
+        case .upcoming(let days):
+            let range = BookPeriod.day.interval(at: date, offset: days)
+            let label = ["今天", "明天", "后天"][min(2, max(days, 0))]
+            do {
+                let records = try await book.list(AgendaItem.self, limit: 1000)
+                let events: [(Date, String)] = records.compactMap { event in
+                    guard let when = event.occurrence(in: range), when > date else { return nil }
+                    return (when, event.title)
+                }.sorted { $0.0 < $1.0 }
+                let top = events.prefix(5).map { "\($0.0.formatted(date: .omitted, time: .shortened)) \($0.1)" }
+                if id == latestCommand && !Task.isCancelled {
+                    reply = DayReply(events.isEmpty ? "\(label)没有待办行程。" :
+                        "\(label)有 \(events.count) 项待办行程。\(top.joined(separator: "，"))。")
+                }
+            } catch { if id == latestCommand { reply = DayReply(error.localizedDescription) } }
         case .clarify(let text):
             reply = DayReply(text)
         case .expenses(let drafts):

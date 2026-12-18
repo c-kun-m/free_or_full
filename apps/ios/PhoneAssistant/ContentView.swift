@@ -5,6 +5,7 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var voice = VoiceController()
     @StateObject private var day = DayModel()
+    @StateObject private var agenda = AgendaModel()
     @State private var tab = 0
     @State private var dictationPrefix = ""
     @State private var showPairing = false
@@ -112,7 +113,11 @@ struct ContentView: View {
         .sheet(item: $day.sheet) { draft in
             ExpenseEditor(draft: draft).environmentObject(model).environmentObject(day)
         }
+        .sheet(item: $day.agendaDraft) { draft in
+            AgendaEditor(draft: draft).environmentObject(model).environmentObject(agenda).environmentObject(day)
+        }
         .environmentObject(day)
+        .environmentObject(agenda)
         .onChange(of: tab) { _, _ in voice.stop() }
         .onChange(of: voice.transcript) { _, text in
             model.draft = dictationPrefix + (dictationPrefix.isEmpty || text.isEmpty ? "" : " ") + text
@@ -136,12 +141,13 @@ struct ContentView: View {
         let text = model.draft
         if let command = LocalCommand.parse(text) {
             if case .spending = command { model.draft = "" }
+            if case .upcoming = command { model.draft = "" }
             Task { await day.command(command, original: text) }
         } else if model.canSend {
             day.reply = nil
             Task { await model.send() }
         } else {
-            day.reply = DayReply("可以直接说「记账 午餐 25 元」或「本周花了多少钱」。其他对话需要连接电脑。")
+            day.reply = DayReply("可以说「午餐 25 元」「本周花了多少钱」或「明早八点提醒我带电脑」。其他对话需要连接电脑。")
         }
     }
 
@@ -229,7 +235,7 @@ private struct WelcomeSection: View {
                     .font(.system(size: 38, weight: .medium)).foregroundStyle(.tint)
                     .accessibilityHidden(true)
                 Text("先从今天开始").font(.title2.bold())
-                Text("离线也能记账和查账。输入「午饭 25 元」试试。配对电脑后，可以聊天、整理记忆和推进目标。")
+                Text("输入「午饭 25 元」或「明早八点提醒我带电脑」。记账和行程可以离线使用。")
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Button(action: pair) {
                     Text("配对电脑").frame(maxWidth: .infinity)
