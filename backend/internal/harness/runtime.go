@@ -1,0 +1,339 @@
+package harness
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"log"
+	"net/http"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"phoneassistant/internal/storage"
+)
+
+type Fault struct {
+	Code    int
+	Message string
+}
+
+func (f *Fault) Error() string { return f.Message }
+
+var ErrConflict = &Fault{http.StatusConflict, "请求或操作已失效"}
+var ErrInvalid = &Fault{http.StatusBadRequest, "请求编号、内容或会话格式有误"}
+var ErrBusy = &Fault{http.StatusTooManyRequests, "任务队列已满"}
+var requestID = regexp.MustCompile("^[A-Za-z0-9_-]{1,100}$")
+
+type execution struct {
+	cancel context.CancelFunc
+	answer chan bool
+}
+type Runtime struct {
+	mu      sync.Mutex
+	db      *storage.Store
+	model   Provider
+	active  map[string]*execution
+	chatID  map[string]string
+	pending []storage.Record
+	busy    bool
+	stop    bool
+	wg      sync.WaitGroup
+}
+
+func New(db *storage.Store, model Provider) *Runtime {
+	return &Runtime{db: db, model: model, active: map[string]*execution{}, chatID: map[string]string{}}
+}
+
+func (rt *Runtime) Close() {
+	rt.mu.Lock()
+	rt.stop = true
+	for _, run := range rt.active {
+		run.cancel()
+	}
+	rt.mu.Unlock()
+	rt.wg.Wait()
+}
+
+func (rt *Runtime) Submit(owner, kind string, cmd storage.Command) (storage.Record, error) {
+	var empty storage.Record
+	if !requestID.MatchString(cmd.RequestID) || strings.TrimSpace(cmd.Prompt) == "" || utf8.RuneCountInString(cmd.Prompt) > 16000 || len(cmd.ConversationID) > 100 {
+		return empty, ErrInvalid
+	}
+	raw, _ := json.Marshal(cmd)
+	digest := sha256.Sum256(raw)
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	existing, hash, err := rt.db.ByRequest(owner, kind, cmd.RequestID)
+	if err == nil {
+		if !bytes.Equal(hash, digest[:]) {
+			return empty, ErrConflict
+		}
+		return existing, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return empty, err
+	}
+	if rt.stop {
+		return empty, ErrBusy
+	}
+	if cmd.ConversationID == "" {
+		cmd.ConversationID = storage.ID()
+	} else if err := rt.db.HasConversation(owner, kind, cmd.ConversationID); err != nil {
+		return empty, err
+	}
+	r := storage.Record{Command: cmd, ID: storage.ID(), Device: owner, Created: storage.Now()}
+	if kind == "chat" {
+		r.Chat = &storage.Chat{TaskIDs: []string{}}
+		r.Status = "running"
+		if previous := rt.chatID[owner]; previous != "" {
+			// A superseded exchange cannot emit late text, even from a slow provider.
+			if _, err := rt.cancelLocked(owner, "chat", previous); err != nil {
+				return empty, err
+			}
+		} else if len(rt.chatID) >= 4 {
+			return empty, ErrBusy
+		}
+	} else {
+		if len(rt.pending) >= 10 {
+			return empty, ErrBusy
+		}
+		r.Task = &storage.Task{}
+		r.Status = "queued"
+	}
+	if err = rt.db.Save(&r, digest[:]); err != nil {
+		return empty, err
+	}
+	if kind == "chat" {
+		rt.start(r)
+	} else {
+		rt.pending = append(rt.pending, r)
+		rt.pump()
+	}
+	return r, nil
+}
+
+func (rt *Runtime) pump() {
+	if rt.stop || rt.busy || len(rt.pending) == 0 {
+		return
+	}
+	first := rt.pending[0]
+	rt.pending = rt.pending[1:]
+	rt.busy = true
+	rt.start(first)
+}
+
+func (rt *Runtime) start(r storage.Record) {
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+	run := &execution{cancel: cancel}
+	rt.active[r.ID] = run
+	if r.Chat != nil {
+		rt.chatID[r.Device] = r.ID
+	}
+	rt.wg.Add(1)
+	go func() {
+		defer rt.wg.Done()
+		defer cancel()
+		var err error
+		// Batch tokens into at most one intermediate write per 80 ms. The
+		// final text and terminal status are always committed together.
+		var buffer strings.Builder
+		var flush *time.Timer
+		var flushErr error
+		publish := func(delta string) error {
+			rt.mu.Lock()
+			defer rt.mu.Unlock()
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			buffer.WriteString(delta)
+			if flush == nil {
+				flush = time.AfterFunc(80*time.Millisecond, func() {
+					rt.mu.Lock()
+					defer rt.mu.Unlock()
+					flush = nil
+					if ctx.Err() != nil || rt.active[r.ID] != run {
+						return
+					}
+					flushErr = rt.update(r, func(current *storage.Record) { current.Output += buffer.String() })
+					if flushErr != nil {
+						cancel()
+						return
+					}
+					buffer.Reset()
+				})
+			}
+			return nil
+		}
+		if r.Chat != nil {
+			direct := func(ctx context.Context, call func(context.Context) error) error { return call(ctx) }
+			err = Loop(ctx, rt.model, Input{Model: "demo-chat", Prompt: r.Prompt}, 8, direct, publish)
+		} else {
+			err = rt.demoTask(ctx, r, run, publish)
+		}
+
+		rt.mu.Lock()
+		defer rt.mu.Unlock()
+		if flush != nil {
+			flush.Stop()
+		}
+		saveErr := rt.update(r, func(current *storage.Record) {
+			switch {
+			case flushErr != nil:
+				message := "无法保存回答"
+				current.Status = "failed"
+				current.Error = &message
+			case ctx.Err() != nil || current.Status == "cancel_requested":
+				current.Status = "cancelled"
+			case err != nil:
+				message := "任务未完成"
+				current.Status = "failed"
+				current.Error = &message
+			default:
+				current.Status = "succeeded"
+				current.Output += buffer.String()
+			}
+			if current.Task != nil {
+				current.Approval = nil
+			}
+		})
+		if saveErr != nil && !errors.Is(saveErr, context.Canceled) {
+			log.Print("finish: ", saveErr)
+		}
+		delete(rt.active, r.ID)
+		if r.Chat != nil {
+			if rt.chatID[r.Device] == r.ID {
+				delete(rt.chatID, r.Device)
+			}
+		} else {
+			rt.busy = false
+			rt.pump()
+		}
+	}()
+}
+
+// The caller holds mu. Reloading the record avoids sharing mutable JSON
+// data with the HTTP response that accepted this request.
+func (rt *Runtime) update(ref storage.Record, change func(*storage.Record)) error {
+	current, err := rt.db.Get(ref.Device, ref.Kind(), ref.ID)
+	if err != nil {
+		return err
+	}
+	if current.Status == "cancelled" {
+		return context.Canceled
+	}
+	change(&current)
+	return rt.db.Save(&current, nil)
+}
+
+func (rt *Runtime) Cancel(owner, kind, id string) (storage.Record, error) {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	return rt.cancelLocked(owner, kind, id)
+}
+
+func (rt *Runtime) cancelLocked(owner, kind, id string) (storage.Record, error) {
+	r, err := rt.db.Get(owner, kind, id)
+	if err != nil {
+		return r, err
+	}
+	switch r.Status {
+	case "queued", "running", "waiting_approval":
+	default:
+		return r, nil
+	}
+	run := rt.active[id]
+	if r.Task != nil && run != nil {
+		r.Status = "cancel_requested"
+		r.Approval = nil
+	} else {
+		r.Status = "cancelled"
+	}
+	if err = rt.db.Save(&r, nil); err != nil {
+		return r, err
+	}
+	if run != nil {
+		run.cancel()
+	} else {
+		for i, p := range rt.pending {
+			if p.ID == id {
+				rt.pending = append(rt.pending[:i], rt.pending[i+1:]...)
+				break
+			}
+		}
+	}
+	return r, nil
+}
+
+func (rt *Runtime) Decide(owner, id, approval string, allow bool) error {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	r, err := rt.db.Get(owner, "task", id)
+	if err != nil {
+		return err
+	}
+	run := rt.active[id]
+	if r.Approval == nil || r.Approval.ID != approval || r.Status != "waiting_approval" || run == nil || run.answer == nil {
+		return ErrConflict
+	}
+	deadline, err := time.Parse(time.RFC3339Nano, r.Approval.Expires)
+	if err != nil || !time.Now().Before(deadline) {
+		return ErrConflict
+	}
+	r.Approval = nil
+	r.Status = "running"
+	if err = rt.db.Save(&r, nil); err != nil {
+		return err
+	}
+	run.answer <- allow
+	run.answer = nil
+	return nil
+}
+
+// An inert stand-in for the desktop executor used only by the demo binary.
+// An approval exercises the wire protocol and never launches a command.
+func (rt *Runtime) demoTask(ctx context.Context, r storage.Record, run *execution, publish func(string) error) error {
+	answer := make(chan bool, 1)
+	rt.mu.Lock()
+	if ctx.Err() != nil {
+		rt.mu.Unlock()
+		return ctx.Err()
+	}
+	err := rt.update(r, func(current *storage.Record) {
+		current.Status = "running"
+		thread, turn := "demo-"+r.ConversationID, r.ID
+		current.Thread = &thread
+		current.Turn = &turn
+		if r.Prompt == "approval" {
+			current.Status = "waiting_approval"
+			current.Approval = &storage.Approval{ID: storage.ID(), Method: "item/commandExecution/requestApproval", Description: "模拟审批，不执行命令", Expires: time.Now().Add(time.Minute).UTC().Format(time.RFC3339Nano)}
+			run.answer = answer
+		}
+	})
+	rt.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	switch r.Prompt {
+	case "hold":
+		<-ctx.Done()
+		return ctx.Err()
+	case "approval":
+		select {
+		case ok := <-answer:
+			if !ok {
+				return publish("模拟任务：已拒绝")
+			}
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Minute):
+			return errors.New("approval expired")
+		}
+	}
+	return publish("模拟任务：已完成")
+}

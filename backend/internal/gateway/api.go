@@ -1,0 +1,255 @@
+package gateway
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"database/sql"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
+	"phoneassistant/internal/harness"
+	"phoneassistant/internal/storage"
+)
+
+type API struct {
+	db       *storage.Store
+	rt       *harness.Runtime
+	mux      *http.ServeMux
+	shutdown context.Context
+	pairing  sync.Mutex
+	code     [32]byte
+	expires  time.Time
+	limits   sync.Mutex
+	counts   map[string]int
+	reset    time.Time
+}
+
+type endpoint func(http.ResponseWriter, *http.Request, string) error
+
+func New(ctx context.Context, db *storage.Store, rt *harness.Runtime) (*API, string) {
+	var random [16]byte
+	rand.Read(random[:])
+	code := hex.EncodeToString(random[:])
+	a := &API{db: db, rt: rt, shutdown: ctx, code: sha256.Sum256([]byte(code)), expires: time.Now().Add(5 * time.Minute), mux: http.NewServeMux()}
+	a.mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
+		send(w, 200, map[string]any{"ok": true, "protocol_version": 1})
+	})
+	a.mux.HandleFunc("POST /v1/pairings/claim", a.pair)
+	a.route("GET /v1/info", func(w http.ResponseWriter, r *http.Request, owner string) error {
+		send(w, 200, map[string]any{"protocol_version": 1, "project_name": "Go · 模拟环境", "assistant": map[string]any{"configured": true, "framework": "native", "demo": true}})
+		return nil
+	})
+	for _, path := range []string{"GET /v1/snapshot", "GET /v1/tasks"} {
+		a.route(path, func(w http.ResponseWriter, r *http.Request, owner string) error {
+			v, err := db.Snapshot(owner)
+			return reply(w, 200, v, err)
+		})
+	}
+	for _, kind := range []string{"chat", "task"} {
+		path := "/v1/" + kind + "s"
+		a.route("POST "+path, func(w http.ResponseWriter, r *http.Request, owner string) error {
+			var cmd storage.Command
+			if !decode(r, &cmd) {
+				return harness.ErrInvalid
+			}
+			rec, err := rt.Submit(owner, kind, cmd)
+			return reply(w, 202, rec, err)
+		})
+		a.route("GET "+path+"/{id}", func(w http.ResponseWriter, r *http.Request, owner string) error {
+			rec, err := db.Get(owner, kind, r.PathValue("id"))
+			return reply(w, 200, rec, err)
+		})
+		a.route("POST "+path+"/{id}/cancel", func(w http.ResponseWriter, r *http.Request, owner string) error {
+			rec, err := rt.Cancel(owner, kind, r.PathValue("id"))
+			return reply(w, 200, rec, err)
+		})
+	}
+	a.route("POST /v1/tasks/{id}/approval", func(w http.ResponseWriter, r *http.Request, owner string) error {
+		var input struct {
+			Approval string `json:"approval_id"`
+			Allow    *bool  `json:"allow"`
+		}
+		if !decode(r, &input) || input.Allow == nil || input.Approval == "" {
+			return harness.ErrInvalid
+		}
+		err := rt.Decide(owner, r.PathValue("id"), input.Approval, *input.Allow)
+		return reply(w, 200, map[string]bool{"accepted": true}, err)
+	})
+	a.route("GET /v1/events/history", a.events)
+	a.route("GET /v1/events", a.events)
+	return a, code
+}
+
+func decode(r *http.Request, out any) bool {
+	d := json.NewDecoder(r.Body)
+	d.DisallowUnknownFields()
+	return d.Decode(out) == nil && d.Decode(new(any)) == io.EOF
+}
+func send(w http.ResponseWriter, code int, value any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(value)
+}
+func reply(w http.ResponseWriter, status int, value any, err error) error {
+	if err == nil {
+		send(w, status, value)
+	}
+	return err
+}
+func fail(w http.ResponseWriter, code int, message string) {
+	send(w, code, map[string]string{"error": message})
+}
+func problem(w http.ResponseWriter, err error) {
+	var f *harness.Fault
+	switch {
+	case errors.As(err, &f):
+		fail(w, f.Code, f.Message)
+	case errors.Is(err, sql.ErrNoRows):
+		fail(w, 404, "Not found")
+	default:
+		log.Print("service error: ", err)
+		fail(w, 500, "Internal service error")
+	}
+}
+
+func (a *API) allow(r *http.Request) bool {
+	a.limits.Lock()
+	defer a.limits.Unlock()
+	if time.Now().After(a.reset) {
+		a.counts = make(map[string]int)
+		a.reset = time.Now().Add(time.Minute)
+	}
+	key, _, _ := net.SplitHostPort(r.RemoteAddr)
+	limit := 240
+	if r.URL.Path == "/v1/pairings/claim" {
+		key = "pair:" + key
+		limit = 5
+	}
+	a.counts[key]++
+	return a.counts[key] <= limit
+}
+func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Header.Get("Origin") != "" {
+		fail(w, 403, "Browser origins are not accepted")
+		return
+	}
+	if !a.allow(r) {
+		fail(w, 429, "Too many requests")
+		return
+	}
+	if r.ContentLength > 65536 {
+		fail(w, 413, "Request too large")
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 65536)
+	a.mux.ServeHTTP(w, r)
+}
+
+func (a *API) pair(w http.ResponseWriter, r *http.Request) {
+	var input struct{ Code, Name string }
+	if !decode(r, &input) || strings.TrimSpace(input.Name) == "" || utf8.RuneCountInString(input.Name) > 80 || len(input.Code) > 128 {
+		fail(w, 400, "Invalid pairing details")
+		return
+	}
+	a.pairing.Lock()
+	defer a.pairing.Unlock()
+	hash := sha256.Sum256([]byte(input.Code))
+	if !time.Now().Before(a.expires) || subtle.ConstantTimeCompare(hash[:], a.code[:]) != 1 {
+		fail(w, 401, "Pairing code invalid or expired")
+		return
+	}
+	var b [32]byte
+	rand.Read(b[:])
+	id, token := storage.ID(), base64.RawURLEncoding.EncodeToString(b[:])
+	digest := sha256.Sum256([]byte(token))
+	if _, err := a.db.DB.Exec("INSERT INTO devices(id,name,digest) VALUES(?,?,?)", id, input.Name, digest[:]); err != nil {
+		problem(w, err)
+		return
+	}
+	a.expires = time.Time{}
+	send(w, 201, map[string]string{"device_id": id, "token": token})
+}
+func (a *API) route(pattern string, fn endpoint) {
+	a.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+		token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if !ok || token == "" {
+			fail(w, 401, "Device authentication required")
+			return
+		}
+		hash := sha256.Sum256([]byte(token))
+		owner, err := a.db.Authenticate(hash[:])
+		if errors.Is(err, sql.ErrNoRows) {
+			fail(w, 401, "Invalid device credential")
+			return
+		}
+		if err != nil {
+			problem(w, err)
+			return
+		}
+		if err = fn(w, r, owner); err != nil {
+			problem(w, err)
+		}
+	})
+}
+
+func (a *API) events(w http.ResponseWriter, r *http.Request, owner string) error {
+	var cursor int64
+	if q := r.URL.Query(); q.Has("after") {
+		n, err := strconv.ParseUint(q.Get("after"), 10, 53)
+		if err != nil {
+			return harness.ErrInvalid
+		}
+		cursor = int64(n)
+	}
+	if r.URL.Path == "/v1/events/history" {
+		events, err := a.db.Events(owner, cursor)
+		return reply(w, 200, map[string]any{"events": events}, err)
+	}
+	conn, err := websocket.Accept(w, r, nil)
+	if err != nil {
+		return nil
+	} // Accept already wrote the failure.
+	defer conn.CloseNow()
+	ctx := conn.CloseRead(a.shutdown)
+	for {
+		// Subscribe before reading to close the query-to-wait race.
+		signal := a.db.Changes()
+		batch, err := a.db.Events(owner, cursor)
+		if err != nil {
+			return nil
+		}
+		for _, e := range batch {
+			sendCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			err = wsjson.Write(sendCtx, conn, e)
+			cancel()
+			if err != nil {
+				return nil
+			}
+			cursor = e.Seq
+		}
+		if len(batch) == 100 {
+			continue
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-signal:
+		}
+	}
+}

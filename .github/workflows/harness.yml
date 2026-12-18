@@ -1,0 +1,53 @@
+name: Harness
+on:
+  pull_request:
+    paths:
+      - 'backend/**'
+      - 'packages/contracts/**'
+      - 'scripts/check-v1.mjs'
+      - 'apps/companion/**'
+      - '.github/workflows/harness.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  contract:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-15, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: pnpm/action-setup@v4
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test
+      - name: Verify modules and native tests
+        working-directory: backend
+        run: |
+          go mod verify
+          go vet ./...
+          go test -count=1 ./...
+      - name: Check for races
+        if: runner.os != 'Windows'
+        working-directory: backend
+        run: go test -race ./...
+      - name: Build isolated service
+        shell: bash
+        working-directory: backend
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          mkdir -p ../.local
+          go build -trimpath -o "../.local/assistant$(go env GOEXE)" ./cmd/assistant
+      - name: Exercise both HTTPS and WSS implementations
+        run: pnpm check:v1

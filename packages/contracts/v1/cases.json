@@ -1,0 +1,66 @@
+{
+  "pair": {
+    "name": "Contract iPhone"
+  },
+  "message": {
+    "request_id": "chat-one",
+    "prompt": "你好，管家！"
+  },
+  "cancel": {
+    "request_id": "chat-stop",
+    "prompt": "hold"
+  },
+  "code": {
+    "request_id": "task-approve",
+    "prompt": "approval"
+  },
+  "rejected": {
+    "request_id": "task-deny",
+    "prompt": "approval"
+  },
+  "stopTask": {
+    "request_id": "task-stop",
+    "prompt": "hold"
+  },
+  "conflict": 409,
+  "chatKeys": [
+    "id",
+    "device_id",
+    "request_id",
+    "conversation_id",
+    "prompt",
+    "status",
+    "output",
+    "error",
+    "task_ids",
+    "created_at",
+    "updated_at",
+    "version"
+  ],
+  "taskKeys": [
+    "id",
+    "device_id",
+    "request_id",
+    "conversation_id",
+    "prompt",
+    "status",
+    "output",
+    "output_truncated",
+    "error",
+    "progress",
+    "thread_id",
+    "turn_id",
+    "approval",
+    "created_at",
+    "updated_at",
+    "version"
+  ],
+  "eventKeys": [
+    "protocol_version",
+    "event_id",
+    "event_seq",
+    "type",
+    "occurred_at",
+    "payload"
+  ]
+}

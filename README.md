@@ -1,5 +1,9 @@
 # Phone Assistant
 
+**v0.4 开发入口**　[Go 服务与后台限额演示](docs/HARNESS_VALIDATION.md)已支持独立运行，采用自研循环和模拟模型。服务默认监听本机 4319 端口，数据与下方 4318 原型隔离。参见[系统架构](docs/HARNESS_IMPLEMENTATION.md)和[用量规范](docs/MODEL_BUDGET.md)。
+
+## 现有 TypeScript 原型
+
 独立 iOS 助手 App＋基于 LangChain 的电脑助手。手机提供文字聊天与 App 内语音，Siri 不是使用前提。总体规划见 [技术架构](TECHNICAL_ARCHITECTURE.md)，实际交付范围见 [实施记录](docs/IMPLEMENTATION_STATUS.md)。
 
 电脑端已实现 LangChain `createAgent`、普通聊天、历史关键词查询、Codex 任务工具、流式文字与回答取消，并保留 HTTPS 配对、持久任务、审批、任务取消和事件重放。SwiftUI 源码提供聊天页、电脑任务页、本地缓存、语音转文字、结果朗读和按钮打断。

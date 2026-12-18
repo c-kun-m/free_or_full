@@ -8,6 +8,9 @@ dist/
 *.sqlite-shm
 *.sqlite-wal
 tls.json
+demo-identity.pem
+/backend/assistant
+/backend/assistant.exe
 .DS_Store
 *.xcuserstate
 xcuserdata/

@@ -13,6 +13,7 @@
     "start": "node dist/apps/companion/src/main.js",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "check:v1": "pnpm build && node scripts/check-v1.mjs",
     "smoke:codex": "tsx scripts/codex-smoke.ts",
     "smoke:service": "pnpm build && tsx scripts/service-smoke.ts"
   },
