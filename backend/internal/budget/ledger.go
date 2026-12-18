@@ -28,6 +28,9 @@ type Policy struct {
 	Version      int              `json:"version"`
 	Enabled      bool             `json:"enabled"`
 	Paused       bool             `json:"paused"`
+	DreamEnabled bool             `json:"dream_enabled"`
+	DreamAt      string           `json:"dream_at"`
+	CollectChats bool             `json:"collect_chats"`
 	Daily        int              `json:"daily"`
 	Weekly       int              `json:"weekly"`
 	PerRun       int              `json:"per_run"`
@@ -50,13 +53,22 @@ func Preset(name string) (Policy, error) {
 	default:
 		return Policy{}, Invalid
 	}
-	return Policy{Enabled: daily > 0, Daily: daily, Weekly: weekly, PerRun: perRun, DailySeconds: seconds, RunSeconds: run,
+	return Policy{DreamAt: "02:00", Enabled: daily > 0, Daily: daily, Weekly: weekly, PerRun: perRun, DailySeconds: seconds, RunSeconds: run,
 		Routes:      map[string]Route{"memory": {organize, Economy}, "reflection": {reflect, Economy}, "research": {study, Research}},
 		ModelLimits: map[string]int{Economy: daily, Research: daily}}, nil
 }
 
 func (p Policy) validate() error { return p.validateFor([]string{Economy, Research}) }
 func (p Policy) validateFor(models []string) error {
+	if p.DreamAt != "" || p.DreamEnabled {
+		at, err := time.Parse("15:04", p.DreamAt)
+		if err != nil || at.Format("15:04") != p.DreamAt {
+			return Invalid
+		}
+	}
+	if p.CollectChats && !p.DreamEnabled || p.DreamEnabled && !p.Enabled {
+		return Invalid
+	}
 	if p.Daily < 0 || p.Daily > 10000 || p.Weekly < 0 || p.Weekly > 70000 || p.PerRun < 0 || p.PerRun > 100 ||
 		p.DailySeconds < 0 || p.DailySeconds > 86400 || p.RunSeconds < 0 || p.RunSeconds > p.DailySeconds {
 		return Invalid
@@ -162,6 +174,9 @@ func (l *Ledger) policy(q query, owner string) (Policy, error) {
 }
 func (l *Ledger) Policy(owner string) (Policy, error) { return l.policy(l.db, owner) }
 func (l *Ledger) Save(owner string, p Policy) (Policy, error) {
+	if p.DreamAt == "" && !p.DreamEnabled {
+		p.DreamAt = "02:00"
+	}
 	if err := p.validateFor(l.models); err != nil {
 		return Policy{}, err
 	}

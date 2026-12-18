@@ -18,6 +18,7 @@ import (
 )
 
 const (
+	deepSeek  = "https://api.deepseek.com/chat/completions"
 	openAI    = "https://api.openai.com/v1/responses"
 	gemini    = "https://generativelanguage.googleapis.com/v1beta/models/"
 	local     = "http://127.0.0.1:11434/api/"
@@ -25,21 +26,21 @@ const (
 )
 
 type Client struct {
-	http                 *http.Client
-	models, background   []string
-	openAIKey, geminiKey string
+	http                              *http.Client
+	models, background                []string
+	openAIKey, geminiKey, deepSeekKey string
 }
 
 var modelName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}$`)
 var localName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,99}$`)
 
 // New does not initiate requests. Only read explicitly selected API keys.
-func New(open, google, ollama string, getEnv func(string) string) (*Client, error) {
+func New(open, google, ollama, deep string, getEnv func(string) string) (*Client, error) {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.Proxy = nil // in particular, loopback requests must remain on this host
 	c := &Client{http: &http.Client{Transport: tr, Timeout: 120 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, background: []string{}}
 	for _, item := range []struct{ prefix, names string }{
-		{"openai", open}, {"gemini", google}, {"ollama", ollama},
+		{"openai", open}, {"gemini", google}, {"deepseek", deep}, {"ollama", ollama},
 	} {
 		if item.names == "" {
 			continue
@@ -52,7 +53,7 @@ func New(open, google, ollama string, getEnv func(string) string) (*Client, erro
 				valid = localName.MatchString(name) && !strings.Contains(strings.ToLower(name), "cloud") && !strings.Contains(name, "..")
 				c.background = append(c.background, id)
 			}
-			if !valid || len(c.models) >= 32 || slices.Contains(c.models, id) {
+			if !valid || strings.HasPrefix(strings.ToLower(name), "sk-") || len(c.models) >= 32 || slices.Contains(c.models, id) {
 				return nil, errors.New("invalid or duplicate model, or more than 32 models")
 			}
 			c.models = append(c.models, id)
@@ -72,6 +73,15 @@ func New(open, google, ollama string, getEnv func(string) string) (*Client, erro
 		if c.geminiKey == "" {
 			return nil, errors.New("missing GEMINI_API_KEY")
 		}
+	}
+	if deep != "" {
+		c.deepSeekKey = strings.TrimSpace(getEnv("DEEPSEEK_API_KEY"))
+		if c.deepSeekKey == "" {
+			return nil, errors.New("missing DEEPSEEK_API_KEY")
+		}
+	}
+	if len(c.background) == 0 {
+		c.background = []string{"builtin/extractive"}
 	}
 	return c, nil
 }
@@ -93,6 +103,8 @@ func (c *Client) post(ctx context.Context, endpoint string, body any) (io.ReadCl
 	}
 	req.Header.Set("Content-Type", "application/json")
 	switch {
+	case endpoint == deepSeek:
+		req.Header.Set("Authorization", "Bearer "+c.deepSeekKey)
 	case endpoint == openAI:
 		req.Header.Set("Authorization", "Bearer "+c.openAIKey)
 	case strings.HasPrefix(endpoint, gemini):
@@ -118,6 +130,8 @@ func (c *Client) post(ctx context.Context, endpoint string, body any) (io.ReadCl
 	switch res.StatusCode {
 	case 401, 403:
 		return nil, &harness.Fault{Code: 502, Message: "模型授权失败，请在电脑上检查凭证和模型权限"}
+	case 402:
+		return nil, &harness.Fault{Code: 502, Message: "模型服务余额不足，未自动重试"}
 	case 429:
 		return nil, &harness.Fault{Code: 502, Message: "模型服务限流或额度不足，未自动重试"}
 	}
@@ -153,6 +167,9 @@ func (c *Client) Generate(ctx context.Context, in harness.Input, emit func(strin
 	var endpoint string
 	var body any
 	switch kind {
+	case "deepseek":
+		endpoint = deepSeek
+		body = map[string]any{"model": name, "messages": messages, "stream": true, "max_tokens": maxTokens, "thinking": map[string]string{"type": "disabled"}}
 	case "openai":
 		endpoint = openAI
 		body = map[string]any{"model": name, "store": false, "stream": true, "input": messages, "max_output_tokens": maxTokens}

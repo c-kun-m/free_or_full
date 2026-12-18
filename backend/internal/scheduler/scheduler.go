@@ -1,5 +1,4 @@
-// Package scheduler runs one explicitly requested analysis at a time per device.
-// There is no periodic trigger. Restart does not replay any job.
+// Package scheduler serializes manual and scheduled analysis per paired device.
 package scheduler
 
 import (
@@ -15,6 +14,7 @@ import (
 
 	"phoneassistant/internal/budget"
 	"phoneassistant/internal/harness"
+	"phoneassistant/internal/memory"
 	"phoneassistant/internal/storage"
 )
 
@@ -27,12 +27,13 @@ type Job struct {
 }
 type Result struct {
 	Job
-	ID     string `json:"id"`
-	Model  string `json:"model"`
-	Policy int    `json:"policy_version"`
-	Status string `json:"status"`
-	Reason string `json:"reason,omitempty"`
-	Output string `json:"output,omitempty"`
+	ID        string `json:"id"`
+	Model     string `json:"model"`
+	Policy    int    `json:"policy_version"`
+	Status    string `json:"status"`
+	Reason    string `json:"reason,omitempty"`
+	Output    string `json:"output,omitempty"`
+	Scheduled bool   `json:"scheduled,omitempty"`
 }
 type active struct {
 	id     string
@@ -43,9 +44,11 @@ type Scheduler struct {
 	provider harness.Provider
 	demo     bool
 	Ledger   *budget.Ledger
+	Memory   *memory.Store
 	mu       sync.Mutex
 	running  map[string]active
 	stopped  bool
+	wake     chan struct{}
 	wg       sync.WaitGroup
 }
 
@@ -55,7 +58,7 @@ func New(db *sql.DB) (*Scheduler, error) {
 
 func NewLocal(db *sql.DB, provider harness.Provider, models []string) (*Scheduler, error) {
 	for _, id := range models {
-		if !strings.HasPrefix(id, "ollama/") {
+		if id != Extractive && !strings.HasPrefix(id, "ollama/") {
 			return nil, budget.Invalid
 		}
 	}
@@ -76,7 +79,14 @@ func open(db *sql.DB, provider harness.Provider, models []string, demo bool) (*S
 	if err != nil {
 		return nil, err
 	}
-	return &Scheduler{db: db, provider: provider, demo: demo, Ledger: ledger, running: map[string]active{}}, nil
+	mem, err := memory.Open(db)
+	if err != nil {
+		return nil, err
+	}
+	if err = mem.EnableCapture(); err != nil {
+		return nil, err
+	}
+	return &Scheduler{db: db, provider: provider, demo: demo, Ledger: ledger, Memory: mem, running: map[string]active{}, wake: make(chan struct{}, 1)}, nil
 }
 func (d *Scheduler) Close() {
 	d.mu.Lock()
@@ -119,6 +129,7 @@ func (d *Scheduler) Configure(owner string, p budget.Policy) (budget.Policy, err
 	defer d.mu.Unlock()
 	next, err := d.Ledger.Save(owner, p)
 	if err == nil {
+		d.Wake()
 		// Changes invalidate every outstanding permission, including model choice.
 		if a, ok := d.running[owner]; ok {
 			a.cancel()
@@ -162,9 +173,14 @@ func (d *Scheduler) Start(owner string, job Job) (Result, error) {
 		ok = ok && job.Scenario == "" && len(job.Note) <= 16000 && strings.TrimSpace(job.Note) != "" && job.Version > 0
 		prompt += "\n\n" + job.Note
 	}
-	if !ok || !validID.MatchString(job.RequestID) {
+	if !ok || !validID.MatchString(job.RequestID) || strings.HasPrefix(job.RequestID, "dream-") {
 		return zero, budget.Invalid
 	}
+	return d.startLocked(owner, job, prompt, nil)
+}
+
+func (d *Scheduler) startLocked(owner string, job Job, prompt string, sources []memory.Source) (Result, error) {
+	var zero Result
 	old, err := load(d.db.QueryRow("SELECT body,state FROM demo_jobs WHERE owner=? AND request=?", owner, job.RequestID))
 	if err == nil {
 		if old.Job != job {
@@ -182,14 +198,17 @@ func (d *Scheduler) Start(owner string, job Job) (Result, error) {
 	if err != nil {
 		return zero, err
 	}
-	if !d.demo && p.Version != job.Version {
+	if (!d.demo || sources != nil) && p.Version != job.Version {
 		return zero, budget.Conflict
 	}
 	route, ok := p.Routes[job.Category]
 	if !ok {
 		return zero, budget.Invalid
 	}
-	r := Result{Job: job, ID: storage.ID(), Model: route.Model, Policy: p.Version, Status: "running"}
+	if sources != nil && (!p.DreamEnabled || !p.Enabled || p.Paused || route.Limit == 0) {
+		return zero, budget.Conflict
+	}
+	r := Result{Job: job, Scheduled: sources != nil, ID: storage.ID(), Model: route.Model, Policy: p.Version, Status: "running"}
 	if !p.Enabled || p.Paused {
 		r.Status = "blocked"
 		r.Reason = "disabled"
@@ -198,7 +217,18 @@ func (d *Scheduler) Start(owner string, job Job) (Result, error) {
 	if err != nil {
 		return zero, err
 	}
-	_, err = d.db.Exec("INSERT INTO demo_jobs(id,owner,request,body,state) VALUES(?,?,?,?,?)", r.ID, owner, job.RequestID, string(raw), r.Status)
+	tx, err := d.db.Begin()
+	if err != nil {
+		return zero, err
+	}
+	defer tx.Rollback()
+	_, err = tx.Exec("INSERT INTO demo_jobs(id,owner,request,body,state) VALUES(?,?,?,?,?)", r.ID, owner, job.RequestID, string(raw), r.Status)
+	if err == nil && r.Scheduled {
+		err = memory.Claim(tx, owner, r.ID, sources)
+	}
+	if err == nil {
+		err = tx.Commit()
+	}
 	if err != nil || r.Status != "running" {
 		return r, err
 	}
@@ -223,7 +253,14 @@ func (d *Scheduler) execute(ctx context.Context, owner string, p budget.Policy, 
 		child, cancel := context.WithTimeout(ctx, limit)
 		defer cancel()
 		start := time.Now()
-		if err = child.Err(); err == nil {
+		eligible, err := d.Memory.Eligible(owner)
+		if err == nil && !eligible {
+			err = context.Canceled
+		}
+		if err == nil {
+			err = child.Err()
+		}
+		if err == nil {
 			err = call(child)
 		}
 		if e := d.Ledger.Settle(req, time.Since(start)); e != nil {
@@ -232,7 +269,11 @@ func (d *Scheduler) execute(ctx context.Context, owner string, p budget.Policy, 
 		return err
 	}
 	var output string
-	err := harness.Loop(ctx, d.provider, harness.Input{Model: r.Model, Prompt: prompt}, p.PerRun+1, attempt, func(part string) error {
+	provider := d.provider
+	if r.Model == Extractive || (d.demo && r.Scheduled) {
+		provider = extractive{category: r.Category}
+	}
+	err := harness.Loop(ctx, provider, harness.Input{Model: r.Model, Prompt: prompt}, p.PerRun+1, attempt, func(part string) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -242,8 +283,14 @@ func (d *Scheduler) execute(ctx context.Context, owner string, p budget.Policy, 
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	defer delete(d.running, owner)
+	if r.Scheduled {
+		defer d.Wake()
+	}
 	var limit budget.Limit
+	allowed, authErr := d.Memory.Eligible(owner)
 	switch {
+	case !allowed || authErr != nil:
+		r.Status = "cancelled"
 	case errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded):
 		r.Status = "blocked"
 		r.Reason = "time"
@@ -259,10 +306,7 @@ func (d *Scheduler) execute(ctx context.Context, owner string, p budget.Policy, 
 		r.Status = "succeeded"
 		r.Output = output
 	}
-	raw, err := json.Marshal(r)
-	if err == nil {
-		_, err = d.db.Exec("UPDATE demo_jobs SET body=?,state=? WHERE id=? AND owner=?", string(raw), r.Status, r.ID, owner)
-	}
+	err = d.finish(owner, r)
 	if err != nil {
 		log.Print("analysis completion: ", err)
 	}

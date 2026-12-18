@@ -64,9 +64,10 @@ async function legacy(dir) {
 }
 
 async function native(dir, live = false) {
-  const mode = live ? ['--ollama-local', 'pa-fixture:1'] : ['--demo'];
+  const deep = live === 'deepseek';
+  const mode = deep ? ['--deepseek', 'deepseek-flash'] : live ? ['--ollama-local', 'pa-fixture:1'] : ['--demo'];
   const child = spawn(exe, [...mode,'--listen','127.0.0.1:0','--data',dir],
-    { windowsHide: true, stdio: ['ignore','pipe','inherit'] });
+    { windowsHide: true, env: deep ? {...process.env,DEEPSEEK_API_KEY:'offline-fixture-only'} : process.env, stdio: ['ignore','pipe','inherit'] });
   const closed = once(child, 'close');
   const stop = async () => { child.kill(); await closed; };
   try {
@@ -258,6 +259,48 @@ for (const start of [legacy,native]){
   }
 }
 await withHost(native,checkBackground);
+
+async function checkDreams(request, deep) {
+  const catalog = await request('/v2/models');
+  if (deep) {
+    assert.deepEqual(catalog.chat_models,['deepseek/deepseek-flash']);
+    assert.deepEqual(catalog.models,['builtin/extractive']);
+  }
+  const source = await request('/v2/dreams/sources',{request_id:'dream-input',category:'memory',text:'我喜欢无糖咖啡'},202);
+  const {light}=await request('/v2/background/presets');
+  light.dream_enabled=true;
+  light.dream_at=new Date(Date.now()+8*3600000).toISOString().slice(11,16);
+  await request('/v2/background/policy',light,200,{},'PUT');
+  let item;
+  for(let i=0;i<120;i++) {
+    [item]=await request('/v2/memories');
+    if (item) break;
+    await delay(25);
+  }
+  assert.equal(item?.state,'pending');
+  const [original]=await request('/v2/runs/'+item.run_id+'/sources');
+  assert.equal(original.id,source.id);
+  const approved=await request('/v2/memories/'+item.id,{version:item.version,text:'我偏爱燕麦咖啡'},200,{},'PUT');
+  assert.equal(approved.state,'confirmed');
+  // Only the offline demo receives chat. The DeepSeek credential is a dummy.
+  if (!deep) {
+    const turn=await request('/v1/chats',{request_id:'recall',prompt:'咖啡喝什么',use_memory:true},202);
+    let current=turn;
+    for (let i=0;i<90 && current.status==='running';i++) {
+      await delay(25);
+      current=await request('/v1/chats/'+turn.id);
+    }
+    assert.equal(current.status,'succeeded');
+    assert.ok(current.output.includes('燕麦咖啡'));
+  }
+  await request('/v2/memories/'+item.id+'/commands',{action:'delete'});
+  assert.deepEqual(await request('/v2/memories'),[]);
+  assert.deepEqual(await request('/v2/runs/'+item.run_id+'/sources'),[]);
+  assert.equal((await request('/v2/usage')).today,1);
+}
+await withHost(native, request=>checkDreams(request,false));
+await withHost(dir=>native(dir,'deepseek'), request=>checkDreams(request,true));
+console.log('Dreaming, provenance, approval, recall and forgetting passed. DeepSeek configured without cloud traffic.');
 
 // Optional live-mode smoke test. Bind our own server before launching the
 // companion. Refuse an occupied port so an installed Ollama never sees tests.

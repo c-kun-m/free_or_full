@@ -40,6 +40,8 @@ struct ChatCommand: Codable, Sendable {
     let prompt: String
     let conversation_id: String?
     var model_id: String? = nil
+    var use_memory: Bool? = nil
+    var temporary: Bool? = nil
 }
 struct EventMessage: Decodable, Sendable {
     let event_seq: Int
@@ -76,5 +78,6 @@ struct ServiceInfo: Decodable, Sendable {
         let configured: Bool
         let demo: Bool?
         let chat_models: [String]?
+        let memory: Bool?
     }
 }

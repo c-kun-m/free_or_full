@@ -128,6 +128,11 @@ struct ContentView: View {
             }.tabItem { Label("电脑任务", systemImage: "desktopcomputer") }
 
             NavigationStack {
+                MemoryView()
+                    .id(model.connectionGeneration)
+            }.tabItem { Label("记忆", systemImage: "books.vertical") }
+
+            NavigationStack {
                 ModelSettingsView()
                     .id(model.connectionGeneration)
             }.tabItem { Label("设置", systemImage: "gearshape") }
@@ -155,6 +160,8 @@ struct ContentView: View {
             if let pending = model.pending {
                 VStack(alignment: .leading, spacing: 6) {
                     if let name = pending.model_id { Text(name).font(.caption).foregroundStyle(.secondary) }
+                    if pending.use_memory == true { Text("本次允许携带已确认记忆").font(.caption) }
+                    if pending.temporary == true { Text("本次不参与记忆和夜间整理").font(.caption) }
                     Text(pending.prompt).lineLimit(3).font(.callout).textSelection(.enabled)
                     if let reason = model.pendingError {
                         Text("消息未被接受：" + reason).font(.caption).foregroundStyle(.red)
@@ -166,6 +173,9 @@ struct ContentView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityIdentifier("pendingMessage")
+            }
+            if model.hasMemory && model.pending == nil {
+                ChatContextMenu()
             }
             HStack(alignment: .bottom) {
                 Button {

@@ -105,6 +105,8 @@ type Command struct {
 	RequestID      string `json:"request_id"`
 	Prompt         string `json:"prompt"`
 	ModelID        string `json:"model_id,omitempty"`
+	UseMemory      bool   `json:"use_memory,omitempty"`
+	Temporary      bool   `json:"temporary,omitempty"`
 	ConversationID string `json:"conversation_id"`
 }
 type Approval struct {
@@ -276,7 +278,7 @@ func (s *Store) Recent(owner, conversation, model string) ([]Record, error) {
 	remaining := 24000
 	for i, record := range records {
 		remaining -= len(record.Prompt) + len(record.Output)
-		if record.ModelID != model || remaining < 0 {
+		if record.Temporary || record.UseMemory || record.ModelID != model || remaining < 0 {
 			records = records[:i]
 			break
 		}

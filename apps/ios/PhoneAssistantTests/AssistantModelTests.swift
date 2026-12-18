@@ -5,7 +5,7 @@ private actor TestTransport: CompanionTransport {
     var requests: [ChatCommand] = []
     var info = #"{"assistant":{"configured":true}}"#
     func liveModels() {
-        info = #"{"assistant":{"configured":true,"demo":false,"chat_models":["openai/test","ollama/local"]}}"#
+        info = #"{"assistant":{"configured":true,"demo":false,"memory":true,"chat_models":["openai/test","ollama/local"]}}"#
     }
     func requestModels() -> [String?] { requests.map(\.model_id) }
     var nextError: ClientError?
@@ -79,6 +79,36 @@ final class AssistantModelTests: XCTestCase {
         restored.chooseChatModel("openai/test")
         XCTAssertNil(restored.conversation)
         XCTAssertEqual(LocalSnapshot.load(from: file)?.chatModel, "openai/test")
+    }
+
+    func testPerMessageRecallAndProtectedCache() async throws {
+        let transport = TestTransport()
+        await transport.liveModels()
+        let (model, file) = try await makeModel(transport)
+        model.chooseChatModel("ollama/local")
+        model.nextContext = .recall
+        for index in 1...2 {
+            model.draft = "咖啡偏好 \(index)"
+            await model.send()
+        }
+        model.nextContext = .temporary
+        model.draft = "跳过"
+        await model.send()
+        let requests = await transport.requests
+        XCTAssertEqual(requests.map(\.use_memory), [true, nil, nil])
+        XCTAssertEqual(requests.map(\.temporary), [nil, nil, true])
+        let entries = (0...60).map { n in
+            MemoryEntry(id: String(n), category: "memory", text: "偏好", state: n == 0 ? "pending" : "confirmed",
+                        updated_at: "2026-12-18", version: 1, run_id: nil)
+        }
+        XCTAssertNil(model.offlineMemory)
+        model.keepMemory(entries, generation: model.connectionGeneration)
+        XCTAssertEqual(LocalSnapshot.load(from: file)?.offlineMemory?.count, 50)
+        XCTAssertEqual(model.offlineMemory?.first?.id, "1")
+        model.keepMemory(nil, generation: model.connectionGeneration - 1)
+        XCTAssertEqual(model.offlineMemory?.count, 50)
+        model.keepMemory(nil, generation: model.connectionGeneration)
+        XCTAssertNil(LocalSnapshot.load(from: file)?.offlineMemory)
     }
 
     func testSuccessfulSendSavesAcceptanceAndClearsOutbox() async throws {

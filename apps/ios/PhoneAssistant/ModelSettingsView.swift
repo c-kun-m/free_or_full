@@ -153,6 +153,9 @@ private struct ConnectedSettings: View {
                         .buttonStyle(.bordered)
                 }
             }
+            if saved.dream_enabled == true {
+                LabeledContent("Dreaming · 北京时间", value: saved.dream_at ?? "02:00")
+            }
             if let counts = settings.usage {
                 meter("今日", used: counts.today, limit: saved.daily)
                 meter("本周", used: counts.week, limit: saved.weekly)
@@ -189,7 +192,10 @@ private struct ConnectedSettings: View {
             }
             if let run = settings.latest {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(run.label).font(.headline)
+                    Text((run.scheduled == true ? "Dreaming · " : "") + run.label).font(.headline)
+                    if run.scheduled == true && run.status == "succeeded" {
+                        Text("请到「记忆」查看待确认草稿。").font(.caption)
+                    }
                     Text((AnalysisPolicy.names[run.category] ?? run.category) + " · " + run.model).font(.caption).foregroundStyle(.secondary)
                     if let output = run.output { Text(output).textSelection(.enabled) }
                 }
@@ -224,6 +230,12 @@ private struct PolicyEditor: View {
                 }
             }
             Toggle("允许后台分析", isOn: $draft.enabled)
+                .onChange(of: draft.enabled) { _, enabled in
+                    if !enabled && draft.dream_at != nil {
+                        draft.dream_enabled = false
+                        draft.collect_chats = false
+                    }
+                }
             if draft.enabled {
                 number("每日请求", $draft.daily)
                 number("每周请求", $draft.weekly)
@@ -233,12 +245,15 @@ private struct PolicyEditor: View {
             }
         } header: { Text("编辑后台设置") } footer: { Text("修改预设和上限后，请在底部保存。暂停不会重置用量。") }
         if draft.enabled {
+            if draft.dream_at != nil { DreamScheduleEditor(policy: $draft) }
             ForEach(AnalysisPolicy.categories, id: \.self) { key in
                 if let current = draft.routes[key] {
                     let route = Binding(get: { draft.routes[key] ?? current }, set: { draft.routes[key] = $0 })
                     Section(AnalysisPolicy.names[key] ?? key) {
                         Picker("分析模型", selection: route.model) {
-                            ForEach(draft.model_limits.keys.sorted(), id: \.self) { name in Text(name).tag(name) }
+                            ForEach(draft.model_limits.keys.sorted(), id: \.self) { name in
+                                Text(name == "builtin/extractive" ? "本地文本摘录" : name).tag(name)
+                            }
                         }
                         number("每日请求（0 为关闭）", route.limit)
                     }

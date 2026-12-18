@@ -9,6 +9,11 @@ final class AssistantModel: ObservableObject {
     @Published var draft = "" { didSet { scheduleCacheWrite() } }
     @Published var agentConfigured = false
     @Published private(set) var chatModels: [String]?
+    enum ContextChoice { case regular, recall, temporary }
+    @Published var nextContext: ContextChoice = .regular
+    @Published private(set) var hasMemory = false
+    @Published private(set) var offlineMemory: [MemoryEntry]?
+    private var memoryRevision = 0
     @Published private(set) var isDemo = false
     @Published private(set) var chatModel: String?
     @Published var error: String?
@@ -59,13 +64,33 @@ final class AssistantModel: ObservableObject {
     }
     func selectConversation(_ id: String?) {
         selectionGeneration += 1
+        nextContext = .regular
         conversation = id
     }
 
     private func persist() throws {
         if let snapshotURL {
             try LocalSnapshot(tasks: tasks, chats: chats, pending: pending, cursor: cursor,
-                              draft: draft, pendingError: pendingError, pendingUncertain: pendingUncertain, chatModel: chatModel).save(to: snapshotURL)
+                              draft: draft, pendingError: pendingError, pendingUncertain: pendingUncertain, chatModel: chatModel,
+                              offlineMemory: offlineMemory).save(to: snapshotURL)
+        }
+    }
+    func keepMemory(_ items: [MemoryEntry]?, generation: Int) {
+        guard generation == connectionGeneration else { return }
+        memoryRevision += 1
+        offlineMemory = items.map { Array($0.filter(\.confirmed).prefix(50)) }
+        do { try persist() }
+        catch { self.error = "无法更新离线记忆，请重新连接并刷新。" }
+    }
+    private func syncMemory(_ transport: any CompanionTransport) {
+        guard offlineMemory != nil else { return }
+        let revision = memoryRevision
+        let expected = epoch
+        let generation = connectionGeneration
+        Task { [weak self] in
+            guard let entries = try? await transport.get("v2/memories", as: [MemoryEntry].self),
+                  let self, self.epoch == expected, self.memoryRevision == revision else { return }
+            self.keepMemory(entries, generation: generation)
         }
     }
     private func scheduleCacheWrite() {
@@ -109,6 +134,7 @@ final class AssistantModel: ObservableObject {
         connectionGeneration += 1
         agentConfigured = false
         chatModels = nil
+        hasMemory = false
         isDemo = false
         if let api { await api.close() }
         api = nextAPI
@@ -116,6 +142,8 @@ final class AssistantModel: ObservableObject {
         let cached = LocalSnapshot.load(from: nextCache)
         cursor = cached?.cursor ?? 0
         chatModel = cached?.chatModel
+        offlineMemory = cached?.offlineMemory
+        memoryRevision += 1
         tasks = cached?.tasks ?? []
         chats = cached?.chats ?? []
         selectConversation(chats.first?.conversation_id)
@@ -146,6 +174,12 @@ final class AssistantModel: ObservableObject {
         guard expected == epoch else { return }
         chatModels = info.assistant.chat_models
         isDemo = info.assistant.demo == true
+        hasMemory = info.assistant.memory == true
+        if hasMemory { syncMemory(api) }
+        else {
+            nextContext = .regular
+            if offlineMemory != nil { keepMemory(nil, generation: connectionGeneration) }
+        }
         if let chatModels {
             if !chatModels.contains(chatModel ?? "") {
                 chatModel = isDemo ? chatModels.first : nil
@@ -206,6 +240,7 @@ final class AssistantModel: ObservableObject {
                     self.isConnected = false
                     self.connectionIssue = error.localizedDescription
                     if (error as? ClientError)?.requiresPairing == true {
+                        self.keepMemory(nil, generation: self.connectionGeneration)
                         self.connection = "配对已失效，请重新配对"
                         return
                     }
@@ -241,7 +276,9 @@ final class AssistantModel: ObservableObject {
     func send() async {
         guard canSend else { return }
         let original = draft
-        pending = ChatCommand(request_id: UUID().uuidString, prompt: original, conversation_id: conversation, model_id: chatModel)
+        pending = ChatCommand(request_id: UUID().uuidString, prompt: original, conversation_id: conversation, model_id: chatModel,
+            use_memory: hasMemory && nextContext == .recall ? true : nil,
+            temporary: hasMemory && nextContext == .temporary ? true : nil)
         pendingError = nil
         pendingUncertain = false
         draft = ""
@@ -250,6 +287,7 @@ final class AssistantModel: ObservableObject {
             self.error = "无法保存待发送请求，尚未提交：" + error.localizedDescription
             return
         }
+        nextContext = .regular
         await retryPending()
     }
     func retryPending() async {

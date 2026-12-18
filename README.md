@@ -1,6 +1,6 @@
 # Phone Assistant
 
-**自研 Go 服务与 iOS 设置**　[启动与验收](docs/HARNESS_VALIDATION.md)覆盖离线演示、OpenAI／Gemini API 对话和本地 Ollama。新版 iOS 源码加入「设置 → 模型与用量」，能独立选择聊天和分析模型、配置限额、暂停任务。当前分析需要手动触发，云端 API 仅开放主动对话。电脑 Codex 任务继续用下方原型。两套服务分别监听 4319 和 4318，数据与配对凭据隔离。
+**自研 Go 服务与 iOS 设置**　[启动与验收](docs/HARNESS_VALIDATION.md)覆盖离线演示、DeepSeek／OpenAI／Gemini API 对话和本地 Ollama。新版 iOS 源码加入「设置 → 模型与用量」，能独立选择聊天和分析模型、配置限额、暂停任务。[记忆与 Dreaming](docs/MEMORY_DREAMING.md)支持本地定时整理、草稿审核、来源追溯和单次授权召回。云端 API 仅开放主动对话。电脑 Codex 任务继续用下方原型。两套服务分别监听 4319 和 4318，数据与配对凭据隔离。
 
 开发阶段和后续验收条件见[系统架构](docs/HARNESS_IMPLEMENTATION.md)和[模型与用量规范](docs/MODEL_BUDGET.md)。
 

@@ -18,6 +18,9 @@ struct AnalysisPolicy: Codable, Equatable, Sendable {
     var run_seconds: Int
     var routes: [String: Route]
     var model_limits: [String: Int]
+    var dream_enabled: Bool? = nil
+    var dream_at: String? = nil
+    var collect_chats: Bool? = nil
 
     var problem: String? {
         guard (0...10000).contains(daily), (0...70000).contains(weekly),
@@ -35,6 +38,11 @@ struct AnalysisPolicy: Codable, Equatable, Sendable {
         var copy = preset
         copy.version = version
         copy.paused = paused && copy.enabled
+        if dream_at != nil {
+            copy.dream_at = dream_at
+            copy.dream_enabled = copy.enabled && dream_enabled == true
+            copy.collect_chats = copy.dream_enabled == true && collect_chats == true
+        }
         for (key, route) in routes where copy.model_limits[route.model] != nil {
             copy.routes[key]?.model = route.model
         }
@@ -50,12 +58,13 @@ struct AnalysisUsage: Decodable, Sendable {
 struct AnalysisRun: Decodable, Sendable {
     let id, category, model, status: String
     let reason, output: String?
+    let scheduled: Bool?
     var active: Bool { ["running", "cancel_requested"].contains(status) }
     var label: String {
         if let reason {
             return ["daily": "今日额度已用完", "weekly": "本周额度已用完", "category": "此类任务今日额度已用完",
                     "model": "此模型今日额度已用完", "per_run": "达到单次上限", "time": "已达到时长上限",
-                    "disabled": "后台分析已关闭或暂停", "execution_error": "分析失败，请检查电脑上的本地模型。"][reason] ?? reason
+                    "invalid_draft": "草稿不符合保存要求，请检查来源。", "disabled": "后台分析已关闭或暂停", "execution_error": "分析失败，请检查电脑上的本地模型。"][reason] ?? reason
         }
         return ["running": "分析中", "cancel_requested": "正在停止", "cancelled": "已停止", "interrupted": "电脑服务已中断",
                 "succeeded": "已完成", "failed": "分析失败"][status] ?? status

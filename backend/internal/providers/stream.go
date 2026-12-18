@@ -11,6 +11,28 @@ import (
 // and untrusted provider error payloads never enter chat or application logs.
 func parse(kind, data string) (string, bool, error) {
 	switch kind {
+	case "deepseek":
+		var event struct {
+			Error   json.RawMessage
+			Choices []struct {
+				Delta  struct{ Content string }
+				Finish string `json:"finish_reason"`
+			}
+		}
+		if data == "[DONE]" {
+			return "", false, incomplete
+		}
+		if json.Unmarshal([]byte(data), &event) != nil || event.Error != nil {
+			return "", false, upstream
+		}
+		if len(event.Choices) == 0 {
+			return "", false, nil
+		}
+		item := event.Choices[0]
+		if item.Finish != "" && item.Finish != "stop" {
+			return "", false, incomplete
+		}
+		return item.Delta.Content, item.Finish == "stop", nil
 	case "openai":
 		var event struct {
 			Type  string

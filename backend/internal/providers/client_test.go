@@ -38,12 +38,27 @@ func fixture(t *testing.T, handler http.HandlerFunc) *Client {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, err := New("gpt-test", "gemini-test", "tiny:1b", func(key string) string { return "dummy-" + key })
+	c, err := New("gpt-test", "gemini-test", "tiny:1b", "deepseek-flash", func(key string) string { return "dummy-" + key })
 	if err != nil {
 		t.Fatal(err)
 	}
 	c.http.Transport = loopback{u, srv.Client().Transport}
 	return c
+}
+
+func TestDeepSeekIsExplicitChatOnly(t *testing.T) {
+	if _, err := New("", "", "", "deepseek-flash", func(string) string { return "" }); err == nil {
+		t.Fatal("missing key accepted")
+	}
+	c, err := New("", "", "", "deepseek-flash", func(key string) string {
+		if key != "DEEPSEEK_API_KEY" {
+			t.Fatal("unrequested credential")
+		}
+		return "dummy"
+	})
+	if err != nil || !slices.Equal(c.Background(), []string{"builtin/extractive"}) || !slices.Equal(c.Models(), []string{"deepseek/deepseek-flash"}) {
+		t.Fatal("unexpected routing", err)
+	}
 }
 
 func TestStreamingProtocols(t *testing.T) {
@@ -57,6 +72,19 @@ func TestStreamingProtocols(t *testing.T) {
 		}
 		auth, google := r.Header.Get("Authorization"), r.Header.Get("x-goog-api-key")
 		switch r.URL.RequestURI() {
+		case "/chat/completions":
+			if auth != "Bearer dummy-DEEPSEEK_API_KEY" || google != "" || body["model"] != "deepseek-flash" || body["stream"] != true || body["max_tokens"] != float64(maxTokens) || !strings.Contains(string(raw), `"type":"disabled"`) {
+				t.Error("incorrect DeepSeek request")
+			}
+			io.WriteString(w, `: keep-alive
+
+data: {"choices":[{"delta":{"reasoning_content":"hidden","content":"你好"},"finish_reason":null}]}
+
+data: {"choices":[{"delta":{"content":"世界"},"finish_reason":"stop"}]}
+
+data: [DONE]
+
+`)
 		case "/v1/responses":
 			if auth != "Bearer dummy-OPENAI_API_KEY" || google != "" || body["model"] != "gpt-test" || body["store"] != false || body["stream"] != true || body["max_output_tokens"] != float64(maxTokens) || !strings.Contains(string(raw), `"role":"assistant"`) {
 				t.Error("incorrect OpenAI request")
@@ -110,27 +138,29 @@ data: {"candidates":[{"content":{"parts":[{"text":"世界"}]},"finishReason":"ST
 			t.Fatalf("%s: %v %q", id, err, text.String())
 		}
 	}
-	if calls.Load() != 4 {
+	if calls.Load() != 5 {
 		t.Fatal(calls.Load())
 	}
 }
 
 func TestRejectRedirectRemoteModelAndUnsafeConfig(t *testing.T) {
 	for _, name := range []string{"a,b,a", "../a", "foo:cloud", "tiny-cloud", "a?b", "a\nb"} {
-		if _, err := New("", "", name, nil); err == nil {
+		if _, err := New("", "", name, "", nil); err == nil {
 			t.Errorf("accepted %q", name)
 		}
 	}
-	if _, err := New("gpt", "", "", func(string) string { return "" }); err == nil {
+	if _, err := New("gpt", "", "", "", func(string) string { return "" }); err == nil {
 		t.Error("missing credential")
 	}
-	if _, err := New("", "", "tiny", func(string) string { t.Fatal("unexpected environment read"); return "" }); err != nil {
+	if _, err := New("", "", "tiny", "", func(string) string { t.Fatal("unexpected environment read"); return "" }); err != nil {
 		t.Fatal(err)
 	}
 	var calls atomic.Int32
 	c := fixture(t, func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
 		switch r.URL.Path {
+		case "/chat/completions":
+			http.Error(w, "dummy-SECRET", 402)
 		case "/api/show":
 			io.WriteString(w, `{"remote_host":"https://example.invalid","model_info":{"arch":"test"}}`)
 		case "/v1/responses":
@@ -147,7 +177,7 @@ func TestRejectRedirectRemoteModelAndUnsafeConfig(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if calls.Load() != 3 {
+	if calls.Load() != 4 {
 		t.Fatal(calls.Load())
 	}
 }
@@ -159,6 +189,8 @@ func TestTruncatedResponsesAndInterruptedConsumer(t *testing.T) {
 		{"gemini", "data: {\"candidates\":[{\"finishReason\":\"MAX_TOKENS\"}]}\n\n"},
 		{"ollama", `{"done":true,"done_reason":"length"}`},
 		{"ollama", `{"done":true}`},
+		{"deepseek", "data: [DONE]\n\n"},
+		{"deepseek", "data: {\"choices\":[{\"delta\":{\"content\":\"partial\"},\"finish_reason\":\"length\"}]}\n\n"},
 		{"openai", "data: broken\n\n"},
 	} {
 		if readStream(strings.NewReader(input.stream), input.kind, func(string) error { return nil }) == nil {

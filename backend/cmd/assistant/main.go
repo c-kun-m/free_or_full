@@ -85,7 +85,8 @@ func run() error {
 	dir := flag.String("data", "", "Private service data directory")
 	open := flag.String("openai", "", "Comma-separated chat models (OPENAI_API_KEY)")
 	google := flag.String("gemini", "", "Comma-separated chat models (GEMINI_API_KEY)")
-	local := flag.String("ollama-local", "", "Local-only Ollama models for chat and manual analysis")
+	deep := flag.String("deepseek", "", "Comma-separated chat models, e.g. deepseek-flash (DEEPSEEK_API_KEY)")
+	local := flag.String("ollama-local", "", "Local-only Ollama models for chat and analysis")
 	flag.Parse()
 	var client *providers.Client
 	mode := "demo"
@@ -93,13 +94,13 @@ func run() error {
 		return errors.New("unexpected positional argument")
 	}
 	if *demo {
-		if *open != "" || *google != "" || *local != "" {
+		if *open != "" || *google != "" || *local != "" || *deep != "" {
 			return errors.New("--demo cannot be combined with live models")
 		}
 	} else {
 		mode = "live"
 		var err error
-		client, err = providers.New(*open, *google, *local, os.Getenv)
+		client, err = providers.New(*open, *google, *local, *deep, os.Getenv)
 		if err != nil {
 			return err
 		}
@@ -140,6 +141,10 @@ func run() error {
 		return err
 	}
 	defer jobs.Close()
+	checkCtx, cancelChecks := context.WithCancel(ctx)
+	doneChecks := make(chan struct{})
+	go func() { defer close(doneChecks); jobs.Run(checkCtx) }()
+	defer func() { cancelChecks(); <-doneChecks }()
 	api, code := gateway.New(ctx, db, rt)
 	api.RegisterAnalysis(jobs)
 	srv := &http.Server{Handler: api, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: 90 * time.Second,
