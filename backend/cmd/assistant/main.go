@@ -1,5 +1,4 @@
-// Command assistant is the isolated S1/S2 demo service. No provider keys,
-// desktop credentials or legacy service data are loaded.
+// Command assistant serves an isolated simulator or explicitly enabled models.
 package main
 
 import (
@@ -27,6 +26,7 @@ import (
 
 	"phoneassistant/internal/gateway"
 	"phoneassistant/internal/harness"
+	"phoneassistant/internal/providers"
 	"phoneassistant/internal/scheduler"
 	"phoneassistant/internal/storage"
 )
@@ -43,7 +43,7 @@ func certificate(path string) (tls.Certificate, error) {
 		}
 		now := time.Now()
 		leaf := &x509.Certificate{
-			SerialNumber: serial, Subject: pkix.Name{CommonName: "Phone Assistant Demo"},
+			SerialNumber: serial, Subject: pkix.Name{CommonName: "Phone Assistant"},
 			NotBefore: now.Add(-time.Hour), NotAfter: now.AddDate(1, 0, 0),
 			KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 			DNSNames: []string{"localhost"},
@@ -82,10 +82,30 @@ func certificate(path string) (tls.Certificate, error) {
 func run() error {
 	demo := flag.Bool("demo", false, "Use the isolated offline simulator")
 	listen := flag.String("listen", "127.0.0.1:4319", "HTTPS address")
-	dir := flag.String("data", ".local/go-demo", "Private demo data directory")
+	dir := flag.String("data", "", "Private service data directory")
+	open := flag.String("openai", "", "Comma-separated chat models (OPENAI_API_KEY)")
+	google := flag.String("gemini", "", "Comma-separated chat models (GEMINI_API_KEY)")
+	local := flag.String("ollama-local", "", "Local-only Ollama models for chat and manual analysis")
 	flag.Parse()
-	if !*demo {
-		return errors.New("only offline --demo mode is available")
+	var client *providers.Client
+	mode := "demo"
+	if flag.NArg() != 0 {
+		return errors.New("unexpected positional argument")
+	}
+	if *demo {
+		if *open != "" || *google != "" || *local != "" {
+			return errors.New("--demo cannot be combined with live models")
+		}
+	} else {
+		mode = "live"
+		var err error
+		client, err = providers.New(*open, *google, *local, os.Getenv)
+		if err != nil {
+			return err
+		}
+	}
+	if *dir == "" {
+		*dir = filepath.Join(".local", "go-"+mode)
 	}
 	if err := os.MkdirAll(*dir, 0700); err != nil {
 		return err
@@ -95,29 +115,40 @@ func run() error {
 		return err
 	}
 	defer listener.Close()
-	cert, err := certificate(filepath.Join(*dir, "demo-identity.pem"))
+	cert, err := certificate(filepath.Join(*dir, mode+"-identity.pem"))
 	if err != nil {
 		return err
 	}
-	db, err := storage.Open(filepath.Join(*dir, "go-demo.sqlite"))
+	db, err := storage.Open(filepath.Join(*dir, "go-"+mode+".sqlite"))
 	if err != nil {
 		return err
 	}
 	defer db.DB.Close()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	rt := harness.New(db, harness.DemoModel{})
+	var rt *harness.Runtime
+	var jobs *scheduler.Scheduler
+	if *demo {
+		rt = harness.New(db, harness.DemoModel{})
+		jobs, err = scheduler.New(db.DB)
+	} else {
+		rt = harness.NewLive(db, client, client.Models())
+		jobs, err = scheduler.NewLocal(db.DB, client, client.Background())
+	}
 	defer rt.Close()
-	api, code := gateway.New(ctx, db, rt)
-	demoJobs, err := scheduler.New(db.DB)
 	if err != nil {
 		return err
 	}
-	defer demoJobs.Close()
-	api.RegisterDemo(demoJobs)
+	defer jobs.Close()
+	api, code := gateway.New(ctx, db, rt)
+	api.RegisterAnalysis(jobs)
 	srv := &http.Server{Handler: api, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: 90 * time.Second,
 		TLSConfig: &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}}
-	fmt.Println("Phone Assistant · OFFLINE DEMO · no external actions")
+	if *demo {
+		fmt.Println("Phone Assistant · OFFLINE DEMO · no external actions")
+	} else {
+		fmt.Println("Phone Assistant · LIVE · configured cloud chat may incur API charges")
+	}
 	fmt.Println("Pairing code (one use, 5 minutes):", code)
 	fmt.Printf("TLS certificate SHA-256: %x\n", sha256.Sum256(cert.Certificate[0]))
 	fmt.Printf("Address: https://%s\n", listener.Addr())

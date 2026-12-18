@@ -39,6 +39,7 @@ struct ChatCommand: Codable, Sendable {
     let request_id: String
     let prompt: String
     let conversation_id: String?
+    var model_id: String? = nil
 }
 struct EventMessage: Decodable, Sendable {
     let event_seq: Int
@@ -58,6 +59,7 @@ struct ChatTurnRecord: Codable, Identifiable, Sendable {
     let task_ids: [String]
     let created_at: String
     let version: Int
+    var model_id: String? = nil
     var isRunning: Bool { status == "running" }
     var statusLabel: String {
         switch status {
@@ -70,5 +72,9 @@ struct ChatTurnRecord: Codable, Identifiable, Sendable {
 }
 struct ServiceInfo: Decodable, Sendable {
     let assistant: AssistantInfo
-    struct AssistantInfo: Decodable, Sendable { let configured: Bool }
+    struct AssistantInfo: Decodable, Sendable {
+        let configured: Bool
+        let demo: Bool?
+        let chat_models: [String]?
+    }
 }

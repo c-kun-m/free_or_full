@@ -1,4 +1,4 @@
-// Package budget enforces the demo's request and elapsed-time limits.
+// Package budget enforces local and simulated request and elapsed-time limits.
 // Each paired device is a separate space until explicit user linking exists.
 package budget
 
@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 )
 
@@ -54,7 +55,8 @@ func Preset(name string) (Policy, error) {
 		ModelLimits: map[string]int{Economy: daily, Research: daily}}, nil
 }
 
-func (p Policy) validate() error {
+func (p Policy) validate() error { return p.validateFor([]string{Economy, Research}) }
+func (p Policy) validateFor(models []string) error {
 	if p.Daily < 0 || p.Daily > 10000 || p.Weekly < 0 || p.Weekly > 70000 || p.PerRun < 0 || p.PerRun > 100 ||
 		p.DailySeconds < 0 || p.DailySeconds > 86400 || p.RunSeconds < 0 || p.RunSeconds > p.DailySeconds {
 		return Invalid
@@ -62,10 +64,10 @@ func (p Policy) validate() error {
 	if p.Enabled && (p.Daily == 0 || p.Weekly == 0 || p.PerRun == 0 || p.RunSeconds == 0) {
 		return Invalid
 	}
-	if len(p.Routes) != 3 || len(p.ModelLimits) != 2 {
+	if len(p.Routes) != 3 || len(models) == 0 || len(p.ModelLimits) != len(models) {
 		return Invalid
 	}
-	for _, model := range []string{Economy, Research} {
+	for _, model := range models {
 		n, ok := p.ModelLimits[model]
 		if !ok || n < 0 || n > 10000 {
 			return Invalid
@@ -89,11 +91,16 @@ func (p Policy) validate() error {
 }
 
 type Ledger struct {
-	db  *sql.DB
-	now func() time.Time
+	db     *sql.DB
+	now    func() time.Time
+	models []string
 }
 
 func Open(db *sql.DB, now func() time.Time) (*Ledger, error) {
+	return OpenFor(db, now, []string{Economy, Research})
+}
+
+func OpenFor(db *sql.DB, now func() time.Time, models []string) (*Ledger, error) {
 	_, err := db.Exec(`
     CREATE TABLE IF NOT EXISTS policies(owner TEXT PRIMARY KEY REFERENCES devices(id),body TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS attempts(
@@ -107,16 +114,36 @@ func Open(db *sql.DB, now func() time.Time) (*Ledger, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Ledger{db, now}, nil
+	return &Ledger{db, now, slices.Clone(models)}, nil
 }
 
 type query interface{ QueryRow(string, ...any) *sql.Row }
 
-func policy(q query, owner string) (Policy, error) {
+func (l *Ledger) Models() []string { return slices.Clone(l.models) }
+func (l *Ledger) Preset(name string) (Policy, error) {
+	p, err := Preset(name)
+	if err != nil || len(l.models) == 0 {
+		return Policy{}, Invalid
+	}
+	p.ModelLimits = map[string]int{}
+	for _, model := range l.models {
+		p.ModelLimits[model] = p.Daily
+	}
+	for key, r := range p.Routes {
+		r.Model = l.models[0]
+		if key == "research" && len(l.models) > 1 {
+			r.Model = l.models[1]
+		}
+		p.Routes[key] = r
+	}
+	return p, nil
+}
+
+func (l *Ledger) policy(q query, owner string) (Policy, error) {
 	var raw []byte
 	err := q.QueryRow("SELECT body FROM policies WHERE owner=?", owner).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
-		return Preset("off")
+		return l.Preset("off")
 	}
 	if err != nil {
 		return Policy{}, err
@@ -125,11 +152,17 @@ func policy(q query, owner string) (Policy, error) {
 	if err = json.Unmarshal(raw, &p); err != nil {
 		return p, err
 	}
-	return p, p.validate()
+	// Never substitute another model into an enabled policy after a restart.
+	if err := p.validateFor(l.models); err != nil {
+		off, e := l.Preset("off")
+		off.Version = p.Version
+		return off, e
+	}
+	return p, nil
 }
-func (l *Ledger) Policy(owner string) (Policy, error) { return policy(l.db, owner) }
+func (l *Ledger) Policy(owner string) (Policy, error) { return l.policy(l.db, owner) }
 func (l *Ledger) Save(owner string, p Policy) (Policy, error) {
-	if err := p.validate(); err != nil {
+	if err := p.validateFor(l.models); err != nil {
 		return Policy{}, err
 	}
 	tx, err := l.db.Begin()
@@ -137,7 +170,7 @@ func (l *Ledger) Save(owner string, p Policy) (Policy, error) {
 		return Policy{}, err
 	}
 	defer tx.Rollback()
-	current, err := policy(tx, owner)
+	current, err := l.policy(tx, owner)
 	if err != nil {
 		return Policy{}, err
 	}
@@ -214,7 +247,7 @@ func (l *Ledger) Reserve(r Request) (time.Duration, error) {
 		return 0, err
 	}
 	defer tx.Rollback()
-	p, err := policy(tx, r.Owner)
+	p, err := l.policy(tx, r.Owner)
 	if err != nil {
 		return 0, err
 	}

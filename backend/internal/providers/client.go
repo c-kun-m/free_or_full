@@ -1,0 +1,189 @@
+// Package providers accepts operator-defined models only. Phones cannot supply
+// upstream URLs, credentials, extra instructions or provider-specific options.
+package providers
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"phoneassistant/internal/harness"
+)
+
+const (
+	openAI    = "https://api.openai.com/v1/responses"
+	gemini    = "https://generativelanguage.googleapis.com/v1beta/models/"
+	local     = "http://127.0.0.1:11434/api/"
+	maxTokens = 2048
+)
+
+type Client struct {
+	http                 *http.Client
+	models, background   []string
+	openAIKey, geminiKey string
+}
+
+var modelName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}$`)
+var localName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,99}$`)
+
+// New does not initiate requests. Only read explicitly selected API keys.
+func New(open, google, ollama string, getEnv func(string) string) (*Client, error) {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.Proxy = nil // in particular, loopback requests must remain on this host
+	c := &Client{http: &http.Client{Transport: tr, Timeout: 120 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, background: []string{}}
+	for _, item := range []struct{ prefix, names string }{
+		{"openai", open}, {"gemini", google}, {"ollama", ollama},
+	} {
+		if item.names == "" {
+			continue
+		}
+		for _, name := range strings.Split(item.names, ",") {
+			name = strings.TrimSpace(name)
+			id := item.prefix + "/" + name
+			valid := modelName.MatchString(name)
+			if item.prefix == "ollama" {
+				valid = localName.MatchString(name) && !strings.Contains(strings.ToLower(name), "cloud") && !strings.Contains(name, "..")
+				c.background = append(c.background, id)
+			}
+			if !valid || len(c.models) >= 32 || slices.Contains(c.models, id) {
+				return nil, errors.New("invalid or duplicate model, or more than 32 models")
+			}
+			c.models = append(c.models, id)
+		}
+	}
+	if len(c.models) == 0 {
+		return nil, errors.New("choose --demo or at least one explicit model")
+	}
+	if open != "" {
+		c.openAIKey = strings.TrimSpace(getEnv("OPENAI_API_KEY"))
+		if c.openAIKey == "" {
+			return nil, errors.New("missing OPENAI_API_KEY")
+		}
+	}
+	if google != "" {
+		c.geminiKey = strings.TrimSpace(getEnv("GEMINI_API_KEY"))
+		if c.geminiKey == "" {
+			return nil, errors.New("missing GEMINI_API_KEY")
+		}
+	}
+	return c, nil
+}
+
+func (c *Client) Models() []string     { return slices.Clone(c.models) }
+func (c *Client) Background() []string { return slices.Clone(c.background) }
+
+var upstream = &harness.Fault{Code: 502, Message: "模型连接或响应异常，请核对电脑上的模型配置"}
+var incomplete = &harness.Fault{Code: 502, Message: "模型未完整返回回答，已停止且未自动重试"}
+
+func (c *Client) post(ctx context.Context, endpoint string, body any) (io.ReadCloser, error) {
+	data, err := json.Marshal(body)
+	if err != nil {
+		return nil, upstream
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(data))
+	if err != nil {
+		return nil, upstream
+	}
+	req.Header.Set("Content-Type", "application/json")
+	switch {
+	case endpoint == openAI:
+		req.Header.Set("Authorization", "Bearer "+c.openAIKey)
+	case strings.HasPrefix(endpoint, gemini):
+		req.Header.Set("x-goog-api-key", c.geminiKey)
+	case endpoint == local+"show", endpoint == local+"chat":
+	default:
+		return nil, upstream
+	}
+	res, err := c.http.Do(req)
+	if ctx.Err() != nil {
+		if res != nil {
+			res.Body.Close()
+		}
+		return nil, ctx.Err()
+	}
+	if err != nil {
+		return nil, upstream
+	}
+	if res.StatusCode == 200 {
+		return res.Body, nil
+	}
+	res.Body.Close()
+	switch res.StatusCode {
+	case 401, 403:
+		return nil, &harness.Fault{Code: 502, Message: "模型授权失败，请在电脑上检查凭证和模型权限"}
+	case 429:
+		return nil, &harness.Fault{Code: 502, Message: "模型服务限流或额度不足，未自动重试"}
+	}
+	return nil, upstream
+}
+
+// Reject remote aliases prior to sending any prompt. The operator must also
+// run a trusted local Ollama daemon in offline mode.
+func (c *Client) checkLocal(ctx context.Context, name string) error {
+	r, err := c.post(ctx, local+"show", map[string]string{"model": name})
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	var info struct {
+		Host     string         `json:"remote_host"`
+		Remote   string         `json:"remote_model"`
+		Metadata map[string]any `json:"model_info"`
+	}
+	if json.NewDecoder(io.LimitReader(r, 4<<20)).Decode(&info) != nil || info.Host != "" || info.Remote != "" || len(info.Metadata) == 0 {
+		return &harness.Fault{Code: 502, Message: "未能确认该模型在电脑本地运行，请检查 Ollama 设置"}
+	}
+	return nil
+}
+
+func (c *Client) Generate(ctx context.Context, in harness.Input, emit func(string) error) (harness.Response, error) {
+	var empty harness.Response
+	if !slices.Contains(c.models, in.Model) || in.ToolResult != "" {
+		return empty, harness.ErrInvalid
+	}
+	kind, name, _ := strings.Cut(in.Model, "/")
+	messages := append(slices.Clone(in.History), harness.Message{Role: "user", Content: in.Prompt})
+	var endpoint string
+	var body any
+	switch kind {
+	case "openai":
+		endpoint = openAI
+		body = map[string]any{"model": name, "store": false, "stream": true, "input": messages, "max_output_tokens": maxTokens}
+	case "gemini":
+		endpoint = gemini + name + ":streamGenerateContent?alt=sse"
+		contents := make([]map[string]any, 0, len(messages))
+		for _, m := range messages {
+			role := m.Role
+			if role == "assistant" {
+				role = "model"
+			}
+			contents = append(contents, map[string]any{"role": role, "parts": []map[string]string{{"text": m.Content}}})
+		}
+		body = map[string]any{"contents": contents, "generationConfig": map[string]int{"maxOutputTokens": maxTokens}}
+	case "ollama":
+		if err := c.checkLocal(ctx, name); err != nil {
+			return empty, err
+		}
+		endpoint = local + "chat"
+		body = map[string]any{"model": name, "messages": messages, "stream": true, "options": map[string]int{"num_predict": maxTokens}}
+	default:
+		return empty, harness.ErrInvalid
+	}
+	res, err := c.post(ctx, endpoint, body)
+	if err != nil {
+		return empty, err
+	}
+	defer res.Close()
+	err = readStream(res, kind, emit)
+	if ctx.Err() != nil {
+		return empty, ctx.Err()
+	}
+	return empty, err
+}

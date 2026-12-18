@@ -8,6 +8,9 @@ final class AssistantModel: ObservableObject {
     @Published private(set) var conversation: String?
     @Published var draft = "" { didSet { scheduleCacheWrite() } }
     @Published var agentConfigured = false
+    @Published private(set) var chatModels: [String]?
+    @Published private(set) var isDemo = false
+    @Published private(set) var chatModel: String?
     @Published var error: String?
     @Published var connection = "未连接"
     @Published var connectionIssue: String?
@@ -17,12 +20,12 @@ final class AssistantModel: ObservableObject {
     @Published private(set) var sending = false
     @Published private(set) var pending: ChatCommand?
     @Published private(set) var pendingError: String?
-    private var api: (any CompanionTransport)?
+    private(set) var api: (any CompanionTransport)?
     private var eventLoop: Task<Void, Never>?
     private var socket: URLSessionWebSocketTask?
     private var cursor = 0
     private var epoch = 0
-    private var connectionGeneration = 0
+    private(set) var connectionGeneration = 0
     private var selectionGeneration = 0
     private var snapshotURL: URL?
     private var cacheWrite: Task<Void, Never>?
@@ -40,6 +43,20 @@ final class AssistantModel: ObservableObject {
     }
     var visibleChats: [ChatTurnRecord] { Array(chats.filter { $0.conversation_id == conversation }.reversed()) }
     var canSend: Bool { isPaired && isConnected && agentConfigured && !sending && !isPairing && pending == nil && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    func chooseChatModel(_ id: String?) {
+        guard let chatModels, pending == nil, !sending,
+              id.map({ chatModels.contains($0) }) ?? true else { return }
+        let previous = chatModel
+        chatModel = id
+        do {
+            try persist()
+            agentConfigured = id != nil
+            if id != previous { selectConversation(nil) }
+        } catch {
+            chatModel = previous
+            self.error = "无法保存模型选择，请稍后重试。"
+        }
+    }
     func selectConversation(_ id: String?) {
         selectionGeneration += 1
         conversation = id
@@ -48,7 +65,7 @@ final class AssistantModel: ObservableObject {
     private func persist() throws {
         if let snapshotURL {
             try LocalSnapshot(tasks: tasks, chats: chats, pending: pending, cursor: cursor,
-                              draft: draft, pendingError: pendingError, pendingUncertain: pendingUncertain).save(to: snapshotURL)
+                              draft: draft, pendingError: pendingError, pendingUncertain: pendingUncertain, chatModel: chatModel).save(to: snapshotURL)
         }
     }
     private func scheduleCacheWrite() {
@@ -91,11 +108,14 @@ final class AssistantModel: ObservableObject {
         pause()
         connectionGeneration += 1
         agentConfigured = false
+        chatModels = nil
+        isDemo = false
         if let api { await api.close() }
         api = nextAPI
         snapshotURL = nextCache
         let cached = LocalSnapshot.load(from: nextCache)
         cursor = cached?.cursor ?? 0
+        chatModel = cached?.chatModel
         tasks = cached?.tasks ?? []
         chats = cached?.chats ?? []
         selectConversation(chats.first?.conversation_id)
@@ -124,7 +144,18 @@ final class AssistantModel: ObservableObject {
         let info = try await api.get("v1/info", as: ServiceInfo.self)
         try await refresh()
         guard expected == epoch else { return }
-        agentConfigured = info.assistant.configured
+        chatModels = info.assistant.chat_models
+        isDemo = info.assistant.demo == true
+        if let chatModels {
+            if !chatModels.contains(chatModel ?? "") {
+                chatModel = isDemo ? chatModels.first : nil
+                try persist()
+            }
+            agentConfigured = info.assistant.configured && chatModel != nil
+        } else {
+            chatModel = nil
+            agentConfigured = info.assistant.configured
+        }
         isConnected = true
         connection = "已连接"
         connectionIssue = nil
@@ -210,7 +241,7 @@ final class AssistantModel: ObservableObject {
     func send() async {
         guard canSend else { return }
         let original = draft
-        pending = ChatCommand(request_id: UUID().uuidString, prompt: original, conversation_id: conversation)
+        pending = ChatCommand(request_id: UUID().uuidString, prompt: original, conversation_id: conversation, model_id: chatModel)
         pendingError = nil
         pendingUncertain = false
         draft = ""

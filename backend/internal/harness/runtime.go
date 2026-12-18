@@ -10,6 +10,7 @@ import (
 	"log"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -38,6 +39,7 @@ type Runtime struct {
 	mu      sync.Mutex
 	db      *storage.Store
 	model   Provider
+	allowed []string
 	active  map[string]*execution
 	chatID  map[string]string
 	pending []storage.Record
@@ -48,6 +50,20 @@ type Runtime struct {
 
 func New(db *storage.Store, model Provider) *Runtime {
 	return &Runtime{db: db, model: model, active: map[string]*execution{}, chatID: map[string]string{}}
+}
+
+func NewLive(db *storage.Store, model Provider, allowed []string) *Runtime {
+	rt := New(db, model)
+	rt.allowed = append([]string{}, allowed...)
+	return rt
+}
+
+func (rt *Runtime) Demo() bool { return rt.allowed == nil }
+func (rt *Runtime) ChatModels() []string {
+	if rt.Demo() {
+		return []string{"demo-economy", "demo-reasoning"}
+	}
+	return slices.Clone(rt.allowed)
 }
 
 func (rt *Runtime) Close() {
@@ -81,6 +97,12 @@ func (rt *Runtime) Submit(owner, kind string, cmd storage.Command) (storage.Reco
 	}
 	if rt.stop {
 		return empty, ErrBusy
+	}
+	if !rt.Demo() && kind != "chat" {
+		return empty, &Fault{http.StatusForbidden, "当前服务未启用电脑任务"}
+	}
+	if (cmd.ModelID != "" || !rt.Demo()) && !slices.Contains(rt.ChatModels(), cmd.ModelID) {
+		return empty, &Fault{http.StatusBadRequest, "请在设置中选择此电脑已启用的模型"}
 	}
 	if cmd.ConversationID == "" {
 		cmd.ConversationID = storage.ID()
@@ -172,7 +194,19 @@ func (rt *Runtime) start(r storage.Record) {
 		}
 		if r.Chat != nil {
 			direct := func(ctx context.Context, call func(context.Context) error) error { return call(ctx) }
-			err = Loop(ctx, rt.model, Input{Model: "demo-chat", Prompt: r.Prompt}, 8, direct, publish)
+			in := Input{Model: r.ModelID, Prompt: r.Prompt}
+			if !rt.Demo() {
+				var records []storage.Record
+				records, err = rt.db.Recent(r.Device, r.ConversationID, r.ModelID)
+				for _, turn := range records {
+					in.History = append(in.History, Message{"user", turn.Prompt}, Message{"assistant", turn.Output})
+				}
+			} else if in.Model == "" {
+				in.Model = "demo-chat"
+			}
+			if err == nil {
+				err = Loop(ctx, rt.model, in, 8, direct, publish)
+			}
 		} else {
 			err = rt.demoTask(ctx, r, run, publish)
 		}
@@ -188,10 +222,18 @@ func (rt *Runtime) start(r storage.Record) {
 				message := "无法保存回答"
 				current.Status = "failed"
 				current.Error = &message
+			case errors.Is(ctx.Err(), context.DeadlineExceeded):
+				message := "模型响应超时"
+				current.Status = "failed"
+				current.Error = &message
 			case ctx.Err() != nil || current.Status == "cancel_requested":
 				current.Status = "cancelled"
 			case err != nil:
 				message := "任务未完成"
+				var fault *Fault
+				if errors.As(err, &fault) {
+					message = fault.Message
+				}
 				current.Status = "failed"
 				current.Error = &message
 			default:

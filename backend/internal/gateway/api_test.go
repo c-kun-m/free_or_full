@@ -34,7 +34,7 @@ func service(t *testing.T, path string) (*client, string, func()) {
 		t.Fatal(err)
 	}
 	api, code := New(context.Background(), db, rt)
-	api.RegisterDemo(jobs)
+	api.RegisterAnalysis(jobs)
 	return &client{t: t, api: api}, code, func() { jobs.Close(); rt.Close(); db.DB.Close() }
 }
 

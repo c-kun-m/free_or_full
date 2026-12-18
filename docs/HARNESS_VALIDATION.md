@@ -1,14 +1,20 @@
-# Go 服务与后台限额演示
+# Go 服务、iOS 模型选择与后台用量
 
-**2026-12-18 · S0、S1 与部分 S2 · Windows 实测**
+**2026-12-18 · 已进入 S3，尚未切换正式服务**
 
 [架构基线](HARNESS_IMPLEMENTATION.md) · [模型与用量规范](MODEL_BUDGET.md) · [旧版 iOS 验收记录](IOS_CLIENT_MODULE.md)
 
-新服务只允许 `--demo`，所有模型、研究和审批均为模拟。没有 OpenAI、Gemini 或 Codex 凭证读取，没有外部推理、Shell 操作和定时唤醒。旧版 TypeScript 仍承担真实对话及电脑任务。请勿把模拟结果当作任务实际完成的凭据。
+Go 服务有两种启动方式。`--demo` 使用模拟模型，显式指定模型时才启用真实适配器。即使使用相同的 `--data`，两种方式也使用不同的证书、数据库和设备令牌，需要分别配对。新服务不会执行 Shell 命令或启动 Codex。原有 TypeScript 服务继续可用。
+
+| 选择 | 对话与语音转写后的文字 | 后台分析 |
+|---|---|---|
+| 离线演示 | 模拟回复和手动打断 | 合成任务与用量测试 |
+| OpenAI 或 Gemini API | 在手机上选择并确认后，主动发送才调用 | 关闭。尚未实现可核验的金额预留 |
+| 本机 Ollama | 指定本机已安装的模型 | 手动提交一份笔记或问题。电脑完成后可以再次打开设置查看最近结果 |
 
 ## 直接运行
 
-在仓库根目录构建。Go 版本见 [go.mod](../backend/go.mod)。首次构建需要下载 Go 依赖。运行构建好的程序无需 Node、Python 或模型密钥。
+在仓库根目录构建。Go 版本见 [go.mod](../backend/go.mod)。首次构建需要下载 Go 依赖。运行构建好的程序无需 Node 或 Python。离线演示无需模型密钥。
 
 | 平台 | 构建 | 启动 |
 |---|---|---|
@@ -21,7 +27,32 @@
 
 - 普通文字返回带「模拟回复」前缀的文字。输入 `hold` 模拟长回答，等看到部分文字再停止。输入 `demo:clock` 测试一次本地工具调用及第二次推理。
 - 电脑任务提交 `approval` 会请求一次模拟审批。通过或拒绝都不会真的执行命令。任务状态表示模拟流程结束，具体决策见输出。
-- 现有 iOS 界面尚无后台用量设置页。以下自动化命令可直接体验额度限制，无需先启动服务或配对。
+- 新版 iOS App 打开「设置 → 模型与用量」，选择「套用预设 → 每天 2 次 · 仅记忆整理」，在底部保存。连续执行三次「模拟一次分析」，等每次结束再点下一次。前两次完成，第三次应显示「今日额度已用完」。切换对话模型，回聊天页发送 `hold` 并打断。后台用量仍为 2。重启电脑服务，刷新设置再查。
+- 连接 4318 原型时，设置页会说明该服务不支持新版模型设置。聊天、语音按钮和电脑任务沿用原流程。
+
+## 配置电脑模型
+
+用逗号分隔同一服务的模型 ID，最多 32 个模型。只列自己有权限使用的文本模型。手机列表反映电脑端配置，实际发送时核验可用性。下列大写模型名需替换成实际 ID，可删去不用的选项。
+
+```sh
+# 本机模式。先在可信电脑上启用 Ollama 离线模式，安装模型并启动服务。
+./.local/assistant --ollama-local LOCAL_SMALL,LOCAL_LARGE
+
+# 混合模式。先将对应的 API 凭据安全注入电脑进程的环境。
+./.local/assistant --openai OPENAI_MODEL --gemini GEMINI_MODEL --ollama-local LOCAL_SMALL
+```
+
+Windows 使用 `.\.local\assistant.exe` 和相同参数。配对手机时同样需要指定 `--listen 电脑内网IPv4:4319`。只在可信局域网内开放。真实模式默认使用 `.local/go-live`。配对后的手机会取得电脑配置的对话调用权，前台请求没有后台次数或费用保护。请妥善保管配对信息和本地文件。
+
+- OpenAI 从电脑进程读取 `OPENAI_API_KEY`，通过 [Responses 流式接口](https://developers.openai.com/api/docs/guides/streaming-responses/)调用，设置 `store=false`。[OpenAI API 和 ChatGPT 分开计费](https://help.openai.com/en/articles/9039756-managing-billing-for-chatgpt-and-the-api-platform)。尚未接入 ChatGPT 套餐登录，也不读取桌面 Codex 登录信息。
+- Gemini 使用 `GEMINI_API_KEY` 和 [streamGenerateContent](https://ai.google.dev/api/generate-content)。两个云端适配器使用固定官方域名，拒绝重定向。不会将密钥、标注为思考的片段或供应商原始错误文本交给手机。
+- Ollama 只访问 `127.0.0.1:11434`。按[官方离线配置说明](https://docs.ollama.com/faq#how-do-i-disable-ollamas-cloud-features)设置 **Ollama 服务进程**的 `OLLAMA_NO_CLOUD=1`，重启并确认离线模式。传给助手进程的同名变量无法替代服务端设置。发送文本前检查 `/api/show`，拒绝标明云端转发或缺少本地模型元数据的模型。助手无法证明电脑上的第三方服务是否遵守离线设置。模型生成使用 [Ollama 聊天接口](https://docs.ollama.com/api/chat)。
+
+### 在手机上使用
+
+1. 进入设置选择对话模型，云端选项需要确认。切换模型会新建聊天。只将同一设备、同一会话最近连续使用同一模型的成功记录作为上下文，最多 6 轮、合计 24,000 字节。生成请求设置 2,048 个输出 token 和 120 秒超时。打断会取消 HTTP 请求，已经产生的云端用量仍可能计费。服务不会自动重试或改用其他模型。
+2. 分析默认关闭。可以调整日、周、单任务请求次数，以及每日和单次时长，分别设置各类任务及各本地模型的日限额。类别限额合计不能超过每日总次数。设为 0 即禁止该类调用。保存后会停止在途分析。调整对话模型不会修改后台策略。允许的本地模型集合与已保存策略不一致时，按关闭处理，重新保存后再启用。
+3. 在「单次分析」输入一份不超过 16,000 字节的笔记，选择记忆整理、复盘反思或研究提纲。仅将这份内容和对应指令交给指定本地模型。输入和结果保存在电脑本地 SQLite，当前数据库未加密。输出为草稿，不修改长期记忆，不读取其他应用，不联网研究。离开页面不会取消已受理的电脑任务。可以手动停止或暂停，电脑服务重启后不会重放。
 
 ## 一次跑完对照验证
 
@@ -33,6 +64,8 @@ pnpm check:v1
 go -C backend test ./...
 go -C backend vet ./...
 go -C backend mod verify
+# 选做，需 11434 端口空闲。如果已被占用会退出，不会向正在运行的 Ollama 发送内容。
+node scripts/check-v1.mjs --local-fixture
 ```
 
 [对照脚本](../scripts/check-v1.mjs)从[相同的请求样例](../packages/contracts/v1/cases.json)出发，分别启动临时的原型和 Go HTTPS 服务，验证鉴权、单次配对、重复请求、会话续接、取消、审批、快照和 WSS 断线重放。脚本验证真实 TLS 证书，测试结束后关闭临时服务并清理临时数据。
@@ -50,17 +83,22 @@ background quota: 2/2, foreground accepted
 
 [网关测试](../backend/internal/gateway/api_test.go)额外在第二份任务后关闭数据库并重建服务，使用原配对令牌检查第三份仍被拦截。测试还会检查切换设备的隔离、撤权、暂停在途任务和工具调用的二次计量。
 
-## 模拟环境的 v2 接口
+[流式适配器测试](../backend/internal/providers/client_test.go)通过本机 TLS 测试服务器覆盖三种协议、拒绝重定向、错误脱敏、截断和取消。[真实模式网关测试](../backend/internal/gateway/live_test.go)覆盖模型切换、拒绝云端后台路由、暂停和模型移除。`--local-fixture` 启用真实模式的 Go 可执行文件及临时 Ollama 测试服务，走配对、HTTPS、WSS、笔记分析和重复提交。所有自动化验证均未使用真实账号或模型权重。
+
+## 客户端接口
 
 全部接口使用与 v1 一致的 Bearer 认证。各配对设备暂时是独立空间。演示用例由用户或测试主动提交，同一空间同一时刻只运行一份后台任务。
 
 | 路径 | 行为 |
 |---|---|
-| `GET /v2/models` | 返回 `demo-economy` 和 `demo-reasoning` 两个模拟标识。二者使用相同的确定性生成器，按标识分别计数。 |
+| `GET /v1/info`、`POST /v1/chats` | `assistant.chat_models` 给出对话清单，真实模式发送消息必须提供 `model_id`。已有请求按原模型和请求编号去重。 |
+| `GET /v2/models` | `demo` 区分环境。`chat_models` 为对话清单，`models` 为分析清单。后者为空时不注册其他 v2 路由。演示环境使用两种独立计数的模拟模型。 |
 | `GET /v2/background/presets` | 返回关闭、节省、标准、深入四套模板。 |
 | `GET /v2/background/policy`、`PUT /v2/background/policy` | 读取当前配置。写入完整配置，携带读到的版本。过期版本返回 409。模型和分类可分别限额。 |
-| `POST /v2/background/pause`、`POST /v2/background/resume` | 请求携带 `version`。暂停会终止在途模拟，不清零额度。恢复只允许后续请求。 |
+| `POST /v2/background/pause`、`POST /v2/background/resume` | 请求携带 `version`。暂停会终止在途分析，不清零额度。恢复只允许后续请求。 |
 | `POST /v2/demo/runs` | 请求示例 `{"request_id":"trial-1","category":"memory","scenario":"single"}`。类别可选 `memory`、`reflection`、`research`，场景可选 `single`、`tool`、`wait`。同编号同内容返回原任务。 |
+| `POST /v2/runs` | 仅本地分析。示例 `{"request_id":"note-1","category":"memory","note":"午饭 38 元","version":1}`。必须使用当前已保存的策略版本，模型由电脑按策略选取。 |
+| `GET /v2/runs/latest` | 返回 `{"run":null}` 或当前设备最近一次受理的分析，支持重连后查询。 |
 | `GET /v2/runs/{id}` | 返回状态、模型、结果或触发的限制。已受理不等于已执行。 |
 | `POST /v2/runs/{id}/commands` | 当前只接受 `{"action":"cancel"}`。 |
 | `GET /v2/usage` | 返回今日和本周总次数、预留、待核对、累计占用毫秒以及重置时间。当前以 UTC+8 的零点和周一为界。 |
@@ -82,5 +120,6 @@ Go 演示服务启用 SQLite WAL 与 FULL 同步。用 `go -C backend test -run 
 
 - **S0** 已取得 Windows 上的原型基线与 v1 正常路径及故障样例。并非所有异常返回都做了逐字节对齐。
 - **S1** 已运行 Windows 独立服务。macOS arm64、macOS amd64、Linux amd64 仅交叉编译。尚未验证 Mac 安装、真实 iPhone 的证书与音频链路。新增[跨平台工作流](../.github/workflows/harness.yml)在 PR 或手动触发时运行，尚无此次远程执行结果。
-- **S2 部分验证** 已实现关闭默认值、配置版本、分类与模型、日／周／单任务次数、执行时长、并发保留和未知结果冻结。未接入收费渠道、金额与 token 上界、跨主机额度、供应商窗口、无人值守定时器或完整 Dreaming。本阶段模拟验证不能替代 Q1 至 Q10 的完整生产验收。
-- **继续开发前** 在 Mac 和 Windows 分别复测磁盘、鉴权及取消链路，核验旧客户端配对与重放。正式切换前继续保留旧数据库，禁止双写或在未知状态下重放电脑任务。
+- **S2 部分验证** 已实现关闭默认值、配置版本、分类与模型、日／周／单任务次数、执行时长、并发保留和未知结果冻结。后台未接入收费渠道、金额与计费 token 上界、跨主机额度、供应商窗口、无人值守定时器或完整 Dreaming。本阶段模拟验证不能替代 Q1 至 Q10 的完整生产验收。
+- **S3 部分验证** 已在 Windows 上完成 Go 构建、服务测试、HTTPS／WSS 模拟验证和三种适配器的协议测试。新增 iOS 设置、用量、任务控制和测试源码。已用语法解析器检查 13 个 Swift 文件，当前 Windows 环境不能编译 SwiftUI。尚待在 Xcode 运行新增测试、真机验收及真实账号联调。
+- **切换前** 在 Mac 和 Windows 分别复测磁盘、鉴权及取消链路，核验旧客户端配对与重放。正式切换前继续保留旧数据库，禁止双写或在未知状态下重放电脑任务。

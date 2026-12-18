@@ -9,7 +9,14 @@ import (
 	"time"
 )
 
-type Input struct{ Model, Prompt, ToolResult string }
+type Message struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+type Input struct {
+	Model, Prompt, ToolResult string
+	History                   []Message
+}
 type Response struct{ Tool string }
 type Provider interface {
 	Generate(context.Context, Input, func(string) error) (Response, error)

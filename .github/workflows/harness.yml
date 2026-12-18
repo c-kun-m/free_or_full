@@ -50,4 +50,6 @@ jobs:
           mkdir -p ../.local
           go build -trimpath -o "../.local/assistant$(go env GOEXE)" ./cmd/assistant
       - name: Exercise both HTTPS and WSS implementations
-        run: pnpm check:v1
+        run: |
+          pnpm build
+          node scripts/check-v1.mjs --local-fixture

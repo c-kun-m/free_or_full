@@ -5,6 +5,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import https from 'node:https';
+import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { X509Certificate, randomUUID } from 'node:crypto';
@@ -62,8 +63,9 @@ async function legacy(dir) {
   return { url, ca: tls.cert, code: service.pairingCode, stop: () => service.app.close() };
 }
 
-async function native(dir) {
-  const child = spawn(exe, ['--demo','--listen','127.0.0.1:0','--data',dir],
+async function native(dir, live = false) {
+  const mode = live ? ['--ollama-local', 'pa-fixture:1'] : ['--demo'];
+  const child = spawn(exe, [...mode,'--listen','127.0.0.1:0','--data',dir],
     { windowsHide: true, stdio: ['ignore','pipe','inherit'] });
   const closed = once(child, 'close');
   const stop = async () => { child.kill(); await closed; };
@@ -76,7 +78,7 @@ async function native(dir) {
       });
       closed.then(() => reject(Error('Go service exited before binding')), reject);
     }));
-    const cert = new X509Certificate(await readFile(join(dir,'demo-identity.pem')));
+    const cert = new X509Certificate(await readFile(join(dir,live ? 'live-identity.pem' : 'demo-identity.pem')));
     assert.equal(cert.fingerprint256.replaceAll(':','').toLowerCase(), banner.match(/SHA-256: (\w+)/)[1]);
     return { url: banner.match(/Address: (https:\/\/\S+)/)[1], code: banner.match(/minutes\): (\w+)/)[1], ca: cert.toString(), stop };
   } catch (error) { await stop(); throw error; }
@@ -256,3 +258,72 @@ for (const start of [legacy,native]){
   }
 }
 await withHost(native,checkBackground);
+
+// Optional live-mode smoke test. Bind our own server before launching the
+// companion. Refuse an occupied port so an installed Ollama never sees tests.
+if (process.argv.includes('--local-fixture')) {
+  let generations = 0;
+  const mock = http.createServer(async (req, res) => {
+    let data = '';
+    req.setEncoding('utf8');
+    for await (const part of req) data += part;
+    if (req.method !== 'POST' || !data.includes('"model":"pa-fixture:1"')) {
+      res.writeHead(404).end();
+      return;
+    }
+    if (req.url === '/api/show') {
+      res.end(JSON.stringify({model_info:{'general.architecture':'fixture'}}));
+      return;
+    }
+    if (req.url !== '/api/chat') {
+      res.writeHead(404).end();
+      return;
+    }
+    generations++;
+    res.write(JSON.stringify({message:{content:'模拟器'},done:false})+'\n');
+    res.end(JSON.stringify({message:{content:'回答'},done:true,done_reason:'stop'})+'\n');
+  });
+  mock.listen(11434,'127.0.0.1');
+  await once(mock,'listening');
+  try {
+    await withHost(dir=>native(dir,true), async (request,open) => {
+      const {demo,models,chat_models} = await request('/v2/models');
+      assert.equal(demo,false);
+      assert.deepEqual(models,['ollama/pa-fixture:1']);
+      assert.deepEqual(chat_models,models);
+      await request('/v1/chats',cases.message,400);
+      await request('/v1/tasks',cases.message,403);
+      const path='/v2/background/policy';
+      const {light}=await request('/v2/background/presets');
+      const saved=await request(path,light,200,{},'PUT');
+      const job={request_id:'run',category:'memory',version:saved.version,note:'test note'};
+      await request('/v2/runs',job,202);
+      const waitFor = async (path, field) => {
+        for (let i=0;i<100;i++) {
+          const value=await request(path);
+          const result=field ? value[field] : value;
+          if (result.status==='succeeded') {
+            assert.equal(result.output,'模拟器回答');
+            return;
+          }
+          await delay(20);
+        }
+        throw Error('Missing live fixture response');
+      };
+      await waitFor('/v2/runs/latest','run');
+      await request('/v2/runs',job,202);
+      const events=[];
+      await open(0,event=>events.push(event));
+      const turn=await request('/v1/chats',{...cases.message,model_id:chat_models[0]},202);
+      await waitFor('/v1/chats/'+turn.id);
+      for(let i=0;i<100 && !events.some(e=>e.payload.status==='succeeded');i++) await delay(10);
+      assert.ok(events.some(e=>e.payload.chat_id===turn.id && e.payload.status==='succeeded'));
+      assert.equal((await request('/v2/usage')).today,1);
+      assert.equal(generations,2);
+      console.log('live HTTPS/WSS and local Ollama fixture passed, 1 analysis + 1 chat');
+    });
+  } finally {
+    mock.close();
+    mock.closeAllConnections();
+  }
+}

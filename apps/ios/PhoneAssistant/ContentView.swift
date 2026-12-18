@@ -27,14 +27,17 @@ struct ContentView: View {
                                 Text("配对电脑后，在这里输入文字或使用语音，与助手聊天。")
                                 Button("配对电脑") { showPairing = true }
                             } else if model.isConnected && !model.agentConfigured {
-                                Text("电脑尚未启用助手模型，请在电脑上配置模型后重启服务。")
+                                Text(model.chatModels == nil ? "电脑尚未启用助手模型，请在电脑上配置模型后重启服务。" : "请先在「设置」里选择对话模型。")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            } else if let name = model.chatModel {
+                                Label(model.isDemo ? "离线模拟 · " + name : name, systemImage: "cpu")
                                     .font(.caption).foregroundStyle(.secondary)
                             }
                         }
                         if model.visibleChats.isEmpty {
                             Section {
                                 Text("有什么可以帮你？").font(.title3)
-                                Text("可以询问以前的记录，也可以让电脑里的 Codex 处理项目。")
+                                Text(model.chatModels == nil ? "可以询问以前的记录，也可以让电脑里的 Codex 处理项目。" : "输入文字，或点击麦克风说话。你可以随时打断回答。")
                                     .foregroundStyle(.secondary)
                             }
                         }
@@ -46,7 +49,7 @@ struct ContentView: View {
                                         .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 14))
                                 }.textSelection(.enabled)
                                 VStack(alignment: .leading, spacing: 10) {
-                                    Label("助手", systemImage: "sparkles").font(.caption).foregroundStyle(.secondary)
+                                    Label(turn.model_id ?? "助手", systemImage: "sparkles").font(.caption).foregroundStyle(.secondary)
                                     if !turn.output.isEmpty { Text(turn.output).textSelection(.enabled) }
                                     if turn.isRunning { ProgressView("正在回答…") }
                                     else if turn.status != "succeeded" { Text(turn.statusLabel).font(.caption).foregroundStyle(.secondary) }
@@ -87,7 +90,10 @@ struct ContentView: View {
 
             NavigationStack {
                 List {
-                    if model.tasks.isEmpty { Text("让助手提交电脑工作后，任务进度会显示在这里。") }
+                    if model.tasks.isEmpty {
+                        Text(model.chatModels == nil ? "让助手提交电脑工作后，任务进度会显示在这里。" :
+                            (model.isDemo ? "当前为模拟环境，电脑任务不会实际执行。" : "此服务暂未接入电脑 Codex。"))
+                    }
                     ForEach(model.tasks) { task in
                         Section {
                             Text(task.prompt).font(.headline)
@@ -120,6 +126,11 @@ struct ContentView: View {
                         }
                     }
             }.tabItem { Label("电脑任务", systemImage: "desktopcomputer") }
+
+            NavigationStack {
+                ModelSettingsView()
+                    .id(model.connectionGeneration)
+            }.tabItem { Label("设置", systemImage: "gearshape") }
         }
         .onChange(of: voice.transcript) { _, text in
             model.draft = dictationPrefix + (dictationPrefix.isEmpty || text.isEmpty ? "" : " ") + text
@@ -143,6 +154,7 @@ struct ContentView: View {
             }
             if let pending = model.pending {
                 VStack(alignment: .leading, spacing: 6) {
+                    if let name = pending.model_id { Text(name).font(.caption).foregroundStyle(.secondary) }
                     Text(pending.prompt).lineLimit(3).font(.callout).textSelection(.enabled)
                     if let reason = model.pendingError {
                         Text("消息未被接受：" + reason).font(.caption).foregroundStyle(.red)

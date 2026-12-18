@@ -9,6 +9,7 @@ dist/
 *.sqlite-wal
 tls.json
 demo-identity.pem
+live-identity.pem
 /backend/assistant
 /backend/assistant.exe
 .DS_Store

@@ -1,5 +1,5 @@
-// Package scheduler hosts the bounded, manual S2 simulation. There is no
-// periodic trigger or external model here. Restart does not replay any job.
+// Package scheduler runs one explicitly requested analysis at a time per device.
+// There is no periodic trigger. Restart does not replay any job.
 package scheduler
 
 import (
@@ -9,6 +9,7 @@ import (
 	"errors"
 	"log"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
 
@@ -20,7 +21,9 @@ import (
 type Job struct {
 	RequestID string `json:"request_id"`
 	Category  string `json:"category"`
-	Scenario  string `json:"scenario"`
+	Scenario  string `json:"scenario,omitempty"`
+	Note      string `json:"note,omitempty"`
+	Version   int    `json:"version,omitempty"`
 }
 type Result struct {
 	Job
@@ -35,20 +38,36 @@ type active struct {
 	id     string
 	cancel context.CancelFunc
 }
-type Demo struct {
-	db      *sql.DB
-	Ledger  *budget.Ledger
-	mu      sync.Mutex
-	running map[string]active
-	stopped bool
-	wg      sync.WaitGroup
+type Scheduler struct {
+	db       *sql.DB
+	provider harness.Provider
+	demo     bool
+	Ledger   *budget.Ledger
+	mu       sync.Mutex
+	running  map[string]active
+	stopped  bool
+	wg       sync.WaitGroup
 }
 
-func New(db *sql.DB) (*Demo, error) {
-	ledger, err := budget.Open(db, time.Now)
+func New(db *sql.DB) (*Scheduler, error) {
+	return open(db, harness.DemoModel{}, []string{budget.Economy, budget.Research}, true)
+}
+
+func NewLocal(db *sql.DB, provider harness.Provider, models []string) (*Scheduler, error) {
+	for _, id := range models {
+		if !strings.HasPrefix(id, "ollama/") {
+			return nil, budget.Invalid
+		}
+	}
+	return open(db, provider, models, false)
+}
+
+func open(db *sql.DB, provider harness.Provider, models []string, demo bool) (*Scheduler, error) {
+	ledger, err := budget.OpenFor(db, time.Now, models)
 	if err != nil {
 		return nil, err
 	}
+	// Keep the S2 table name for compatibility with existing demo databases.
 	_, err = db.Exec(`CREATE TABLE IF NOT EXISTS demo_jobs(
         id TEXT PRIMARY KEY,owner TEXT NOT NULL REFERENCES devices(id),
         request TEXT NOT NULL,body TEXT NOT NULL,state TEXT NOT NULL,UNIQUE(owner,request)
@@ -57,9 +76,9 @@ func New(db *sql.DB) (*Demo, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Demo{db: db, Ledger: ledger, running: map[string]active{}}, nil
+	return &Scheduler{db: db, provider: provider, demo: demo, Ledger: ledger, running: map[string]active{}}, nil
 }
-func (d *Demo) Close() {
+func (d *Scheduler) Close() {
 	d.mu.Lock()
 	d.stopped = true
 	for _, a := range d.running {
@@ -83,11 +102,19 @@ func load(row *sql.Row) (Result, error) {
 	return result, nil
 }
 
-func (d *Demo) Get(owner, id string) (Result, error) {
+func (d *Scheduler) Get(owner, id string) (Result, error) {
 	return load(d.db.QueryRow("SELECT body,state FROM demo_jobs WHERE owner=? AND id=?", owner, id))
 }
 
-func (d *Demo) Configure(owner string, p budget.Policy) (budget.Policy, error) {
+func (d *Scheduler) Latest(owner string) (*Result, error) {
+	r, err := load(d.db.QueryRow("SELECT body,state FROM demo_jobs WHERE owner=? ORDER BY rowid DESC LIMIT 1", owner))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return &r, err
+}
+
+func (d *Scheduler) Configure(owner string, p budget.Policy) (budget.Policy, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	next, err := d.Ledger.Save(owner, p)
@@ -100,7 +127,7 @@ func (d *Demo) Configure(owner string, p budget.Policy) (budget.Policy, error) {
 	return next, err
 }
 
-func (d *Demo) Cancel(owner, id string) (Result, error) {
+func (d *Scheduler) Cancel(owner, id string) (Result, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	r, err := d.Get(owner, id)
@@ -117,11 +144,24 @@ func (d *Demo) Cancel(owner, id string) (Result, error) {
 var validID = regexp.MustCompile("^[A-Za-z0-9_-]{1,100}$")
 var prompts = map[string]string{"single": "模拟分析完成", "tool": "demo:clock", "wait": "hold"}
 
-func (d *Demo) Start(owner string, job Job) (Result, error) {
+var instructions = map[string]string{
+	"memory":     "从以下笔记中整理值得记住的事实和偏好，区分明确事实和猜测。只生成草稿。",
+	"reflection": "根据以下记录做一次简短复盘，列出进展、困惑和一个可行的下一步。只生成草稿。",
+	"research":   "为以下问题整理已有线索、未确认的假设与待查资料。没有联网，不要编造来源。只生成研究提纲。",
+}
+
+func (d *Scheduler) Start(owner string, job Job) (Result, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	var zero Result
 	prompt, ok := prompts[job.Scenario]
+	if d.demo {
+		ok = ok && job.Note == "" && job.Version == 0
+	} else {
+		prompt, ok = instructions[job.Category]
+		ok = ok && job.Scenario == "" && len(job.Note) <= 16000 && strings.TrimSpace(job.Note) != "" && job.Version > 0
+		prompt += "\n\n" + job.Note
+	}
 	if !ok || !validID.MatchString(job.RequestID) {
 		return zero, budget.Invalid
 	}
@@ -141,6 +181,9 @@ func (d *Demo) Start(owner string, job Job) (Result, error) {
 	p, err := d.Ledger.Policy(owner)
 	if err != nil {
 		return zero, err
+	}
+	if !d.demo && p.Version != job.Version {
+		return zero, budget.Conflict
 	}
 	route, ok := p.Routes[job.Category]
 	if !ok {
@@ -170,7 +213,7 @@ func (d *Demo) Start(owner string, job Job) (Result, error) {
 	return r, nil
 }
 
-func (d *Demo) execute(ctx context.Context, owner string, p budget.Policy, r Result, prompt string) {
+func (d *Scheduler) execute(ctx context.Context, owner string, p budget.Policy, r Result, prompt string) {
 	attempt := func(ctx context.Context, call func(context.Context) error) error {
 		req := budget.Request{Owner: owner, Run: r.ID, ID: storage.ID(), Lane: r.Category, Model: r.Model, Version: r.Policy}
 		limit, err := d.Ledger.Reserve(req)
@@ -189,7 +232,10 @@ func (d *Demo) execute(ctx context.Context, owner string, p budget.Policy, r Res
 		return err
 	}
 	var output string
-	err := harness.Loop(ctx, harness.DemoModel{}, harness.Input{Model: r.Model, Prompt: prompt}, p.PerRun+1, attempt, func(part string) error {
+	err := harness.Loop(ctx, d.provider, harness.Input{Model: r.Model, Prompt: prompt}, p.PerRun+1, attempt, func(part string) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		output += part
 		return nil
 	})
@@ -218,6 +264,6 @@ func (d *Demo) execute(ctx context.Context, owner string, p budget.Policy, r Res
 		_, err = d.db.Exec("UPDATE demo_jobs SET body=?,state=? WHERE id=? AND owner=?", string(raw), r.Status, r.ID, owner)
 	}
 	if err != nil {
-		log.Print("demo completion: ", err)
+		log.Print("analysis completion: ", err)
 	}
 }

@@ -51,7 +51,11 @@ func New(ctx context.Context, db *storage.Store, rt *harness.Runtime) (*API, str
 	})
 	a.mux.HandleFunc("POST /v1/pairings/claim", a.pair)
 	a.route("GET /v1/info", func(w http.ResponseWriter, r *http.Request, owner string) error {
-		send(w, 200, map[string]any{"protocol_version": 1, "project_name": "Go · 模拟环境", "assistant": map[string]any{"configured": true, "framework": "native", "demo": true}})
+		name := "Go · 个人助手"
+		if rt.Demo() {
+			name = "Go · 模拟环境"
+		}
+		send(w, 200, map[string]any{"protocol_version": 1, "project_name": name, "assistant": map[string]any{"configured": true, "framework": "native", "demo": rt.Demo(), "chat_models": rt.ChatModels()}})
 		return nil
 	})
 	for _, path := range []string{"GET /v1/snapshot", "GET /v1/tasks"} {

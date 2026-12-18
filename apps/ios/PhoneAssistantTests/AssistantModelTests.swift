@@ -3,6 +3,11 @@ import XCTest
 
 private actor TestTransport: CompanionTransport {
     var requests: [ChatCommand] = []
+    var info = #"{"assistant":{"configured":true}}"#
+    func liveModels() {
+        info = #"{"assistant":{"configured":true,"demo":false,"chat_models":["openai/test","ollama/local"]}}"#
+    }
+    func requestModels() -> [String?] { requests.map(\.model_id) }
     var nextError: ClientError?
     var snapshot = #"{"tasks":[],"chats":[],"cursor":0}"#
     var closed = 0
@@ -14,8 +19,11 @@ private actor TestTransport: CompanionTransport {
     func release() { held?.resume(); held = nil }
     func requestIDs() -> [String] { requests.map(\.request_id) }
     func get<T: Decodable & Sendable>(_ path: String, as: T.Type) async throws -> T {
-        let json = path == "v1/info" ? #"{"assistant":{"configured":true}}"# : snapshot
+        let json = path == "v1/info" ? info : snapshot
         return try JSONDecoder().decode(T.self, from: Data(json.utf8))
+    }
+    func put<T: Decodable & Sendable, B: Encodable & Sendable>(_ path: String, body: B, as: T.Type) async throws -> T {
+        throw ClientError.message("Unexpected PUT")
     }
     func post<T: Decodable & Sendable, B: Encodable & Sendable>(_ path: String, body: B, as: T.Type) async throws -> T {
         if path == "v1/pairings/claim" {
@@ -48,6 +56,31 @@ final class AssistantModelTests: XCTestCase {
         try await model.synchronize()
         return (model, file)
     }
+    func testLiveModelRequiresSelectionAndPinsUncertainMessageAcrossRestart() async throws {
+        let transport = TestTransport()
+        await transport.liveModels()
+        let (model, file) = try await makeModel(transport)
+        model.draft = "整理笔记"
+        XCTAssertFalse(model.canSend)
+        model.chooseChatModel("invalid")
+        XCTAssertNil(model.chatModel)
+        model.chooseChatModel("ollama/local")
+        XCTAssertTrue(model.canSend)
+        await transport.setError(.message("timeout"))
+        await model.send()
+        model.chooseChatModel("openai/test")
+        XCTAssertEqual(model.chatModel, "ollama/local")
+        model.pause()
+        let (restored, _) = try await makeModel(transport, cache: file)
+        XCTAssertEqual(restored.chatModel, "ollama/local")
+        await restored.retryPending()
+        let ids = await transport.requestModels()
+        XCTAssertEqual(ids, ["ollama/local", "ollama/local"])
+        restored.chooseChatModel("openai/test")
+        XCTAssertNil(restored.conversation)
+        XCTAssertEqual(LocalSnapshot.load(from: file)?.chatModel, "openai/test")
+    }
+
     func testSuccessfulSendSavesAcceptanceAndClearsOutbox() async throws {
         let transport = TestTransport()
         let (model, file) = try await makeModel(transport)

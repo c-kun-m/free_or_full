@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -103,6 +104,7 @@ func Now() string { return time.Now().UTC().Format("2006-01-02T15:04:05.000Z") }
 type Command struct {
 	RequestID      string `json:"request_id"`
 	Prompt         string `json:"prompt"`
+	ModelID        string `json:"model_id,omitempty"`
 	ConversationID string `json:"conversation_id"`
 }
 type Approval struct {
@@ -261,6 +263,26 @@ func (s *Store) ByRequest(owner, kind, request string) (r Record, digest []byte,
 func (s *Store) HasConversation(owner, kind, id string) error {
 	var one int
 	return s.DB.QueryRow("SELECT 1 FROM records WHERE owner=? AND kind=? AND conversation=? LIMIT 1", owner, kind, id).Scan(&one)
+}
+
+// Recent returns only an uninterrupted suffix for the chosen recipient.
+// A model switch starts with no context, even when the UI reuses a thread.
+func (s *Store) Recent(owner, conversation, model string) ([]Record, error) {
+	records, err := list(s.DB.Query(`SELECT body FROM records WHERE owner=? AND kind='chat'
+        AND conversation=? AND state='succeeded' ORDER BY rowid DESC LIMIT 6`, owner, conversation))
+	if err != nil {
+		return nil, err
+	}
+	remaining := 24000
+	for i, record := range records {
+		remaining -= len(record.Prompt) + len(record.Output)
+		if record.ModelID != model || remaining < 0 {
+			records = records[:i]
+			break
+		}
+	}
+	slices.Reverse(records)
+	return records, nil
 }
 func list(rows *sql.Rows, err error) ([]Record, error) {
 	if err != nil {

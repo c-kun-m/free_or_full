@@ -9,12 +9,14 @@ import (
 	"phoneassistant/internal/scheduler"
 )
 
-// RegisterDemo exposes a synthetic workload with no arbitrary prompts or keys.
-func (a *API) RegisterDemo(d *scheduler.Demo) {
+func (a *API) RegisterAnalysis(d *scheduler.Scheduler) {
 	a.route("GET /v2/models", func(w http.ResponseWriter, r *http.Request, owner string) error {
-		send(w, 200, map[string]any{"demo": true, "models": []string{budget.Economy, budget.Research}})
+		send(w, 200, map[string]any{"demo": a.rt.Demo(), "models": d.Ledger.Models(), "chat_models": a.rt.ChatModels()})
 		return nil
 	})
+	if len(d.Ledger.Models()) == 0 {
+		return
+	}
 	a.route("GET /v2/background/policy", func(w http.ResponseWriter, r *http.Request, owner string) error {
 		p, err := d.Ledger.Policy(owner)
 		return reply(w, 200, p, err)
@@ -30,7 +32,7 @@ func (a *API) RegisterDemo(d *scheduler.Demo) {
 	a.route("GET /v2/background/presets", func(w http.ResponseWriter, r *http.Request, owner string) error {
 		presets := map[string]budget.Policy{}
 		for _, name := range []string{"off", "light", "standard", "deep"} {
-			presets[name], _ = budget.Preset(name)
+			presets[name], _ = d.Ledger.Preset(name)
 		}
 		send(w, 200, presets)
 		return nil
@@ -61,7 +63,15 @@ func (a *API) RegisterDemo(d *scheduler.Demo) {
 		u, err := d.Ledger.Usage(owner)
 		return reply(w, 200, u, err)
 	})
-	a.route("POST /v2/demo/runs", func(w http.ResponseWriter, r *http.Request, owner string) error {
+	a.route("GET /v2/runs/latest", func(w http.ResponseWriter, r *http.Request, owner string) error {
+		latest, err := d.Latest(owner)
+		return reply(w, 200, map[string]any{"run": latest}, err)
+	})
+	path := "POST /v2/runs"
+	if a.rt.Demo() {
+		path = "POST /v2/demo/runs"
+	}
+	a.route(path, func(w http.ResponseWriter, r *http.Request, owner string) error {
 		var job scheduler.Job
 		if !decode(r, &job) {
 			return harness.ErrInvalid

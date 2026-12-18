@@ -18,6 +18,7 @@ enum ClientError: LocalizedError {
 protocol CompanionTransport: Sendable {
     func get<T: Decodable & Sendable>(_ path: String, as: T.Type) async throws -> T
     func post<T: Decodable & Sendable, B: Encodable & Sendable>(_ path: String, body: B, as: T.Type) async throws -> T
+    func put<T: Decodable & Sendable, B: Encodable & Sendable>(_ path: String, body: B, as: T.Type) async throws -> T
     func events(after: Int) async -> URLSessionWebSocketTask
     func close() async
 }
@@ -93,8 +94,14 @@ actor CompanionAPI: CompanionTransport {
         try await decode(request(path), as: T.self)
     }
     func post<T: Decodable & Sendable, B: Encodable & Sendable>(_ path: String, body: B, as: T.Type) async throws -> T {
+        try await write("POST", path: path, body: body, as: T.self)
+    }
+    func put<T: Decodable & Sendable, B: Encodable & Sendable>(_ path: String, body: B, as: T.Type) async throws -> T {
+        try await write("PUT", path: path, body: body, as: T.self)
+    }
+    private func write<T: Decodable & Sendable, B: Encodable & Sendable>(_ method: String, path: String, body: B, as: T.Type) async throws -> T {
         var request = request(path)
-        request.httpMethod = "POST"
+        request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(body)
         return try await decode(request, as: T.self)
