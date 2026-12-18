@@ -45,6 +45,9 @@ struct StewardView: View {
                 }
             }
             Section {
+                NavigationLink { BriefingSettings() } label: {
+                    Label("今日简报", systemImage: "sunrise")
+                }.accessibilityIdentifier("briefingSettings")
                 NavigationLink { ComputerTasksView(voice: voice) } label: {
                     Label("电脑任务", systemImage: "desktopcomputer")
                 }

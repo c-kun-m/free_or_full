@@ -80,6 +80,35 @@ func TestConflictDoesNotCertifyOldOrPrivateCorrection(t *testing.T) {
 	}
 }
 
+func TestOfflineCopyPrioritizesPinnedOverRecentAndFiltersIneligible(t *testing.T) {
+	m := memorySpace(t)
+	p := defaults()
+	p.Pinned = true
+	first := fact(t, m, "旧记录依然要放在手机上", p)
+	for i := range 105 {
+		fact(t, m, fmt.Sprintf("记录 %d", i), defaults())
+	}
+	fact(t, m, "我喜欢茶", p)
+	fact(t, m, "我不喜欢茶", p)
+	p.Private = true
+	fact(t, m, "不应出现在手机副本", p)
+	p.Private = false
+	p.Certainty = "tentative"
+	fact(t, m, "有待确认", p)
+	copy, err := m.Browse("phone", "", "offline", 0)
+	if err != nil || len(copy) != 50 || copy[0].ID != first.ID {
+		t.Fatal("invalid offline snapshot", len(copy), err)
+	}
+	for _, entry := range copy[1:] {
+		if entry.Profile.Pinned || entry.Profile.Private || entry.Contested {
+			t.Fatal(entry)
+		}
+	}
+	if _, err = m.Browse("phone", "", "offline", 50); err != Invalid {
+		t.Fatal(err)
+	}
+}
+
 func TestLabelsLinksDuplicatesLocksAndIsolation(t *testing.T) {
 	m := memorySpace(t)
 	p := defaults()

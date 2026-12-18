@@ -13,8 +13,10 @@ struct DayReply: Identifiable, Equatable {
     let text: String
     let period: BookPeriod?
     let offset: Int
+    let allowAutomaticRead: Bool
 
-    init(_ text: String, period: BookPeriod? = nil, offset: Int = 0) {
+    init(_ text: String, period: BookPeriod? = nil, offset: Int = 0, allowAutomaticRead: Bool = true) {
+        self.allowAutomaticRead = allowAutomaticRead
         self.text = text
         self.period = period
         self.offset = offset
@@ -67,6 +69,11 @@ final class DayModel: ObservableObject {
         }
     }
 
+    func show(_ reply: DayReply?) {
+        latestCommand = UUID()
+        self.reply = reply
+    }
+
     func command(_ intent: LocalCommand, original: String, at date: Date = Date()) async {
         let id = UUID()
         latestCommand = id
@@ -80,7 +87,7 @@ final class DayModel: ObservableObject {
                 let records = try await book.list(AgendaItem.self, limit: 1000)
                 let events: [(Date, String)] = records.compactMap { event in
                     guard let when = event.occurrence(in: range), when > date else { return nil }
-                    return (when, event.title)
+                    return (when, event.displayTitle)
                 }.sorted { $0.0 < $1.0 }
                 let top = events.prefix(5).map { "\($0.0.formatted(date: .omitted, time: .shortened)) \($0.1)" }
                 if id == latestCommand && !Task.isCancelled {

@@ -7,6 +7,7 @@ final class AssistantModel: ObservableObject {
     @Published var chats: [ChatTurnRecord] = []
     @Published private(set) var conversation: String?
     @Published var draft = "" { didSet { scheduleCacheWrite() } }
+    @Published private(set) var didRestore = false
     @Published var agentConfigured = false
     @Published private(set) var chatModels: [String]?
     enum ContextChoice { case regular, recall, temporary }
@@ -95,13 +96,18 @@ final class AssistantModel: ObservableObject {
         do { try persist() }
         catch { self.error = "无法更新离线记忆，请重新连接并刷新。" }
     }
+    func refreshOfflineMemory() {
+        guard isConnected, let api else { return }
+        syncMemory(api)
+    }
     private func syncMemory(_ transport: any CompanionTransport) {
         guard offlineMemory != nil else { return }
         let revision = memoryRevision
         let expected = epoch
         let generation = connectionGeneration
         Task { [weak self] in
-            guard let entries = try? await transport.get("v2/memories", as: [MemoryEntry].self),
+            guard let entries = try? await transport.post("v2/memories/search",
+                    body: MemorySearch(q: "", filter: "offline", offset: 0), as: [MemoryEntry].self),
                   let self, self.epoch == expected, self.memoryRevision == revision else { return }
             self.keepMemory(entries, generation: generation)
         }
@@ -116,6 +122,7 @@ final class AssistantModel: ObservableObject {
         }
     }
     func restore() async {
+        defer { didRestore = true }
         guard api == nil, let config = CredentialStore.load() else { return }
         do { try await connect(config) } catch { self.error = error.localizedDescription }
     }

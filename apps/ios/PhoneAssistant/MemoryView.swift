@@ -200,7 +200,14 @@ private struct MemoryLibrary: View {
             }
             Toggle("在手机离线保留最多 50 条已确认记忆", isOn: Binding(
                 get: { model.offlineMemory != nil },
-                set: { model.keepMemory($0 ? entries : nil, generation: generation) }))
+                set: { enabled in
+                    model.keepMemory(enabled ? entries : nil, generation: generation)
+                    if enabled { model.refreshOfflineMemory() }
+                }))
+            if model.offlineMemory != nil {
+                Text("在聊天里输入「查记忆 咖啡」或「查聊天 地铁」即可在本机查找。置顶和重要记忆优先，副本可能有延迟。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
             group("待确认", visible.filter { !$0.confirmed })
             group("已记住", visible.filter { $0.available }.sorted { ($0.profile?.pinned ?? false) && !($1.profile?.pinned ?? false) })
             group("暂停使用", visible.filter { $0.confirmed && !$0.available })
@@ -282,7 +289,7 @@ private struct MemoryLibrary: View {
             let queue = try await api.get("v2/dreams/sources", as: [DreamSource].self)
             entries = records
             if model.offlineMemory != nil && model.isConnected && !Task.isCancelled {
-                model.keepMemory(records, generation: generation)
+                if generation == model.connectionGeneration { model.refreshOfflineMemory() }
             }
             sources = queue
             issue = nil
@@ -300,7 +307,7 @@ private struct MemorySearchLibrary: View {
     var body: some View {
         MemoryBrowser(api: api) { chosen = $0 }
             .id(refreshID)
-            .sheet(item: $chosen, onDismiss: { refreshID = UUID() }) { item in
+            .sheet(item: $chosen, onDismiss: { refreshID = UUID(); model.refreshOfflineMemory() }) { item in
                 MemoryEditor(api: api, entry: item) {
                     if model.offlineMemory != nil { model.keepMemory([], generation: generation) }
                 }

@@ -17,92 +17,100 @@ struct ContentView: View {
         return model.chats.filter { seen.insert($0.conversation_id).inserted }
     }
 
-    var body: some View {
+    @State private var briefing: MorningBrief?
+
+    private var chatFeed: some View {
+        NavigationStack {
+            ScrollViewReader { proxy in
+                List {
+                    BriefingCard(card: $briefing, tab: $tab)
+                    if !model.isPaired {
+                        WelcomeSection { showPairing = true }
+                    } else {
+                        Section {
+                            Label(model.connection, systemImage: "desktopcomputer")
+                            if let issue = model.connectionIssue {
+                                Text(issue).font(.caption).foregroundStyle(.secondary)
+                                Button("重新连接") { Task { await model.reconnect() } }
+                            }
+                            if model.isConnected && !model.agentConfigured {
+                                Text(model.chatModels == nil ? "电脑尚未启用助手模型，请在电脑上配置模型后重启服务。" : "请先在「设置」里选择对话模型。")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            } else if let name = model.chatModel {
+                                Label(model.isDemo ? "离线模拟 · " + name : name, systemImage: "cpu")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    if model.isConnected && model.agentConfigured && model.visibleChats.isEmpty {
+                        Section {
+                            Text("有什么可以帮你？").font(.title3)
+                            Text(model.chatModels == nil ? "可以询问以前的记录，也可以让电脑里的 Codex 处理项目。" : "输入文字，或点击麦克风说话。你可以随时打断回答。")
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    ForEach(model.visibleChats) { turn in
+                        Section {
+                            HStack {
+                                Spacer(minLength: 30)
+                                Text(turn.prompt).padding(12)
+                                    .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 14))
+                            }.textSelection(.enabled)
+                            VStack(alignment: .leading, spacing: 10) {
+                                Label(turn.model_id ?? "助手", systemImage: "sparkles").font(.caption).foregroundStyle(.secondary)
+                                if !turn.output.isEmpty { Text(turn.output).textSelection(.enabled) }
+                                if turn.isRunning { ProgressView("正在回答…") }
+                                else if turn.status != "succeeded" { Text(turn.statusLabel).font(.caption).foregroundStyle(.secondary) }
+                                if let error = turn.error { Text(error).font(.caption).foregroundStyle(.red) }
+                                if !turn.task_ids.isEmpty {
+                                    Text("已关联 \(turn.task_ids.count) 个电脑任务，可在“电脑任务”查看进度与审批。").font(.caption)
+                                }
+                                if !turn.output.isEmpty && !turn.isRunning {
+                                    Button { read(turn.output) } label: { Label("朗读", systemImage: "speaker.wave.2") }
+                                }
+                            }
+                        }.id(turn.id)
+                    }
+                }
+                .buttonStyle(.borderless)
+                .onChange(of: model.visibleChats.last?.id) { _, id in
+                    if let id { withAnimation { proxy.scrollTo(id, anchor: .bottom) } }
+                }
+            }
+            .background(BriefingTrigger(foreground: tab == 0 && !showPairing, card: $briefing))
+            .navigationTitle("助手")
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { showPairing = true } label: { Image(systemName: "desktopcomputer") }.accessibilityLabel("配对电脑")
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Toggle("自动朗读新回答", isOn: $readReplies)
+                            .accessibilityIdentifier("autoRead")
+                        Toggle("朗读时允许语音插话", isOn: $bargeWhileReading)
+                            .accessibilityIdentifier("autoBarge")
+                        Text("插话仅在聊天页朗读时打开麦克风，使用本机中文识别，最长 45 秒。说「停一下」或直接提问，确认文字后再发送。")
+                    } label: { Image(systemName: readReplies ? "speaker.wave.2.fill" : "speaker") }
+                    .accessibilityLabel("语音设置")
+                    .accessibilityIdentifier("voiceOptions")
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button("新建聊天", systemImage: "square.and.pencil") { model.selectConversation(nil) }
+                        ForEach(conversations) { turn in
+                            Button(String(turn.prompt.prefix(24))) { model.selectConversation(turn.conversation_id) }
+                        }
+                    } label: { Image(systemName: "bubble.left.and.bubble.right") }.accessibilityLabel("聊天记录")
+                }
+            }
+            .safeAreaInset(edge: .bottom) { composer }
+            .refreshable { do { try await model.refresh() } catch { model.error = error.localizedDescription } }
+        }
+    }
+
+    private var pages: some View {
         TabView(selection: $tab) {
-            NavigationStack {
-                ScrollViewReader { proxy in
-                    List {
-                        if !model.isPaired {
-                            WelcomeSection { showPairing = true }
-                        } else {
-                            Section {
-                                Label(model.connection, systemImage: "desktopcomputer")
-                                if let issue = model.connectionIssue {
-                                    Text(issue).font(.caption).foregroundStyle(.secondary)
-                                    Button("重新连接") { Task { await model.reconnect() } }
-                                }
-                                if model.isConnected && !model.agentConfigured {
-                                    Text(model.chatModels == nil ? "电脑尚未启用助手模型，请在电脑上配置模型后重启服务。" : "请先在「设置」里选择对话模型。")
-                                        .font(.caption).foregroundStyle(.secondary)
-                                } else if let name = model.chatModel {
-                                    Label(model.isDemo ? "离线模拟 · " + name : name, systemImage: "cpu")
-                                        .font(.caption).foregroundStyle(.secondary)
-                                }
-                            }
-                        }
-                        if model.isConnected && model.agentConfigured && model.visibleChats.isEmpty {
-                            Section {
-                                Text("有什么可以帮你？").font(.title3)
-                                Text(model.chatModels == nil ? "可以询问以前的记录，也可以让电脑里的 Codex 处理项目。" : "输入文字，或点击麦克风说话。你可以随时打断回答。")
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                        ForEach(model.visibleChats) { turn in
-                            Section {
-                                HStack {
-                                    Spacer(minLength: 30)
-                                    Text(turn.prompt).padding(12)
-                                        .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 14))
-                                }.textSelection(.enabled)
-                                VStack(alignment: .leading, spacing: 10) {
-                                    Label(turn.model_id ?? "助手", systemImage: "sparkles").font(.caption).foregroundStyle(.secondary)
-                                    if !turn.output.isEmpty { Text(turn.output).textSelection(.enabled) }
-                                    if turn.isRunning { ProgressView("正在回答…") }
-                                    else if turn.status != "succeeded" { Text(turn.statusLabel).font(.caption).foregroundStyle(.secondary) }
-                                    if let error = turn.error { Text(error).font(.caption).foregroundStyle(.red) }
-                                    if !turn.task_ids.isEmpty {
-                                        Text("已关联 \(turn.task_ids.count) 个电脑任务，可在“电脑任务”查看进度与审批。").font(.caption)
-                                    }
-                                    if !turn.output.isEmpty && !turn.isRunning {
-                                        Button { read(turn.output) } label: { Label("朗读", systemImage: "speaker.wave.2") }
-                                    }
-                                }
-                            }.id(turn.id)
-                        }
-                    }
-                    .buttonStyle(.borderless)
-                    .onChange(of: model.visibleChats.last?.id) { _, id in
-                        if let id { withAnimation { proxy.scrollTo(id, anchor: .bottom) } }
-                    }
-                }
-                .navigationTitle("助手")
-                .toolbar {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button { showPairing = true } label: { Image(systemName: "desktopcomputer") }.accessibilityLabel("配对电脑")
-                    }
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Menu {
-                            Toggle("自动朗读新回答", isOn: $readReplies)
-                                .accessibilityIdentifier("autoRead")
-                            Toggle("朗读时允许语音插话", isOn: $bargeWhileReading)
-                                .accessibilityIdentifier("autoBarge")
-                            Text("插话仅在聊天页朗读时打开麦克风，使用本机中文识别，最长 45 秒。说「停一下」或直接提问，确认文字后再发送。")
-                        } label: { Image(systemName: readReplies ? "speaker.wave.2.fill" : "speaker") }
-                        .accessibilityLabel("语音设置")
-                        .accessibilityIdentifier("voiceOptions")
-                    }
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Menu {
-                            Button("新建聊天", systemImage: "square.and.pencil") { model.selectConversation(nil) }
-                            ForEach(conversations) { turn in
-                                Button(String(turn.prompt.prefix(24))) { model.selectConversation(turn.conversation_id) }
-                            }
-                        } label: { Image(systemName: "bubble.left.and.bubble.right") }.accessibilityLabel("聊天记录")
-                    }
-                }
-                .safeAreaInset(edge: .bottom) { composer }
-                .refreshable { do { try await model.refresh() } catch { model.error = error.localizedDescription } }
-            }.tabItem { Label("聊天", systemImage: "bubble.left.and.bubble.right") }.tag(0)
+            chatFeed.tabItem { Label("聊天", systemImage: "bubble.left.and.bubble.right") }.tag(0)
 
             NavigationStack {
                 TodayView()
@@ -123,6 +131,10 @@ struct ContentView: View {
                     .id(model.connectionGeneration)
             }.tabItem { Label("设置", systemImage: "gearshape") }.tag(4)
         }
+    }
+
+    private var composed: some View {
+        pages
         .sheet(item: $day.sheet) { draft in
             ExpenseEditor(draft: draft).environmentObject(model).environmentObject(day)
         }
@@ -131,6 +143,10 @@ struct ContentView: View {
         }
         .environmentObject(day)
         .environmentObject(agenda)
+    }
+
+    private var spoken: some View {
+        composed
         .onChange(of: tab) { _, _ in hush() }
         .onChange(of: readReplies) { _, enabled in if !enabled { hush() } }
         .onChange(of: bargeWhileReading) { _, enabled in if !enabled && voice.monitoring { hush() } }
@@ -139,7 +155,7 @@ struct ContentView: View {
             else if old != nil && next == nil && voice.automatic && voice.isSpeaking { voice.stopSpeaking() }
         }
         .onChange(of: day.reply) { _, reply in
-            if let reply, readReplies && canRead { read(reply.text) }
+            if let reply, reply.allowAutomaticRead && readReplies && canRead { read(reply.text) }
         }
         .onChange(of: voice.captured) { old, capture in
             if let capture {
@@ -148,6 +164,14 @@ struct ContentView: View {
             }
         }
         .onChange(of: voice.bargeCount) { _, _ in interrupt() }
+    }
+
+    var body: some View {
+        spoken
+        .onChange(of: model.connectionGeneration) { _, _ in
+            if day.reply?.allowAutomaticRead == false { day.show(nil) }
+            hush()
+        }
         .onChange(of: voice.audioInterrupted) { _, _ in model.silence() }
         .onChange(of: voice.error) { _, error in if let error { model.error = error; voice.error = nil } }
         .onChange(of: scenePhase) { _, phase in
@@ -180,12 +204,16 @@ struct ContentView: View {
     private func submit() {
         hush()
         let text = model.draft
-        if let command = LocalCommand.parse(text) {
+        if let lookup = OfflineLookup.parse(text) {
+            model.draft = ""
+            model.nextContext = .regular
+            day.show(lookup.result(entries: model.offlineMemory, chats: model.chats))
+        } else if let command = LocalCommand.parse(text) {
             if case .spending = command { model.draft = "" }
             if case .upcoming = command { model.draft = "" }
             Task { await day.command(command, original: text) }
         } else if model.canSend {
-            day.reply = nil
+            day.show(nil)
             Task { await model.send(narrate: readReplies && canRead) }
         } else {
             day.reply = DayReply("可以说「午餐 25 元」「本周花了多少钱」或「明早八点提醒我带电脑」。其他对话需要连接电脑。")
@@ -198,7 +226,7 @@ struct ContentView: View {
                 HStack(alignment: .top, spacing: 12) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("本机处理").font(.caption).foregroundStyle(.secondary)
-                        Text(reply.text).font(.callout).accessibilityIdentifier("dayReply")
+                        Text(reply.text).font(.callout).lineLimit(7).textSelection(.enabled).accessibilityIdentifier("dayReply")
                         if let period = reply.period {
                             Button("查看明细") { day.choose(period, offset: reply.offset); tab = 1 }
                                 .font(.subheadline)
@@ -207,7 +235,7 @@ struct ContentView: View {
                     Spacer()
                     Button { read(reply.text) } label: { Image(systemName: "speaker.wave.2") }
                         .accessibilityLabel("朗读本机结果")
-                    Button { day.reply = nil; voice.stopSpeaking() } label: { Image(systemName: "xmark") }
+                    Button { day.show(nil); voice.stopSpeaking() } label: { Image(systemName: "xmark") }
                         .accessibilityLabel("关闭本机结果")
                 }.padding(12).background(.thinMaterial, in: RoundedRectangle(cornerRadius: 14))
             }

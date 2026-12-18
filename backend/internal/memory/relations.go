@@ -73,8 +73,18 @@ func (s *Store) Browse(owner, q, filter string, offset int) ([]Entry, error) {
 	q = strings.TrimSpace(q)
 	order := " ORDER BY m.updated DESC,m.rowid DESC"
 	query := selectEntry + " WHERE m.owner=?"
+	limit := 100
 	switch filter {
 	case "", "all":
+	case "offline":
+		// Prioritize pinned, confirmed facts even if they predate the latest
+		// hundred rows. Explicitly private material stays on the computer.
+		if offset != 0 || q != "" {
+			return nil, Invalid
+		}
+		query += " AND m.state='confirmed' AND m.archived=0 AND m.tentative=0 AND m.private=0 AND (m.expires=0 OR m.expires>unixepoch('subsec')*1000) AND NOT (" + activeClaim + ")"
+		order = " ORDER BY m.priority DESC,m.updated DESC,m.rowid DESC"
+		limit = 50
 	case "active":
 		query += " AND m.state='confirmed' AND m.archived=0 AND (m.expires=0 OR m.expires>unixepoch('subsec')*1000)"
 		order = " ORDER BY m.priority DESC,m.updated DESC,m.rowid DESC"
@@ -99,7 +109,7 @@ func (s *Store) Browse(owner, q, filter string, offset int) ([]Entry, error) {
 		query += " OR m.id IN(SELECT id FROM memory_tags WHERE owner=? AND tag=?))"
 		args = append(args, q, owner, normalized(q))
 	}
-	rows, err := s.DB.Query(query+order+" LIMIT 100 OFFSET ?", append(args, offset)...)
+	rows, err := s.DB.Query(query+order+" LIMIT ? OFFSET ?", append(args, limit, offset)...)
 	if err != nil {
 		return nil, err
 	}

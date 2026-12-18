@@ -148,7 +148,7 @@ struct DreamReportView: View {
                 if issue != nil { break }
             }
         }
-        .sheet(item: $memory, onDismiss: { Task { await load() } }) { item in
+        .sheet(item: $memory, onDismiss: { model.refreshOfflineMemory(); Task { await load() } }) { item in
             MemoryEditor(api: api, entry: item) {
                 if model.offlineMemory != nil { model.keepMemory([], generation: model.connectionGeneration) }
             }
