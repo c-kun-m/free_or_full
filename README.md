@@ -1,8 +1,23 @@
-# Phone Assistant
+# 小管家 · Phone Assistant 0.5.0
 
-**自研 Go 服务与 iOS 设置**　[启动与验收](docs/HARNESS_VALIDATION.md)覆盖离线演示、DeepSeek／OpenAI／Gemini API 对话和本地 Ollama。新版 iOS 源码加入「设置 → 模型与用量」，能独立选择聊天和分析模型、配置限额、暂停任务。[记忆与 Dreaming](docs/MEMORY_DREAMING.md)支持定时整理、草稿审核、来源追溯和单次授权召回。可选[DeepSeek 后台预算与本地资料库](docs/BACKGROUND_BUDGET.md)，两项默认关闭。升级前请先停服并[备份数据目录](docs/MEMORY_PERF.md)。电脑 Codex 任务继续用下方原型。两套服务分别监听 4319 和 4318，数据与配对凭据隔离。
+**[先看体验手册](docs/V05_HANDOFF.md)**　[功能和性能验收](docs/V05_VALIDATION.md) · [配置模型与额度](docs/BACKGROUND_BUDGET.md) · [记忆与 Dreaming](docs/MEMORY_DREAMING.md) · [Go 服务和开发接口](docs/HARNESS_VALIDATION.md)
 
-开发阶段和后续验收条件见[系统架构](docs/HARNESS_IMPLEMENTATION.md)和[模型与用量规范](docs/MODEL_BUDGET.md)。
+这是一个可独立打开的 SwiftUI 手机 App。账本、事项统计、支付截图识别、行程、闹钟与表情包可以在未配对时使用。电脑上的自研 Go Harness 负责模型对话、长期记忆、定时整理、人格成长和受限的研究目标。聊天和后台分析分别选模型，后台计费、聊天采集、账本同步、联网和只读 Codex 委托均需主动开启。无需 Siri。
+
+## 从体验包开始
+
+- **Apple 芯片 Mac**　先打开一台 iPhone 模拟器。在解压目录执行 `python3 scripts/try-simulator.py`，安装 App 并启动离线服务。仅安装时加 `--install-only`。预编译 App 供模拟器使用。
+- **Windows x64**　在解压目录执行 `.\windows\assistant.exe --demo`。默认只监听本机。其他设备连接请看[网络与配对步骤](docs/V05_HANDOFF.md)。
+- **源码**　用 [Go 构建服务](docs/HARNESS_VALIDATION.md)，在 `apps/ios` 用 XcodeGen 生成工程后用 Xcode 运行。Go 服务默认端口 4319。真实 API 模式需另配凭据和设备授权。更新前先停服并[备份数据目录](docs/MEMORY_PERF.md)。
+
+在 App 里试试「午饭 25 元，地铁 3 块」「今天花了多少钱」「明早八点提醒我带合同」「今天阅读半小时」「做个表情包 下班啦」。记账、改行程和外发问题都提供确认步骤。语音入口在 App 内。详情见[手机操作手册](docs/V05_HANDOFF.md)。
+
+## 设计与兼容
+
+[系统架构设计](docs/HARNESS_IMPLEMENTATION.md)和[模型用量设计](docs/MODEL_BUDGET.md)保留原评审决策。下方为旧 TypeScript 原型的兼容说明，监听 4318。新版 Go 路径没有 LangChain 依赖，支持向独立 Codex CLI 提交只读问题。旧原型的项目级操作和审批继续独立保留。两套服务没有共用数据库或配对令牌，本次未切换现有正式服务。
+
+<details>
+<summary>展开旧版原型的安装、开发与协议说明</summary>
 
 ## 现有 TypeScript 原型
 
@@ -10,7 +25,7 @@
 
 电脑端已实现 LangChain `createAgent`、普通聊天、历史关键词查询、Codex 任务工具、流式文字与回答取消，并保留 HTTPS 配对、持久任务、审批、任务取消和事件重放。SwiftUI 源码提供聊天页、电脑任务页、本地缓存、语音转文字、结果朗读和按钮打断。
 
-新版 iOS 客户端通过了 Xcode 26.3 编译、iPhone 17 模拟器单元和界面测试，并与 Mac 上的 Go 演示服务完成了配对、记忆、限额和打断联调。还没有签名 IPA，尚未进行真机或真实云端模型联调。当前支持点按录入、编辑后发送、手动朗读和手动打断。自动语音插话检测、自动播报与手机动作执行器尚未实现。
+本文其余内容描述原型基线。新版 App 的语音打断、自动朗读、提醒与模拟器验收范围单列于[当前手册](docs/V05_HANDOFF.md)。
 
 ~~~text
 iOS 独立 App：文字 / App 内语音 → HTTPS / WSS
@@ -197,6 +212,8 @@ scripts/                真实 Codex 冒烟检查
 docs/                   实施记录与限制
 ~~~
 
-## 下一步
+</details>
 
-先配置助手模型并验证真实云端推理，在 Mac 完成 iOS 编译和文字／语音真机联调；再实现自动语音打断、自动结果播报、记忆整理和受支持的手机动作。尚未通过平台验证的能力不作为已验证交付。
+## 后续验证
+
+使用单独的测试账号和明确的试用预算，在已签名的测试设备上核对语音回声、电话中断、锁屏提醒和真实服务商的用量回执。当前版本没有真机、Apple Watch 或真实账号的验收结论。

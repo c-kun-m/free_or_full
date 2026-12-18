@@ -2,7 +2,7 @@
 
 **v0.4 设计附件 · 2026-12-18 · 方案已通过**　[返回系统架构](HARNESS_IMPLEMENTATION.md) · [当前实现与限制](HARNESS_VALIDATION.md)
 
-已落地范围见[后台计费与资料库](BACKGROUND_BUDGET.md)。当前仅有 DeepSeek Flash 支持可选的后台 API 预算，ChatGPT 套餐接入、多主机账本、联网搜索与桌面 Codex 自动执行仍在规划中。
+0.5 已实现 DeepSeek Flash 人民币预算、三种指定 OpenAI 或 Gemini 模型的美元预算、公开搜索和只读 Codex 目标。[已实现的计费与工具授权](BACKGROUND_BUDGET.md)列出了实际支持范围。下方为原设计目标，ChatGPT 套餐直连、跨主机共享账本等仍未上线。
 
 本方案约束本产品可发起的工作。所有数字均为建议初值，用于首轮验收与调参。用户选择预设或自定义后才启用。所有者可以随时降低额度或暂停，模型和插件不能自行调整。
 
