@@ -147,8 +147,7 @@ final class AssistantModel: ObservableObject {
             } catch { await temporary.close(); throw error }
             await temporary.close()
             let config = ConnectionConfig(address: address, fingerprint: fingerprint, token: result.token)
-            try saveCredentials(config)
-            try await connect(config)
+            try await connect(config, replacingCredentials: true)
             return true
         } catch { self.error = error.localizedDescription; return false }
     }
@@ -199,23 +198,46 @@ final class AssistantModel: ObservableObject {
         connectionIssue = nil
         connection = "未连接"
         await transport.close()
-        if let oldBinding, let link = try? await book.mirrorStatus(), link.binding == oldBinding, link.enabled {
-            try? await book.pauseMirror(binding: oldBinding)
-        }
-        if let file = oldFile, FileManager.default.fileExists(atPath: file.path) {
+        try await retire(file: oldFile, binding: oldBinding, book: book)
+    }
+
+    // A new pairing has a different token even on the same computer. Never
+    // carry the previous cache, an in-flight mirror lease, or a draft across.
+    private func retire(file: URL?, binding: String?, book: DayBook) async throws {
+        var problems: [String] = []
+        if let file, FileManager.default.fileExists(atPath: file.path) {
             do {
                 guard try file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
                     throw ClientError.message("缓存路径无效。")
                 }
                 try FileManager.default.removeItem(at: file)
-            } catch { throw ClientError.message("已移除配对，但未能删除旧聊天缓存。") }
+            } catch { problems.append("未能删除旧聊天缓存") }
+        }
+        do {
+            if let binding, try await book.session(binding) != nil {
+                try await book.pauseMirror(binding: binding)
+            }
+        } catch { problems.append("未能暂停旧账本同步") }
+        guard problems.isEmpty else {
+            throw ClientError.message("已离开原配对，但" + problems.joined(separator: "、") + "。")
         }
     }
     // Injected transport/cache allow the real client state machine to run in XCTest.
-    func connect(_ config: ConnectionConfig, startEvents: Bool = true) async throws {
+    func connect(_ config: ConnectionConfig, startEvents: Bool = true, replacingCredentials: Bool = false,
+                 book: DayBook = .shared) async throws {
         let unpairedDraft = isPaired ? "" : draft
-        let nextAPI = try makeAPI(config)
         let nextCache = try cacheOverride ?? LocalSnapshot.fileURL(config: config)
+        let nextAPI = try makeAPI(config)
+        // Validate both client and cache location before changing Keychain.
+        if replacingCredentials {
+            do { try saveCredentials(config) }
+            catch { await nextAPI.close(); throw error }
+        }
+        let previous = api
+        let oldFile = snapshotURL
+        let oldBinding = bookBinding
+        let newBinding = LocalSnapshot.binding(config)
+        let switching = oldBinding != nil && oldBinding != newBinding
         pause()
         connectionGeneration += 1
         agentConfigured = false
@@ -229,11 +251,10 @@ final class AssistantModel: ObservableObject {
         chatModels = nil
         hasMemory = false
         isDemo = false
-        if let api { await api.close() }
         api = nextAPI
         snapshotURL = nextCache
-        bookBinding = LocalSnapshot.binding(config)
-        let cached = LocalSnapshot.load(from: nextCache)
+        bookBinding = newBinding
+        let cached = switching && oldFile == nextCache ? nil : LocalSnapshot.load(from: nextCache)
         cursor = cached?.cursor ?? 0
         chatModel = cached?.chatModel
         offlineMemory = cached?.offlineMemory?.filter(\.offlineAllowed)
@@ -248,6 +269,11 @@ final class AssistantModel: ObservableObject {
         draft = cached?.draft ?? unpairedDraft
         isPaired = true
         connectionIssue = nil
+        if switching {
+            do { try await retire(file: oldFile, binding: oldBinding, book: book) }
+            catch { self.error = error.localizedDescription }
+        }
+        await previous?.close()
         if startEvents { await resume() }
     }
     func refresh() async throws {

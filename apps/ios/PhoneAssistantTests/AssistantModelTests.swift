@@ -4,6 +4,9 @@ import XCTest
 private actor TestTransport: CompanionTransport {
     var requests: [ChatCommand] = []
     var info = #"{"assistant":{"configured":true}}"#
+    func enableRevocation() {
+        info = #"{"assistant":{"configured":true,"device_revoke":true,"expense_sync":true,"device_id":"phone"}}"#
+    }
     func liveModels() {
         info = #"{"assistant":{"configured":true,"demo":false,"memory":true,"chat_models":["openai/test","ollama/local"]}}"#
     }
@@ -33,6 +36,12 @@ private actor TestTransport: CompanionTransport {
         throw ClientError.message("Unexpected PUT")
     }
     func post<T: Decodable & Sendable, B: Encodable & Sendable>(_ path: String, body: B, as: T.Type) async throws -> T {
+        if path == "v2/device/revoke" {
+            if let error = nextError { nextError = nil; throw error }
+            let params = try JSONDecoder().decode([String:Bool].self, from: JSONEncoder().encode(body))
+            guard params == ["confirm":true] else { throw ClientError.message("Missing confirmation") }
+            return try JSONDecoder().decode(T.self, from: Data(#"{"accepted":true}"#.utf8))
+        }
         if path == "v1/pairings/claim" {
             if let error = nextError { nextError = nil; throw error }
             return try JSONDecoder().decode(T.self, from: Data(#"{"device_id":"phone","token":"credential"}"#.utf8))
@@ -248,6 +257,87 @@ final class AssistantModelTests: XCTestCase {
         XCTAssertTrue(model.chats.isEmpty)
         model.pause()
     }
+    func testReplacementRemovesPreviousFilesAndPausesOnlyBoundBook() async throws {
+        let transport = TestTransport()
+        let (model, file) = try await makeModel(transport)
+        let local = DayBook(url: nil)
+        let oldBinding = try XCTUnwrap(model.bookBinding)
+        try await local.enableMirror(binding: oldBinding)
+        let lease = try await local.session(oldBinding)
+        XCTAssertNotNil(lease)
+        model.draft = "只在旧设备"
+        await model.send()
+        model.draft = "旧草稿"
+        model.pause()
+        XCTAssertEqual(LocalSnapshot.load(from: file)?.chats.count, 1)
+        let other = ConnectionConfig(address: config.address, fingerprint: config.fingerprint, token: "another-token")
+        try await model.connect(other, startEvents: false, book: local)
+        XCTAssertNotEqual(model.bookBinding, oldBinding)
+        XCTAssertTrue(model.chats.isEmpty)
+        XCTAssertEqual(model.draft, "")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        let state = try await local.mirrorStatus()
+        XCTAssertEqual(state.binding, oldBinding)
+        XCTAssertFalse(state.enabled)
+        let old = try XCTUnwrap(lease)
+        do { _ = try await local.check(old); XCTFail("old lease valid after switch") }
+        catch MirrorError.disabled {}
+    }
+
+    func testRevokeWithMissingReceiptPreservesPairThenConfirmedRevokeErasesCache() async throws {
+        let transport = TestTransport()
+        await transport.enableRevocation()
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        var cleared = 0
+        let model = AssistantModel(cacheURL: file, makeAPI: { _ in transport }, clearCredentials: { cleared += 1 },
+                                   saveCredentials: { _ in XCTFail() })
+        let local = DayBook(url: nil)
+        try await model.connect(config, startEvents: false)
+        try await model.synchronize()
+        let oldGeneration = model.connectionGeneration
+        try await local.enableMirror(binding: XCTUnwrap(model.bookBinding))
+        model.draft = "保留到撤销确认"
+        model.keepMemory([], generation: oldGeneration)
+        await transport.setError(.message("lost response"))
+        do { try await model.unpair(revoke: true, book: local); XCTFail("lost receipt") } catch {}
+        XCTAssertEqual(cleared, 0)
+        XCTAssertTrue(model.isPaired)
+        XCTAssertEqual(LocalSnapshot.load(from: file)?.draft, "保留到撤销确认")
+        let enabled = try await local.mirrorStatus()
+        XCTAssertTrue(enabled.enabled)
+        try await model.unpair(revoke: true, book: local)
+        XCTAssertEqual(cleared, 1)
+        model.keepMemory([], generation: oldGeneration)
+        XCTAssertNil(model.offlineMemory)
+        XCTAssertFalse(model.isPaired)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        XCTAssertNil(model.api)
+        XCTAssertNil(model.deviceID)
+        XCTAssertEqual(model.draft, "")
+        let after = try await local.mirrorStatus()
+        XCTAssertFalse(after.enabled)
+    }
+
+    func testFailedCredentialUpdateLeavesPriorPairAndDataIntact() async throws {
+        let transport = TestTransport()
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let model = AssistantModel(cacheURL: file, makeAPI: { _ in transport },
+                                   saveCredentials: { _ in throw ClientError.message("Keychain unavailable") })
+        try await model.connect(config, startEvents: false)
+        try await model.synchronize()
+        model.draft = "旧草稿"
+        let before = model.connectionGeneration
+        let paired = await model.pair(address: config.address, fingerprint: config.fingerprint, code: "test")
+        XCTAssertFalse(paired)
+        XCTAssertEqual(model.connectionGeneration, before)
+        XCTAssertEqual(model.draft, "旧草稿")
+        XCTAssertTrue(model.isConnected)
+        XCTAssertEqual(model.bookBinding, LocalSnapshot.binding(config))
+        model.pause()
+    }
+
     func testPairingFailureClosesTemporaryTransportAndPreservesDraft() async throws {
         let transport = TestTransport()
         let model = AssistantModel(makeAPI: { _ in transport }, saveCredentials: { _ in })
