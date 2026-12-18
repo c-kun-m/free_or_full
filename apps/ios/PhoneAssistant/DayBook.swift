@@ -1,0 +1,235 @@
+import Foundation
+import SQLite3
+
+enum BookError: LocalizedError, Equatable {
+    case unavailable, corrupt, changed, invalid, duplicate
+    var errorDescription: String? {
+        switch self {
+        case .unavailable: "暂时无法打开手机上的记录，请检查存储空间，解锁后重试。"
+        case .corrupt: "发现无法读取的本地记录，已停止操作，原数据保留。"
+        case .changed: "记录已被修改或删除，请刷新后再试。"
+        case .invalid: "记录内容不完整或超出允许范围。"
+        case .duplicate: "这一批记录中有重复的编号。"
+        }
+    }
+}
+
+protocol DayEntry: Codable, Identifiable, Equatable, Sendable where ID == UUID {
+    static var tableKey: String { get }
+    var revision: Int { get set }
+    var date: Date { get }
+    var valid: Bool { get }
+    var indexAmount: Int64 { get }
+    var indexGroup: String { get }
+}
+
+extension DayEntry {
+    var indexAmount: Int64 { 0 }
+    var indexGroup: String { "" }
+}
+
+private enum Field {
+    case text(String)
+    case number(Int64)
+}
+
+// Only DayBook's actor touches this connection. Statements are synchronous
+// and never survive an actor suspension or a transaction boundary.
+private final class BookConnection {
+    let db: OpaquePointer
+
+    init(url: URL?) throws {
+        if let url {
+            let dir = url.deletingLastPathComponent()
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true,
+                attributes: [.protectionKey: FileProtectionType.complete])
+        }
+        var handle: OpaquePointer?
+        let rc = sqlite3_open_v2(url?.path ?? ":memory:", &handle,
+                                 SQLITE_OPEN_CREATE | SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX, nil)
+        guard rc == SQLITE_OK, let handle else {
+            if let handle { sqlite3_close_v2(handle) }
+            throw BookError.unavailable
+        }
+        db = handle
+        sqlite3_busy_timeout(db, 1_000)
+        let schema = """
+        PRAGMA journal_mode=WAL;
+        PRAGMA secure_delete=ON;
+        PRAGMA synchronous=FULL;
+        CREATE TABLE IF NOT EXISTS day_entries(
+            kind TEXT NOT NULL,id TEXT NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),
+            stamp INTEGER NOT NULL,amount INTEGER NOT NULL,category TEXT NOT NULL,
+            payload TEXT NOT NULL, PRIMARY KEY(kind,id));
+        CREATE INDEX IF NOT EXISTS day_range ON day_entries(kind,stamp DESC,id DESC);
+        CREATE TABLE IF NOT EXISTS day_deleted(
+            kind TEXT NOT NULL,id TEXT NOT NULL,PRIMARY KEY(kind,id));
+        """
+        guard sqlite3_exec(handle, schema, nil, nil, nil) == SQLITE_OK else { throw BookError.unavailable }
+        if let url {
+            try FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: url.path)
+        }
+    }
+
+    deinit { sqlite3_close_v2(db) }
+
+    func read<T>(_ sql: String, _ args: [Field], row: (OpaquePointer) throws -> T) throws -> [T] {
+        var ptr: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &ptr, nil) == SQLITE_OK, let ptr else { throw BookError.unavailable }
+        defer { sqlite3_finalize(ptr) }
+        guard sqlite3_bind_parameter_count(ptr) == Int32(args.count) else { throw BookError.invalid }
+        for (offset, value) in args.enumerated() {
+            let pos = Int32(offset + 1)
+            let code: Int32
+            switch value {
+            case .text(let text):
+                code = sqlite3_bind_text(ptr, pos, text, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
+            case .number(let number):
+                code = sqlite3_bind_int64(ptr, pos, number)
+            }
+            guard code == SQLITE_OK else { throw BookError.unavailable }
+        }
+        var rows: [T] = []
+        while true {
+            switch sqlite3_step(ptr) {
+            case SQLITE_ROW: rows.append(try row(ptr))
+            case SQLITE_DONE: return rows
+            default: throw BookError.unavailable
+            }
+        }
+    }
+
+    func write(_ sql: String, _ args: [Field] = []) throws {
+        _ = try read(sql, args) { _ in throw BookError.invalid }
+    }
+
+}
+
+actor DayBook {
+    static let shared = DayBook(url: URL.applicationSupportDirectory
+        .appending(path: "PrivateDayBook", directoryHint: .isDirectory).appending(path: "daybook.sqlite"))
+    private let url: URL?
+    private var opened: BookConnection?
+    private let encoder = JSONEncoder()
+    private let decoder = JSONDecoder()
+
+    init(url: URL?) { self.url = url }
+
+    private func connection() throws -> BookConnection {
+        if let opened { return opened }
+        let db = try BookConnection(url: url)
+        opened = db
+        return db
+    }
+
+    func close() { opened = nil }
+
+    private func transaction<T>(_ work: (BookConnection) throws -> T) throws -> T {
+        let conn = try connection()
+        try conn.write("BEGIN IMMEDIATE")
+        do {
+            let result = try work(conn)
+            try conn.write("COMMIT")
+            return result
+        } catch {
+            try? conn.write("ROLLBACK")
+            throw error
+        }
+    }
+
+    private func decode<T: DayEntry>(_ type: T.Type, _ row: OpaquePointer) throws -> T {
+        guard let bytes = sqlite3_column_text(row, 0) else { throw BookError.corrupt }
+        let data = Data(bytes: bytes, count: Int(sqlite3_column_bytes(row, 0)))
+        guard let value = try? decoder.decode(T.self, from: data), value.valid,
+              value.revision == Int(sqlite3_column_int64(row, 1)),
+              value.id.uuidString == String(cString: sqlite3_column_text(row, 2)) else { throw BookError.corrupt }
+        return value
+    }
+
+    func one<T: DayEntry>(_ type: T.Type, id: UUID) throws -> T? {
+        try connection().read("SELECT payload,revision,id FROM day_entries WHERE kind=? AND id=?",
+            [.text(T.tableKey), .text(id.uuidString)]) { try decode(type, $0) }.first
+    }
+
+    // Zero means a new entry. A lost response can repeat exactly the same
+    // operation, but an old editor cannot overwrite or resurrect a record.
+    @discardableResult func save<T: DayEntry>(_ entries: [T]) throws -> [T] {
+        guard (1...500).contains(entries.count), entries.allSatisfy({ $0.valid && (0..<Int.max).contains($0.revision) })
+            else { throw BookError.invalid }
+        guard Set(entries.map(\.id)).count == entries.count else { throw BookError.duplicate }
+        return try transaction { conn in
+            var saved: [T] = []
+            for entry in entries {
+                var next = entry
+                next.revision += 1
+                let current = try one(T.self, id: entry.id)
+                if let current, current == next { saved.append(current); continue }
+                guard (current?.revision ?? 0) == entry.revision else { throw BookError.changed }
+                let key = [Field.text(T.tableKey), .text(entry.id.uuidString)]
+                if current == nil {
+                    let deleted = try conn.read("SELECT 1 FROM day_deleted WHERE kind=? AND id=?", key) { _ in true }
+                    guard deleted.isEmpty else { throw BookError.changed }
+                }
+                let json = String(decoding: try encoder.encode(next), as: UTF8.self)
+                let values: [Field] = [.number(Int64(next.revision)), .number(try stamp(next.date)),
+                                       .number(next.indexAmount), .text(next.indexGroup), .text(json)]
+                try conn.write("""
+                    INSERT INTO day_entries(kind,id,revision,stamp,amount,category,payload) VALUES(?,?,?,?,?,?,?)
+                    ON CONFLICT(kind,id) DO UPDATE SET revision=excluded.revision,stamp=excluded.stamp,
+                    amount=excluded.amount,category=excluded.category,payload=excluded.payload
+                    """, key + values)
+                saved.append(next)
+            }
+            return saved
+        }
+    }
+
+    func remove<T: DayEntry>(_ entry: T) throws {
+        let key: [Field] = [.text(T.tableKey), .text(entry.id.uuidString)]
+        try transaction { conn in
+            guard entry.revision > 0, let old = try one(T.self, id: entry.id), old.revision == entry.revision
+                else { throw BookError.changed }
+            try conn.write("DELETE FROM day_entries WHERE kind=? AND id=?", key)
+            try conn.write("INSERT INTO day_deleted(kind,id) VALUES(?,?)", key)
+        }
+    }
+
+    private func stamp(_ date: Date) throws -> Int64 {
+        let value = date.timeIntervalSince1970 * 1000
+        guard value.isFinite, abs(value) < 1e15 else { throw BookError.invalid }
+        return Int64(value.rounded(.down))
+    }
+
+    private func range(_ interval: DateInterval) throws -> [Field] {
+        [.number(try stamp(interval.start)), .number(try stamp(interval.end))]
+    }
+
+    func list<T: DayEntry>(_ type: T.Type, within interval: DateInterval? = nil, limit: Int = 100, offset: Int = 0) throws -> [T] {
+        guard (1...1000).contains(limit), offset >= 0 else { throw BookError.invalid }
+        var sql = "SELECT payload,revision,id FROM day_entries WHERE kind=?"
+        var args: [Field] = [.text(T.tableKey)]
+        if let interval {
+            sql += " AND stamp>=? AND stamp<?"
+            args += try range(interval)
+        }
+        sql += " ORDER BY stamp DESC,id DESC LIMIT ? OFFSET ?"
+        args += [.number(Int64(limit)), .number(Int64(offset))]
+        return try connection().read(sql, args) { try decode(type, $0) }
+    }
+
+    func spending(_ interval: DateInterval) throws -> Spending {
+        let groups = try connection().read("""
+            SELECT category,count(*),sum(amount) FROM day_entries
+            WHERE kind='expense' AND stamp>=? AND stamp<? GROUP BY category
+            ORDER BY sum(amount) DESC,category
+            """, range(interval)) { row -> Spending.Group in
+            guard let kind = ExpenseKind(rawValue: String(cString: sqlite3_column_text(row, 0))) else { throw BookError.corrupt }
+            return .init(kind: kind, count: Int(sqlite3_column_int64(row, 1)), fen: sqlite3_column_int64(row, 2))
+        }
+        return Spending(groups: groups)
+    }
+
+    func overview(_ interval: DateInterval, count: Int) throws -> (Spending, [Expense]) {
+        (try spending(interval), try list(Expense.self, within: interval, limit: count))
+    }
+}

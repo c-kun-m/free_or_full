@@ -4,6 +4,8 @@ struct ContentView: View {
     @EnvironmentObject private var model: AssistantModel
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var voice = VoiceController()
+    @StateObject private var day = DayModel()
+    @State private var tab = 0
     @State private var dictationPrefix = ""
     @State private var showPairing = false
 
@@ -13,7 +15,7 @@ struct ContentView: View {
     }
 
     var body: some View {
-        TabView {
+        TabView(selection: $tab) {
             NavigationStack {
                 ScrollViewReader { proxy in
                     List {
@@ -86,23 +88,32 @@ struct ContentView: View {
                 }
                 .safeAreaInset(edge: .bottom) { composer }
                 .refreshable { do { try await model.refresh() } catch { model.error = error.localizedDescription } }
-            }.tabItem { Label("聊天", systemImage: "bubble.left.and.bubble.right") }
+            }.tabItem { Label("聊天", systemImage: "bubble.left.and.bubble.right") }.tag(0)
+
+            NavigationStack {
+                TodayView()
+            }.tabItem { Label("今日", systemImage: "calendar") }.tag(1)
 
             NavigationStack {
                 MemoryView()
                     .id(model.connectionGeneration)
-            }.tabItem { Label("记忆", systemImage: "books.vertical") }
+            }.tabItem { Label("记忆", systemImage: "books.vertical") }.tag(2)
 
             NavigationStack {
                 StewardView(voice: voice)
                     .id(model.connectionGeneration)
-            }.tabItem { Label("管家", systemImage: "sparkles") }
+            }.tabItem { Label("管家", systemImage: "sparkles") }.tag(3)
 
             NavigationStack {
                 ModelSettingsView()
                     .id(model.connectionGeneration)
-            }.tabItem { Label("设置", systemImage: "gearshape") }
+            }.tabItem { Label("设置", systemImage: "gearshape") }.tag(4)
         }
+        .sheet(item: $day.sheet) { draft in
+            ExpenseEditor(draft: draft).environmentObject(model).environmentObject(day)
+        }
+        .environmentObject(day)
+        .onChange(of: tab) { _, _ in voice.stop() }
         .onChange(of: voice.transcript) { _, text in
             model.draft = dictationPrefix + (dictationPrefix.isEmpty || text.isEmpty ? "" : " ") + text
         }
@@ -115,8 +126,44 @@ struct ContentView: View {
         } message: { Text(model.error ?? "") }
     }
 
+    private var hasInput: Bool {
+        !model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+            !model.sending && !model.isPairing && model.pending == nil
+    }
+
+    private func submit() {
+        voice.stop()
+        let text = model.draft
+        if let command = LocalCommand.parse(text) {
+            if case .spending = command { model.draft = "" }
+            Task { await day.command(command, original: text) }
+        } else if model.canSend {
+            day.reply = nil
+            Task { await model.send() }
+        } else {
+            day.reply = DayReply("可以直接说「记账 午餐 25 元」或「本周花了多少钱」。其他对话需要连接电脑。")
+        }
+    }
+
     private var composer: some View {
         VStack(spacing: 8) {
+            if let reply = day.reply {
+                HStack(alignment: .top, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("本机处理").font(.caption).foregroundStyle(.secondary)
+                        Text(reply.text).font(.callout).accessibilityIdentifier("dayReply")
+                        if let period = reply.period {
+                            Button("查看明细") { day.choose(period, offset: reply.offset); tab = 1 }
+                                .font(.subheadline)
+                        }
+                    }
+                    Spacer()
+                    Button { voice.speak(reply.text) } label: { Image(systemName: "speaker.wave.2") }
+                        .accessibilityLabel("朗读本机结果")
+                    Button { day.reply = nil; voice.stopSpeaking() } label: { Image(systemName: "xmark") }
+                        .accessibilityLabel("关闭本机结果")
+                }.padding(12).background(.thinMaterial, in: RoundedRectangle(cornerRadius: 14))
+            }
             if voice.isSpeaking || model.visibleChats.contains(where: { $0.isRunning }) {
                 Button("打断回答") {
                     voice.stop()
@@ -154,18 +201,15 @@ struct ContentView: View {
                     }
                 } label: { Image(systemName: voice.isRecording || voice.isStarting ? "stop.circle.fill" : "mic.fill").font(.title2) }
                     .accessibilityLabel(voice.isRecording ? "结束录音" : "语音输入并打断回答")
-                    .disabled(!model.isPaired || model.sending || model.pending != nil || model.isPairing)
+                    .disabled(model.sending || model.pending != nil || model.isPairing)
                 TextField("输入消息，或点麦克风说话", text: $model.draft, axis: .vertical)
                     .lineLimit(1...6).textFieldStyle(.roundedBorder)
                     .disabled(voice.isRecording || voice.isStarting || model.pending != nil)
                     .accessibilityIdentifier("messageInput")
-                Button {
-                    voice.stop()
-                    Task { await model.send() }
-                } label: { Image(systemName: "arrow.up.circle.fill").font(.title) }
+                Button(action: submit) { Image(systemName: "arrow.up.circle.fill").font(.title) }
                     .accessibilityLabel("发送消息")
                     .accessibilityIdentifier("sendMessage")
-                    .disabled(!model.canSend || voice.isRecording || voice.isStarting)
+                    .disabled(!hasInput || voice.isRecording || voice.isStarting)
             }
             if voice.isRecording {
                 Text("正在录音，结束后可编辑文字再发送（最长 45 秒）").font(.caption).foregroundStyle(.secondary)
@@ -184,8 +228,8 @@ private struct WelcomeSection: View {
                 Image(systemName: "laptopcomputer.and.iphone")
                     .font(.system(size: 38, weight: .medium)).foregroundStyle(.tint)
                     .accessibilityHidden(true)
-                Text("先连接你的电脑").font(.title2.bold())
-                Text("启动电脑上的助手服务，准备好连接地址、证书指纹和一次性配对码。")
+                Text("先从今天开始").font(.title2.bold())
+                Text("离线也能记账和查账。输入「午饭 25 元」试试。配对电脑后，可以聊天、整理记忆和推进目标。")
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Button(action: pair) {
                     Text("配对电脑").frame(maxWidth: .infinity)

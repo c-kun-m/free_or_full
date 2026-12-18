@@ -1,0 +1,117 @@
+import Foundation
+import Combine
+
+struct ExpenseDraft: Identifiable {
+    let id = UUID()
+    let entries: [Expense]
+    var original: String?
+    var editing: Bool { entries.first?.revision != 0 }
+}
+
+struct DayReply: Identifiable, Equatable {
+    let id = UUID()
+    let text: String
+    let period: BookPeriod?
+    let offset: Int
+
+    init(_ text: String, period: BookPeriod? = nil, offset: Int = 0) {
+        self.text = text
+        self.period = period
+        self.offset = offset
+    }
+}
+
+@MainActor
+final class DayModel: ObservableObject {
+    let book: DayBook
+    @Published var period: BookPeriod = .day
+    @Published var offset = 0
+    @Published var displayed = 50
+    @Published var sheet: ExpenseDraft?
+    @Published var reply: DayReply?
+    @Published var issue: String?
+    @Published private(set) var saving = false
+    @Published private(set) var spending = Spending(groups: [])
+    @Published private(set) var expenses: [Expense] = []
+    @Published private(set) var changed = UUID()
+    @Published private(set) var lastRefresh = Date()
+    private var generation = UUID()
+    private var loadedInterval: DateInterval?
+    private var latestCommand = UUID()
+    var interval: DateInterval { period.interval(at: lastRefresh, offset: offset) }
+
+    init(book: DayBook = .shared) { self.book = book }
+
+    func choose(_ period: BookPeriod, offset: Int = 0) {
+        self.period = period
+        self.offset = offset
+        displayed = 50
+    }
+
+    func refresh(at date: Date = Date()) async {
+        let current = UUID()
+        generation = current
+        let selected = period.interval(at: date, offset: offset)
+        if selected != loadedInterval { spending = Spending(groups: []); expenses = [] }
+        lastRefresh = date
+        do {
+            let (summary, items) = try await book.overview(selected, count: displayed)
+            guard !Task.isCancelled, current == generation, selected == interval else { return }
+            loadedInterval = selected
+            spending = summary
+            expenses = items
+            issue = nil
+        } catch {
+            if !Task.isCancelled && current == generation { issue = error.localizedDescription }
+        }
+    }
+
+    func command(_ intent: LocalCommand, original: String, at date: Date = Date()) async {
+        let id = UUID()
+        latestCommand = id
+        switch intent {
+        case .clarify(let text):
+            reply = DayReply(text)
+        case .expenses(let drafts):
+            sheet = ExpenseDraft(entries: drafts, original: original)
+        case .spending(let range, let back):
+            do {
+                let summary = try await book.spending(range.interval(at: date, offset: back))
+                guard latestCommand == id && !Task.isCancelled else { return }
+                reply = DayReply(summary.summary(range.label(back)), period: range, offset: back)
+            } catch {
+                if latestCommand == id { reply = DayReply(error.localizedDescription) }
+            }
+        }
+    }
+
+    func save(_ entries: [Expense], from draft: ExpenseDraft) async throws {
+        guard !saving, !entries.isEmpty else { throw BookError.invalid }
+        saving = true
+        defer { saving = false }
+        let result = try await book.save(entries)
+        latestCommand = UUID()
+        if draft.original != nil {
+            let total = result.reduce(Int64(0)) { $0 + $1.fen }
+            let today = result.allSatisfy { BookPeriod.calendar.isDateInToday($0.date) }
+            reply = DayReply("已在手机记录 \(result.count) 笔支出，合计 \(Yuan.display(total))。", period: today ? .day : nil)
+        } else {
+            reply = nil
+        }
+        changed = UUID()
+        await refresh()
+    }
+
+    func remove(_ entry: Expense) async {
+        guard !saving else { return }
+        saving = true
+        defer { saving = false }
+        do {
+            try await book.remove(entry)
+            latestCommand = UUID()
+            changed = UUID()
+            reply = nil
+            await refresh()
+        } catch { issue = error.localizedDescription }
+    }
+}
