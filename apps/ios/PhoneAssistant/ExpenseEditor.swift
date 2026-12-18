@@ -25,6 +25,7 @@ struct ExpenseEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var items: [EditableExpense]
     @State private var issue: String?
+    @State private var history = [Expense]()
     @State private var confirmDelete = false
 
     init(draft: ExpenseDraft) {
@@ -44,6 +45,9 @@ struct ExpenseEditor: View {
                 Section {
                     LabeledContent("\(items.count) 笔合计", value: Yuan.display(entries.reduce(0) { $0 + $1.fen }))
                         .font(.headline).monospacedDigit()
+                    if let prior = draft.prior {
+                        LabeledContent("原金额", value: Yuan.display(prior.fen))
+                    }
                     if let warning = draft.receiptNotice {
                         Label(warning, systemImage: "doc.text.viewfinder")
                             .font(.subheadline).foregroundStyle(.orange)
@@ -64,8 +68,31 @@ struct ExpenseEditor: View {
                 if !draft.editing && items.count < 10 {
                     Button("再记一笔", systemImage: "plus.circle") { items.append(EditableExpense(Expense())) }
                 } else if draft.editing {
+                    if !history.isEmpty {
+                        DisclosureGroup("查看更正历史") {
+                            ForEach(history, id: \.revision) { old in
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text("第 \(old.revision) 版 · \(old.title) · \(Yuan.display(old.fen))").font(.headline)
+                                    Text("\(old.kind.rawValue) · \(old.date.formatted(date: .abbreviated, time: .shortened))")
+                                        .font(.subheadline).foregroundStyle(.secondary)
+                                    Button("填回这版内容") {
+                                        guard let current = draft.entries.first else { return }
+                                        var copy = old
+                                        copy.revision = current.revision
+                                        items = [EditableExpense(copy)]
+                                    }
+                                }
+                            }
+                            Text("显示最近 20 次更正。填回后需要点保存。").font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
                     Button("删除这笔支出", role: .destructive) { confirmDelete = true }
                 }
+            }
+            .task {
+                guard draft.editing, let first = draft.entries.first else { return }
+                do { history = try await day.book.history(for: first.id) }
+                catch { issue = error.localizedDescription }
             }
             .scrollDismissesKeyboard(.interactively)
             .disabled(day.saving)
@@ -81,7 +108,7 @@ struct ExpenseEditor: View {
                         .accessibilityIdentifier("saveExpenses")
                 }
             }
-            .confirmationDialog("删除后无法恢复这笔支出", isPresented: $confirmDelete, titleVisibility: .visible) {
+            .confirmationDialog("删除这笔支出和更正历史？此操作无法恢复。", isPresented: $confirmDelete, titleVisibility: .visible) {
                 Button("确认删除", role: .destructive) {
                     guard let entry = draft.entries.first else { return }
                     Task {

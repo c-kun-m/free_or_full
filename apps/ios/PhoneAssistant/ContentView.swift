@@ -136,6 +136,9 @@ struct ContentView: View {
     private var composed: some View {
         pages
         .sheet(item: $day.sticker) { prompt in StickerEditor(prompt: prompt) }
+        .sheet(item: $day.alternatives) { choice in
+            ExpenseChoice(alternatives: choice).environmentObject(model).environmentObject(day)
+        }
         .sheet(item: $day.sheet) { draft in
             ExpenseEditor(draft: draft).environmentObject(model).environmentObject(day)
         }

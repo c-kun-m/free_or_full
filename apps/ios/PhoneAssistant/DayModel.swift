@@ -6,6 +6,7 @@ struct ExpenseDraft: Identifiable {
     let entries: [Expense]
     var original: String?
     var receiptNotice: String?
+    var prior: Expense?
     var editing: Bool { entries.first?.revision != 0 }
 }
 
@@ -31,6 +32,7 @@ final class DayModel: ObservableObject {
     @Published var offset = 0
     @Published var displayed = 50
     @Published var sticker: StickerPrompt?
+    @Published var alternatives: ExpenseAlternatives?
     @Published var sheet: ExpenseDraft?
     @Published var agendaDraft: AgendaDraft?
     @Published var reply: DayReply?
@@ -97,6 +99,18 @@ final class DayModel: ObservableObject {
                         "\(label)有 \(events.count) 项待办行程。\(top.joined(separator: "，"))。")
                 }
             } catch { if id == latestCommand { reply = DayReply(error.localizedDescription) } }
+        case .correct(let correction):
+            do {
+                let matches = try await book.candidates(correction, at: date)
+                guard latestCommand == id && !Task.isCancelled else { return }
+                guard let first = matches.first else {
+                    reply = DayReply("\(BookPeriod.day.label(correction.offset))没找到匹配的支出，账本没有变动。")
+                    return
+                }
+                let choice = ExpenseAlternatives(matches: matches, amount: correction.fen, original: original)
+                if matches.count == 1 { sheet = choice.edit(first) }
+                else { alternatives = choice }
+            } catch { if latestCommand == id { reply = DayReply(error.localizedDescription) } }
         case .clarify(let text):
             reply = DayReply(text)
         case .expenses(let drafts):
@@ -121,7 +135,9 @@ final class DayModel: ObservableObject {
         if draft.original != nil {
             let total = result.reduce(Int64(0)) { $0 + $1.fen }
             let today = result.allSatisfy { BookPeriod.calendar.isDateInToday($0.date) }
-            reply = DayReply("已在手机记录 \(result.count) 笔支出，合计 \(Yuan.display(total))。", period: today ? .day : nil)
+            let text = draft.editing ? "这笔支出已更正为 \(Yuan.display(total))。" :
+                "已在手机记录 \(result.count) 笔支出，合计 \(Yuan.display(total))。"
+            reply = DayReply(text, period: today ? .day : nil)
         } else {
             reply = nil
         }

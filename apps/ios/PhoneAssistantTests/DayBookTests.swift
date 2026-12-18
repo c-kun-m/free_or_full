@@ -148,6 +148,59 @@ final class DayBookTests: XCTestCase {
         XCTAssertLessThan(samples[94], 500)
     }
 
+    func testCorrectionsArePreviewedPersistAcrossLaunchAndForgetOnDeletion() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let book = DayBook(url: directory.appending(path: "expenses.sqlite"))
+        let day = DayModel(book: book)
+        guard case let .expenses(entries) = LocalCommand.parse("午饭 38", now: anchor) else { return XCTFail() }
+        let initial = try await book.save(entries)
+        let message = "把午饭改成 28"
+        let change = try XCTUnwrap(LocalCommand.parse(message, now: anchor))
+        await day.command(change, original: message, at: anchor)
+        let draft = try XCTUnwrap(day.sheet)
+        XCTAssertEqual(draft.prior?.fen, 3800)
+        XCTAssertEqual(draft.entries.first?.fen, 2800)
+        let original = try await book.one(Expense.self, id: initial[0].id)
+        XCTAssertEqual(original, initial[0])
+        try await day.save(draft.entries, from: draft)
+        try await day.save(draft.entries, from: draft)
+        await book.close()
+        let next = DayModel(book: book)
+        let query = try XCTUnwrap(LocalCommand.parse("今天花了多少钱"))
+        await next.command(query, original: "", at: anchor)
+        XCTAssertTrue(next.reply?.text.contains("28 元") == true)
+        let past = try await book.history(for: initial[0].id)
+        XCTAssertEqual(past, initial)
+        let current = try await book.list(Expense.self)
+        XCTAssertEqual(current.count, 1)
+        XCTAssertEqual(current[0].revision, 2)
+        try await book.remove(current[0])
+        let after = try await book.history(for: initial[0].id)
+        XCTAssertTrue(after.isEmpty)
+        await book.close()
+    }
+    func testTwoLunchesOfferAlternativesWithoutMutation() async throws {
+        let book = DayBook(url: nil)
+        let day = DayModel(book: book)
+        let before = try await book.save([
+            Expense(date: anchor, title: "午餐", fen: 3000), Expense(date: anchor.addingTimeInterval(60), title: "午饭", fen: 1350),
+            Expense(date: anchor.addingTimeInterval(-86400), title: "午餐", fen: 1000)
+        ])
+        let message = "把午餐改成二十八"
+        await day.command(try XCTUnwrap(LocalCommand.parse(message)), original: message, at: anchor)
+        let options = try XCTUnwrap(day.alternatives)
+        XCTAssertEqual(options.matches.map(\.fen), [1350, 3000])
+        XCTAssertNil(day.sheet)
+        let unchanged = try await book.list(Expense.self)
+        XCTAssertEqual(unchanged.map(\.fen), [1350,3000,1000])
+        let edit = options.edit(before[0])
+        try await day.save(edit.entries, from: edit)
+        let updated = try await book.list(Expense.self)
+        XCTAssertEqual(updated.map(\.fen), [1350,2800,1000])
+        guard case .clarify = LocalCommand.parse("午餐改成 13.111 元") else { return XCTFail() }
+    }
+
     func testConcurrentRetriesAreIdempotent() async throws {
         let book = DayBook(url: nil)
         let draft = Expense(title: "茶", fen: 875, kind: .food)

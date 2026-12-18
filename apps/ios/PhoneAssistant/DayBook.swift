@@ -62,6 +62,8 @@ private final class BookConnection {
             stamp INTEGER NOT NULL,amount INTEGER NOT NULL,category TEXT NOT NULL,
             payload TEXT NOT NULL, PRIMARY KEY(kind,id));
         CREATE INDEX IF NOT EXISTS day_range ON day_entries(kind,stamp DESC,id DESC);
+        CREATE TABLE IF NOT EXISTS expense_history(
+            id TEXT NOT NULL,revision INTEGER NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(id,revision));
         CREATE TABLE IF NOT EXISTS day_deleted(
             kind TEXT NOT NULL,id TEXT NOT NULL,PRIMARY KEY(kind,id));
         """
@@ -170,6 +172,12 @@ actor DayBook {
                     let deleted = try conn.read("SELECT 1 FROM day_deleted WHERE kind=? AND id=?", key) { _ in true }
                     guard deleted.isEmpty else { throw BookError.changed }
                 }
+                if current != nil && T.tableKey == Expense.tableKey {
+                    try conn.write("""
+                        INSERT INTO expense_history(id,revision,payload)
+                        SELECT id,revision,payload FROM day_entries WHERE kind=? AND id=?
+                        """, key)
+                }
                 let json = String(decoding: try encoder.encode(next), as: UTF8.self)
                 let values: [Field] = [.number(Int64(next.revision)), .number(try stamp(next.date)),
                                        .number(next.indexAmount), .text(next.indexGroup), .text(json)]
@@ -189,6 +197,9 @@ actor DayBook {
         try transaction { conn in
             guard entry.revision > 0, let old = try one(T.self, id: entry.id), old.revision == entry.revision
                 else { throw BookError.changed }
+            if T.tableKey == Expense.tableKey {
+                try conn.write("DELETE FROM expense_history WHERE id=?", [.text(entry.id.uuidString)])
+            }
             try conn.write("DELETE FROM day_entries WHERE kind=? AND id=?", key)
             try conn.write("INSERT INTO day_deleted(kind,id) VALUES(?,?)", key)
         }
@@ -215,6 +226,24 @@ actor DayBook {
         sql += " ORDER BY stamp DESC,id DESC LIMIT ? OFFSET ?"
         args += [.number(Int64(limit)), .number(Int64(offset))]
         return try connection().read(sql, args) { try decode(type, $0) }
+    }
+
+    func history(for id: UUID) throws -> [Expense] {
+        try connection().read("""
+            SELECT payload,revision,id FROM expense_history WHERE id=? ORDER BY revision DESC LIMIT 20
+            """, [.text(id.uuidString)]) { try decode(Expense.self, $0) }
+    }
+
+    func candidates(_ correction: ExpenseCorrection, at now: Date) throws -> [Expense] {
+        let interval = BookPeriod.day.interval(at: now, offset: correction.offset)
+        if correction.titles.isEmpty { return try list(Expense.self, within: interval, limit: 1) }
+        let clauses = correction.titles.map { _ in "instr(lower(json_extract(payload,'$.title')),lower(?))>0" }
+        var args = try range(interval)
+        args += correction.titles.map { Field.text($0) }
+        return try connection().read("""
+            SELECT payload,revision,id FROM day_entries WHERE kind='expense' AND stamp>=? AND stamp<?
+            AND (\(clauses.joined(separator: " OR "))) ORDER BY stamp DESC,id DESC LIMIT 20
+            """, args) { try decode(Expense.self, $0) }
     }
 
     func mayDuplicate(_ reading: ReceiptReading) throws -> Bool {
