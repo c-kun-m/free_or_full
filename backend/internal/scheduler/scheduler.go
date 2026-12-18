@@ -17,6 +17,7 @@ import (
 	"phoneassistant/internal/goals"
 	"phoneassistant/internal/harness"
 	"phoneassistant/internal/memory"
+	"phoneassistant/internal/persona"
 	"phoneassistant/internal/research"
 	"phoneassistant/internal/storage"
 )
@@ -30,13 +31,18 @@ type Job struct {
 }
 type Result struct {
 	Job
-	ID        string `json:"id"`
-	Model     string `json:"model"`
-	Policy    int    `json:"policy_version"`
-	Status    string `json:"status"`
-	Reason    string `json:"reason,omitempty"`
-	Output    string `json:"output,omitempty"`
-	Scheduled bool   `json:"scheduled,omitempty"`
+	Started        int64  `json:"started_ms,omitempty"`
+	Ended          int64  `json:"ended_ms,omitempty"`
+	SourceCount    int    `json:"source_count,omitempty"`
+	PersonaVersion int    `json:"persona_version,omitempty"`
+	AskedView      bool   `json:"asked_view,omitempty"`
+	ID             string `json:"id"`
+	Model          string `json:"model"`
+	Policy         int    `json:"policy_version"`
+	Status         string `json:"status"`
+	Reason         string `json:"reason,omitempty"`
+	Output         string `json:"output,omitempty"`
+	Scheduled      bool   `json:"scheduled,omitempty"`
 }
 type active struct {
 	goal   bool
@@ -55,6 +61,7 @@ type Scheduler struct {
 	Ledger   *budget.Ledger
 	Memory   *memory.Store
 	Goals    *goals.Store
+	Persona  *persona.Store
 	now      func() time.Time
 	mu       sync.Mutex
 	running  map[string]active
@@ -129,7 +136,11 @@ func open(db *sql.DB, provider harness.Provider, models []string, demo bool, lim
 	if err != nil {
 		return nil, err
 	}
-	return &Scheduler{db: db, library: lib, provider: provider, demo: demo, Ledger: ledger, Memory: mem, Goals: plans, now: time.Now, running: map[string]active{}, wake: make(chan struct{}, 1)}, nil
+	profile, err := persona.Open(db)
+	if err != nil {
+		return nil, err
+	}
+	return &Scheduler{Persona: profile, db: db, library: lib, provider: provider, demo: demo, Ledger: ledger, Memory: mem, Goals: plans, now: time.Now, running: map[string]active{}, wake: make(chan struct{}, 1)}, nil
 }
 func (d *Scheduler) Close() {
 	d.mu.Lock()
@@ -251,7 +262,20 @@ func (d *Scheduler) startLocked(owner string, job Job, prompt string, sources []
 	if sources != nil && (!p.DreamEnabled || !p.Enabled || p.Paused || route.Limit == 0) {
 		return zero, budget.Conflict
 	}
-	r := Result{Job: job, Scheduled: sources != nil, ID: storage.ID(), Model: route.Model, Policy: p.Version, Status: "running"}
+	r := Result{Job: job, Scheduled: sources != nil, ID: storage.ID(), Model: route.Model, Policy: p.Version, Status: "running", Started: d.now().UnixMilli(), SourceCount: len(sources)}
+	if r.Scheduled {
+		style, err := d.Persona.Settings(owner)
+		if err != nil {
+			return zero, err
+		}
+		if style.Enabled {
+			r.PersonaVersion = style.Version
+			if style.Opinions && !d.demo && r.Model != Extractive && (r.Category == "research" || r.Category == "reflection") {
+				prompt += persona.OpinionPrompt
+				r.AskedView = true
+			}
+		}
+	}
 	if !p.Enabled || p.Paused {
 		r.Status = "blocked"
 		r.Reason = "disabled"
@@ -320,7 +344,8 @@ func (d *Scheduler) execute(ctx context.Context, owner string, p budget.Policy, 
 		r.Status = "succeeded"
 		r.Output = output
 	}
-	err = d.finish(owner, r, r.Category == "research" && p.LibraryDaily > 0)
+	r.Ended = d.now().UnixMilli()
+	err = d.finish(owner, r, p, sources)
 	if err != nil {
 		log.Print("analysis completion: ", err)
 	}

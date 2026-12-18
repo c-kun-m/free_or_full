@@ -225,6 +225,7 @@ final class CompanionLoopbackTests: XCTestCase {
         XCTAssertTrue(remaining.isEmpty)
         print("iOS loopback verified manual and background goals")
         try await verifyConflicts(api)
+        try await verifyGrowth(api)
         await api.close()
     }
 
@@ -262,6 +263,53 @@ final class CompanionLoopbackTests: XCTestCase {
         let past = try await api.get("v2/memories/" + old.id, as: MemoryEntry.self)
         XCTAssertTrue(past.archived == true)
         print("iOS loopback verified conflict review, privacy and supersession")
+    }
+
+    private func verifyGrowth(_ api: any CompanionTransport) async throws {
+        let original = try await api.get("v2/persona", as: PersonaSnapshot.self)
+        var config = original.settings
+        config.enabled = true
+        config.growth = true
+        config.opinions = true
+        config.apply([2, 3, 4, 2])
+        _ = try await api.put("v2/persona", body: config, as: PersonaSnapshot.self)
+        var settings = try await GoalService(api: api).policy()
+        settings.dream_enabled = true
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(secondsFromGMT: 8 * 3600)
+        f.dateFormat = "HH:mm"
+        settings.dream_at = f.string(from: Date().addingTimeInterval(7200))
+        settings.suggest_goals = true
+        settings = try await api.put("v2/background/policy", body: settings, as: AnalysisPolicy.self)
+        for (lane, text) in [("reflection","请回答短一点"), ("research","我想研究咖啡的冲泡方式")] {
+            _ = try await api.post("v2/dreams/sources", body: ["request_id":UUID().uuidString,
+                "category":lane, "text":text], as: DreamSource.self)
+            let request = AdvanceDream(category: lane, version: settings.version)
+            var result = try await api.post("v2/dreams/advance", body: request, as: AnalysisRun.self)
+            for _ in 0..<30 {
+                if !result.active { break }
+                try await Task.sleep(for: .milliseconds(30))
+                result = try await api.get("v2/runs/" + result.id, as: AnalysisRun.self)
+            }
+            XCTAssertEqual(result.status, "succeeded", result.label)
+        }
+        let report = try await api.get("v2/dreams/report", as: DreamReport.self)
+        XCTAssertEqual(report.pending, 2)
+        XCTAssertEqual(report.changes, 1)
+        XCTAssertEqual(report.proposed, 1)
+        XCTAssertEqual(report.days.count, 7)
+        XCTAssertTrue(report.runs.first?.manual == true)
+        let profile = try await api.get("v2/persona", as: PersonaSnapshot.self)
+        let event = try XCTUnwrap(profile.events.first)
+        XCTAssertEqual(event.axis, "detail")
+        let accept = PersonaCommand(version: profile.settings.version, id: event.id, action: "accept")
+        let changed = try await api.post("v2/persona/commands", body: accept, as: PersonaSnapshot.self)
+        XCTAssertEqual(changed.current["detail"], 2)
+        let undo = PersonaCommand(version: changed.settings.version, id: event.id, action: "revert")
+        let reverted = try await api.post("v2/persona/commands", body: undo, as: PersonaSnapshot.self)
+        XCTAssertEqual(reverted.current["detail"], 3)
+        print("iOS loopback verified Dreaming report, proposed goal, growth and rollback")
     }
 
     private func sampleChatLatency(_ api: any CompanionTransport) async throws {

@@ -48,7 +48,7 @@ struct DreamScheduleEditor: View {
         Section {
             Toggle("定时整理", isOn: Binding(get: { policy.dream_enabled == true }, set: {
                 policy.dream_enabled = $0
-                if !$0 { policy.collect_chats = false }
+                if !$0 { policy.collect_chats = false; policy.suggest_goals = false }
             }))
             if policy.dream_enabled == true {
                 HStack {
@@ -64,6 +64,11 @@ struct DreamScheduleEditor: View {
                 }
                 Toggle("自动收集新对话中的提问", isOn: Binding(
                     get: { policy.collect_chats == true }, set: { policy.collect_chats = $0 }))
+                Toggle("从资料中提议待研究的目标", isOn: Binding(
+                    get: { policy.suggest_goals == true }, set: { policy.suggest_goals = $0 }))
+                if policy.suggest_goals == true {
+                    Text("只从成功整理的资料中选择明确意向，每批最多两个。提议会保留来源，需要你接受和授权才会推进。").font(.footnote).foregroundStyle(.secondary)
+                }
                 if policy.collect_chats == true {
                     Text("仅整理成功对话中你发送的文字。下一条消息可在聊天页选择跳过。关闭收集并保存将清除尚未整理的对话来源。")
                         .font(.footnote).foregroundStyle(.secondary)
@@ -303,7 +308,7 @@ private struct MemorySearchLibrary: View {
     }
 }
 
-private struct MemoryEditor: View {
+struct MemoryEditor: View {
     let api: any CompanionTransport
     let entry: MemoryEntry?
     let willChange: () -> Void

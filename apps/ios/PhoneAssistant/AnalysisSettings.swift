@@ -21,6 +21,7 @@ struct AnalysisPolicy: Codable, Equatable, Sendable {
     var dream_enabled: Bool? = nil
     var dream_at: String? = nil
     var collect_chats: Bool? = nil
+    var suggest_goals: Bool? = nil
     var price_id: String? = nil
     var daily_fen: Int? = nil
     var monthly_fen: Int? = nil
@@ -51,6 +52,7 @@ struct AnalysisPolicy: Codable, Equatable, Sendable {
             copy.dream_at = dream_at
             copy.dream_enabled = copy.enabled && dream_enabled == true
             copy.collect_chats = copy.dream_enabled == true && collect_chats == true
+            if suggest_goals != nil { copy.suggest_goals = copy.dream_enabled == true && suggest_goals == true }
         }
         for (key, route) in routes where copy.model_limits[route.model] != nil {
             copy.routes[key]?.model = route.model

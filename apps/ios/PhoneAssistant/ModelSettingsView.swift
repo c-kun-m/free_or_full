@@ -240,6 +240,7 @@ private struct PolicyEditor: View {
                     if !enabled && draft.dream_at != nil {
                         draft.dream_enabled = false
                         draft.collect_chats = false
+                        if draft.suggest_goals != nil { draft.suggest_goals = false }
                         draft.disableCloud()
                         draft.disableExternalTools()
                         if draft.library_daily != nil { draft.library_daily = 0 }

@@ -31,6 +31,7 @@ type Policy struct {
 	Paused       bool             `json:"paused"`
 	DreamEnabled bool             `json:"dream_enabled"`
 	DreamAt      string           `json:"dream_at"`
+	SuggestGoals bool             `json:"suggest_goals"`
 	CollectChats bool             `json:"collect_chats"`
 	Daily        int              `json:"daily"`
 	Weekly       int              `json:"weekly"`
@@ -72,7 +73,7 @@ func (p Policy) validateFor(models []string) error {
 			return Invalid
 		}
 	}
-	if p.CollectChats && !p.DreamEnabled || p.DreamEnabled && !p.Enabled {
+	if (p.CollectChats || p.SuggestGoals) && !p.DreamEnabled || p.DreamEnabled && !p.Enabled {
 		return Invalid
 	}
 	if p.Daily < 0 || p.Daily > 10000 || p.Weekly < 0 || p.Weekly > 70000 || p.PerRun < 0 || p.PerRun > 100 ||

@@ -18,6 +18,14 @@ struct StewardView: View {
             if let service {
                 if let issue { Text(issue).foregroundStyle(.red) }
                 Section {
+                    NavigationLink { DreamReportView(api: service.api, voice: voice) } label: {
+                        Label("整理报告", systemImage: "moon.stars")
+                    }
+                    NavigationLink { PersonaView(api: service.api) } label: {
+                        Label("风格与成长", systemImage: "person.crop.circle.badge.checkmark")
+                    }
+                }
+                Section {
                     Button { adding = true } label: { Label("新建目标", systemImage: "plus.circle.fill") }
                         .accessibilityIdentifier("newGoal")
                     if goals.isEmpty && !loading {
