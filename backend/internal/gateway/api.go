@@ -158,7 +158,7 @@ func (a *API) allow(r *http.Request, owner string) bool {
 			// A streaming turn can commit every 80 ms, or 750 updates/minute.
 			key, limit = "updates:"+owner, 1200
 		case "POST /v1/chats/{id}/cancel", "POST /v1/tasks/{id}/cancel",
-			"POST /v2/background/pause", "POST /v2/runs/{id}/commands":
+			"POST /v2/background/pause", "POST /v2/runs/{id}/commands", "POST /v2/goals/{id}/commands":
 			key, limit = "stop:"+owner, 120
 		}
 	}

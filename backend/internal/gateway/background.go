@@ -11,6 +11,7 @@ import (
 
 func (a *API) RegisterAnalysis(d *scheduler.Scheduler) {
 	a.registerMemory(d)
+	a.registerGoals(d)
 	a.route("GET /v2/models", func(w http.ResponseWriter, r *http.Request, owner string) error {
 		send(w, 200, map[string]any{"demo": a.rt.Demo(), "models": d.Ledger.Models(), "chat_models": a.rt.ChatModels(), "host": d.Ledger.Host(), "price": d.Ledger.Price()})
 		return nil

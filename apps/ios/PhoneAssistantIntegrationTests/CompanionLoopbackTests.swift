@@ -187,6 +187,43 @@ final class CompanionLoopbackTests: XCTestCase {
         XCTAssertTrue(after.isEmpty)
         print("iOS loopback verified deletion")
         try await sampleChatLatency(api)
+        let service = GoalService(api: api)
+        var plan = GoalInput()
+        plan.method = "checklist"
+        plan.title = "起草计划；复核计划"
+        var goal = try await service.save(plan, editing: nil)
+        let again = try await service.save(plan, editing: nil)
+        XCTAssertEqual(again.id, goal.id)
+        XCTAssertEqual(goal.steps.count, 2)
+        goal = try await service.perform("check", goal: goal, policy: nil)
+        XCTAssertEqual(goal.completed, 1)
+        goal = try await service.perform("pause", goal: goal, policy: nil)
+        XCTAssertEqual(goal.state, "paused")
+        goal = try await service.perform("resume", goal: goal, policy: nil)
+        goal = try await service.perform("check", goal: goal, policy: nil)
+        XCTAssertEqual(goal.state, "done")
+        try await service.delete(goal)
+        settings.select("standard")
+        settings.draft?.paused = false
+        settings.draft?.enabled = true
+        await settings.save()
+        XCTAssertNil(settings.issue)
+        let policy = try await service.policy()
+        plan = GoalInput()
+        plan.title = "为短途徒步列一份行李清单"
+        goal = try await service.save(plan, editing: nil)
+        let response = try await service.perform("run", goal: goal, policy: policy)
+        for _ in 0..<60 {
+            goal = try await service.detail(response.id)
+            if goal.state != "running" { break }
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        XCTAssertEqual(goal.state, "done", goal.reason ?? "")
+        XCTAssertFalse(goal.steps.first?.result?.isEmpty ?? true)
+        try await service.delete(goal)
+        let remaining = try await service.list()
+        XCTAssertTrue(remaining.isEmpty)
+        print("iOS loopback verified manual and background goals")
         await api.close()
     }
 

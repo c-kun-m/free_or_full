@@ -56,7 +56,30 @@ func (d *Scheduler) Tick(now time.Time) error {
 			failures = append(failures, err)
 		}
 	}
+	owners, err = d.Goals.Owners(now)
+	if err != nil {
+		return errors.Join(append(failures, err)...)
+	}
+	for _, owner := range owners {
+		if err = d.dueGoal(owner, now.In(zone)); err != nil {
+			failures = append(failures, err)
+		}
+	}
 	return errors.Join(failures...)
+}
+
+func window(at time.Time, target string) (string, error) {
+	start, err := time.ParseInLocation("2006-01-02 15:04", at.Format("2006-01-02")+" "+target, zone)
+	if err != nil {
+		return "", err
+	}
+	if at.Before(start) {
+		start = start.AddDate(0, 0, -1)
+	}
+	if at.Sub(start) >= time.Hour {
+		return "", nil
+	}
+	return start.Format("20060102"), nil
 }
 
 func (d *Scheduler) due(owner string, at time.Time) error {
@@ -72,22 +95,16 @@ func (d *Scheduler) due(owner string, at time.Time) error {
 	if !p.Enabled || !p.DreamEnabled || p.Paused {
 		return nil
 	}
-	start, err := time.ParseInLocation("2006-01-02 15:04", at.Format("2006-01-02")+" "+p.DreamAt, zone)
-	if err != nil {
+	day, err := window(at, p.DreamAt)
+	if err != nil || day == "" {
 		return err
-	}
-	if at.Before(start) {
-		start = start.AddDate(0, 0, -1)
-	}
-	if at.Sub(start) >= time.Hour {
-		return nil
 	}
 	for _, lane := range []string{"memory", "reflection", "research"} {
 		route := p.Routes[lane]
 		if route.Limit == 0 || p.ModelLimits[route.Model] == 0 {
 			continue
 		}
-		id := "dream-" + start.Format("20060102") + "-" + lane
+		id := "dream-" + day + "-" + lane
 		var exists int
 		err = d.db.QueryRow("SELECT 1 FROM demo_jobs WHERE owner=? AND request=?", owner, id).Scan(&exists)
 		if err == nil {
@@ -172,8 +189,14 @@ func (d *Scheduler) Remove(owner, id string, source bool) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	run, err := d.Memory.Remove(owner, id, source)
-	if err == nil && run != "" {
-		if a, ok := d.running[owner]; ok && a.id == run {
+	if a, ok := d.running[owner]; ok && err == nil {
+		if a.goal {
+			// Deleting the source or its derived memory can cascade to an
+			// approved suggestion. Stop the worker even after acceptance.
+			if _, e := d.Goals.Get(owner, a.id); e != nil {
+				a.cancel()
+			}
+		} else if a.id == run {
 			a.cancel()
 		}
 	}

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"phoneassistant/internal/budget"
+	"phoneassistant/internal/goals"
 	"phoneassistant/internal/harness"
 	"phoneassistant/internal/memory"
 	"phoneassistant/internal/research"
@@ -38,6 +39,7 @@ type Result struct {
 	Scheduled bool   `json:"scheduled,omitempty"`
 }
 type active struct {
+	goal   bool
 	id     string
 	cancel context.CancelFunc
 }
@@ -51,6 +53,8 @@ type Scheduler struct {
 	demo     bool
 	Ledger   *budget.Ledger
 	Memory   *memory.Store
+	Goals    *goals.Store
+	now      func() time.Time
 	mu       sync.Mutex
 	running  map[string]active
 	stopped  bool
@@ -104,7 +108,11 @@ func open(db *sql.DB, provider harness.Provider, models []string, demo bool, lim
 	if err = mem.EnableCapture(); err != nil {
 		return nil, err
 	}
-	return &Scheduler{db: db, library: lib, provider: provider, demo: demo, Ledger: ledger, Memory: mem, running: map[string]active{}, wake: make(chan struct{}, 1)}, nil
+	plans, err := goals.Open(db)
+	if err != nil {
+		return nil, err
+	}
+	return &Scheduler{db: db, library: lib, provider: provider, demo: demo, Ledger: ledger, Memory: mem, Goals: plans, now: time.Now, running: map[string]active{}, wake: make(chan struct{}, 1)}, nil
 }
 func (d *Scheduler) Close() {
 	d.mu.Lock()
@@ -251,7 +259,7 @@ func (d *Scheduler) startLocked(owner string, job Job, prompt string, sources []
 		return r, err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(p.RunSeconds)*time.Second)
-	d.running[owner] = active{r.ID, cancel}
+	d.running[owner] = active{id: r.ID, cancel: cancel}
 	d.wg.Add(1)
 	go func() {
 		defer d.wg.Done()

@@ -89,48 +89,14 @@ struct ContentView: View {
             }.tabItem { Label("聊天", systemImage: "bubble.left.and.bubble.right") }
 
             NavigationStack {
-                List {
-                    if model.tasks.isEmpty {
-                        Text(model.chatModels == nil ? "让助手提交电脑工作后，任务进度会显示在这里。" :
-                            (model.isDemo ? "当前为模拟环境，电脑任务不会实际执行。" : "此服务暂未接入电脑 Codex。"))
-                    }
-                    ForEach(model.tasks) { task in
-                        Section {
-                            Text(task.prompt).font(.headline)
-                            Text(task.statusLabel).foregroundStyle(.secondary)
-                            if let progress = task.progress, !task.isTerminal { Text(progress).font(.caption) }
-                            if !task.output.isEmpty {
-                                Text(task.output).textSelection(.enabled)
-                                Button { voice.speak(task.output) } label: { Label("朗读结果", systemImage: "speaker.wave.2") }
-                            }
-                            if task.output_truncated { Text("结果超过当前保存上限，已截断。").font(.caption) }
-                            if let error = task.error { Text(error).foregroundStyle(.red) }
-                            if let approval = task.approval {
-                                Text("需要确认").font(.headline)
-                                Text(approval.description).font(.caption).textSelection(.enabled)
-                                HStack {
-                                    Button("允许本次") { Task { await model.decide(task, allow: true) } }
-                                    Button("拒绝", role: .destructive) { Task { await model.decide(task, allow: false) } }
-                                }
-                            }
-                            if !task.isTerminal {
-                                Button("停止任务", role: .destructive) { Task { await model.cancel(task) } }
-                                    .disabled(task.status == "cancel_requested")
-                            }
-                        }
-                    }
-                }.buttonStyle(.borderless).navigationTitle("电脑任务")
-                    .safeAreaInset(edge: .bottom) {
-                        if voice.isSpeaking {
-                            Button("停止播报") { voice.stopSpeaking() }.padding().frame(maxWidth: .infinity).background(.bar)
-                        }
-                    }
-            }.tabItem { Label("电脑任务", systemImage: "desktopcomputer") }
-
-            NavigationStack {
                 MemoryView()
                     .id(model.connectionGeneration)
             }.tabItem { Label("记忆", systemImage: "books.vertical") }
+
+            NavigationStack {
+                StewardView(voice: voice)
+                    .id(model.connectionGeneration)
+            }.tabItem { Label("管家", systemImage: "sparkles") }
 
             NavigationStack {
                 ModelSettingsView()
@@ -244,5 +210,49 @@ private struct WelcomeSection: View {
                 Text(detail).font(.subheadline).foregroundStyle(.secondary)
             }
         }.padding(.vertical, 6)
+    }
+}
+
+struct ComputerTasksView: View {
+    @EnvironmentObject private var model: AssistantModel
+    @ObservedObject var voice: VoiceController
+
+    var body: some View {
+        List {
+            if model.tasks.isEmpty {
+                Text(model.chatModels == nil ? "让助手提交电脑工作后，任务进度会显示在这里。" :
+                    (model.isDemo ? "当前为模拟环境，电脑任务不会实际执行。" : "这里显示桌面任务。研究目标和报告可在「管家」查看。"))
+            }
+            ForEach(model.tasks) { task in
+                Section {
+                    Text(task.prompt).font(.headline)
+                    Text(task.statusLabel).foregroundStyle(.secondary)
+                    if let progress = task.progress, !task.isTerminal { Text(progress).font(.caption) }
+                    if !task.output.isEmpty {
+                        Text(task.output).textSelection(.enabled)
+                        Button { voice.speak(task.output) } label: { Label("朗读结果", systemImage: "speaker.wave.2") }
+                    }
+                    if task.output_truncated { Text("结果超过当前保存上限，已截断。").font(.caption) }
+                    if let error = task.error { Text(error).foregroundStyle(.red) }
+                    if let approval = task.approval {
+                        Text("需要确认").font(.headline)
+                        Text(approval.description).font(.caption).textSelection(.enabled)
+                        HStack {
+                            Button("允许本次") { Task { await model.decide(task, allow: true) } }
+                            Button("拒绝", role: .destructive) { Task { await model.decide(task, allow: false) } }
+                        }
+                    }
+                    if !task.isTerminal {
+                        Button("停止任务", role: .destructive) { Task { await model.cancel(task) } }
+                            .disabled(task.status == "cancel_requested")
+                    }
+                }
+            }
+        }.buttonStyle(.borderless).navigationTitle("电脑任务")
+            .safeAreaInset(edge: .bottom) {
+                if voice.isSpeaking {
+                    Button("停止播报") { voice.stopSpeaking() }.padding().frame(maxWidth: .infinity).background(.bar)
+                }
+            }
     }
 }
