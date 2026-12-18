@@ -122,6 +122,15 @@ func (s *Store) Remove(owner, id string, source bool) (string, error) {
 	}
 	defer tx.Rollback()
 	table := "memories"
+	if !source {
+		var locked bool
+		if err = tx.QueryRow("SELECT locked FROM memories WHERE owner=? AND id=?", owner, id).Scan(&locked); err != nil {
+			return "", err
+		}
+		if locked {
+			return "", Locked
+		}
+	}
 	if source {
 		table = "dream_sources"
 	}

@@ -78,7 +78,7 @@ final class AssistantModel: ObservableObject {
     func keepMemory(_ items: [MemoryEntry]?, generation: Int) {
         guard generation == connectionGeneration else { return }
         memoryRevision += 1
-        offlineMemory = items.map { Array($0.filter(\.confirmed).prefix(50)) }
+        offlineMemory = items.map { Array($0.filter(\.offlineAllowed).prefix(50)) }
         do { try persist() }
         catch { self.error = "无法更新离线记忆，请重新连接并刷新。" }
     }
@@ -142,7 +142,7 @@ final class AssistantModel: ObservableObject {
         let cached = LocalSnapshot.load(from: nextCache)
         cursor = cached?.cursor ?? 0
         chatModel = cached?.chatModel
-        offlineMemory = cached?.offlineMemory
+        offlineMemory = cached?.offlineMemory?.filter(\.offlineAllowed)
         memoryRevision += 1
         tasks = cached?.tasks ?? []
         chats = cached?.chats ?? []

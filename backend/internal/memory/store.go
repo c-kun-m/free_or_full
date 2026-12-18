@@ -20,18 +20,26 @@ var credential = regexp.MustCompile(`(?i)((?:^|[^a-z0-9_])sk-[a-z0-9_-]{12,}|bea
 
 type Store struct{ DB *sql.DB }
 type Entry struct {
-	ID        string `json:"id"`
-	Category  string `json:"category"`
-	Text      string `json:"text"`
-	State     string `json:"state"`
-	Version   int    `json:"version"`
-	Updated   string `json:"updated_at"`
-	Run       string `json:"run_id,omitempty"`
-	LocalOnly bool   `json:"local_only,omitempty"`
+	Profile    Profile `json:"profile"`
+	Locked     bool    `json:"locked"`
+	Archived   bool    `json:"archived"`
+	ClaimKey   string  `json:"claim_key,omitempty"`
+	ClaimValue string  `json:"claim_value,omitempty"`
+	Contested  bool    `json:"contested"`
+	Duplicate  bool    `json:"duplicate"`
+	ID         string  `json:"id"`
+	Category   string  `json:"category"`
+	Text       string  `json:"text"`
+	State      string  `json:"state"`
+	Version    int     `json:"version"`
+	Updated    string  `json:"updated_at"`
+	Run        string  `json:"run_id,omitempty"`
+	LocalOnly  bool    `json:"local_only,omitempty"`
 }
 type Edit struct {
-	Text    string `json:"text"`
-	Version int    `json:"version"`
+	Profile *Profile `json:"profile,omitempty"`
+	Text    string   `json:"text"`
+	Version int      `json:"version"`
 }
 type Source struct {
 	ID       string `json:"id"`
@@ -130,6 +138,9 @@ func initIndex(db *sql.DB) error {
 	    END;`); err != nil {
 		return err
 	}
+	if err = initProfiles(tx); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
@@ -217,7 +228,11 @@ func index(tx *sql.Tx, e Entry) error {
 	if _, err := tx.Exec("DELETE FROM memory_terms WHERE id=?", e.ID); err != nil {
 		return err
 	}
-	keys, _ := json.Marshal(terms(e.Text, 512))
+	text := e.Text
+	if len(e.Profile.Tags) > 0 {
+		text = strings.Join(e.Profile.Tags, " ") + " " + text
+	}
+	keys, _ := json.Marshal(terms(text, 512))
 	_, err := tx.Exec(`INSERT INTO memory_terms(owner,term,id)
 	    SELECT m.owner,word.value,m.id FROM memories m CROSS JOIN json_each(?) word WHERE m.id=?`, string(keys), e.ID)
 	return err
@@ -236,6 +251,7 @@ func (s *Store) Save(owner, id string, x Edit) (Entry, error) {
 	}
 	defer tx.Rollback()
 	e = Entry{ID: id, Text: body, State: "confirmed", Version: x.Version + 1, Category: "memory", Updated: storage.Now()}
+	profile := defaults()
 	if id == "" {
 		if x.Version != 0 {
 			return e, Invalid
@@ -243,12 +259,16 @@ func (s *Store) Save(owner, id string, x Edit) (Entry, error) {
 		e.ID = storage.ID()
 		_, err = tx.Exec("INSERT INTO memories(id,owner,category,body,state,version,updated) VALUES(?,?,?,?,?,?,?)", e.ID, owner, e.Category, body, e.State, e.Version, e.Updated)
 	} else {
-		var version int
-		err = tx.QueryRow("SELECT category,version,COALESCE(run,''),local_only FROM memories WHERE id=? AND owner=?", id, owner).Scan(&e.Category, &version, &e.Run, &e.LocalOnly)
-		if err != nil {
-			return e, err
+		old, readErr := get(tx, owner, id)
+		if readErr != nil {
+			return e, readErr
 		}
-		if version != x.Version {
+		if old.Locked {
+			return e, Locked
+		}
+		e.Category, e.Run, e.LocalOnly, e.Archived = old.Category, old.Run, old.LocalOnly, old.Archived
+		profile = old.Profile
+		if old.Version != x.Version {
 			return e, Conflict
 		}
 		_, err = tx.Exec("UPDATE memories SET body=?,state=?,version=?,updated=? WHERE id=? AND owner=?", body, e.State, e.Version, e.Updated, id, owner)
@@ -256,8 +276,18 @@ func (s *Store) Save(owner, id string, x Edit) (Entry, error) {
 	if err != nil {
 		return e, err
 	}
+	if x.Profile != nil {
+		profile = *x.Profile
+	}
+	if err = saveProfile(tx, owner, &e, profile); err != nil {
+		return Entry{}, err
+	}
 	if err = index(tx, e); err != nil {
 		return e, err
+	}
+	e, err = get(tx, owner, e.ID)
+	if err != nil {
+		return Entry{}, err
 	}
 	return e, tx.Commit()
 }
@@ -267,39 +297,20 @@ func Draft(tx *sql.Tx, owner, run, category, text string, localOnly bool) error 
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec("INSERT INTO memories(id,owner,category,body,state,version,updated,run,local_only) VALUES(?,?,?,?,'pending',1,?,?,?)", storage.ID(), owner, category, body, storage.Now(), run, localOnly)
-	return err
+	entry := Entry{ID: storage.ID(), Text: body}
+	_, err = tx.Exec("INSERT INTO memories(id,owner,category,body,state,version,updated,run,local_only) VALUES(?,?,?,?,'pending',1,?,?,?)", entry.ID, owner, category, body, storage.Now(), run, localOnly)
+	if err != nil {
+		return err
+	}
+	p := defaults()
+	if category == "research" || category == "reflection" {
+		p.Kind = "idea"
+	}
+	return saveProfile(tx, owner, &entry, p)
 }
 
 func (s *Store) List(owner, q string) ([]Entry, error) {
-	if len(q) > 512 {
-		return nil, Invalid
-	}
-	q = strings.TrimSpace(q)
-	query := `SELECT id,category,body,state,version,updated,COALESCE(run,''),local_only FROM memories WHERE owner=?`
-	args := []any{owner}
-	if q != "" {
-		if strings.ToLower(q) == strings.ToUpper(q) {
-			query += " AND instr(body,?)>0"
-		} else {
-			query += " AND instr(lower(body),lower(?))>0"
-		}
-		args = append(args, q)
-	}
-	rows, err := s.DB.Query(query+" ORDER BY updated DESC,rowid DESC LIMIT 100", args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := make([]Entry, 0, 100)
-	for rows.Next() {
-		var e Entry
-		if err = rows.Scan(&e.ID, &e.Category, &e.Text, &e.State, &e.Version, &e.Updated, &e.Run, &e.LocalOnly); err != nil {
-			return nil, err
-		}
-		out = append(out, e)
-	}
-	return out, rows.Err()
+	return s.Browse(owner, q, "", 0)
 }
 
 // Recall is safe for external or unknown destinations. Confirming or editing
@@ -311,6 +322,10 @@ func Recall(db *sql.DB, owner, query string) ([]string, error) {
 func RecallLocal(db *sql.DB, owner, query string) ([]string, error) {
 	return recall(db, owner, query, true)
 }
+
+const eligibleSQL = `m.state='confirmed' AND m.archived=0 AND m.tentative=0
+    AND (m.expires=0 OR m.expires>unixepoch('subsec')*1000)
+    AND ((m.local_only=0 AND m.private=0) OR ?3) AND NOT (` + activeClaim + `)`
 
 func recall(db *sql.DB, owner, query string, local bool) ([]string, error) {
 	query = strings.TrimSpace(query)
@@ -327,18 +342,29 @@ func recall(db *sql.DB, owner, query string, local bool) ([]string, error) {
 			return out, nil
 		}
 		tokens = []string{word}
-		rows, err = db.Query(`SELECT body FROM memories
-		    WHERE owner=? AND state='confirmed' AND (local_only=0 OR ?) AND instr(body,?)>0
-		    ORDER BY updated DESC,rowid DESC LIMIT 4`, owner, local, word)
+		rows, err = db.Query(`SELECT m.body FROM memories m WHERE m.owner=?1 AND `+eligibleSQL+`
+            AND instr(m.body,?2)>0 ORDER BY m.priority DESC,m.updated DESC,m.rowid DESC LIMIT 4`, owner, word, local)
 	} else {
 		keys, _ := json.Marshal(tokens)
+		if len(tokens) <= 16 {
+			complete, e := fullMatches(db, owner, string(keys), local)
+			if e != nil {
+				return nil, e
+			}
+			if len(complete) == 4 {
+				for _, text := range complete {
+					out = append(out, excerpt(text, query, tokens))
+				}
+				return out, nil
+			}
+		}
 		rows, err = db.Query(`WITH hits AS (
           SELECT id,count(*) AS score FROM memory_terms
           WHERE owner=?1 AND term IN (SELECT value FROM json_each(?2)) GROUP BY id
         )
         SELECT m.body FROM hits CROSS JOIN memories m ON m.id=hits.id
-        WHERE m.owner=?1 AND m.state='confirmed' AND (m.local_only=0 OR ?3)
-        ORDER BY hits.score DESC,m.updated DESC,m.rowid DESC LIMIT 4`, owner, string(keys), local)
+        WHERE m.owner=?1 AND `+eligibleSQL+`
+        ORDER BY hits.score DESC,m.priority DESC,m.updated DESC,m.rowid DESC LIMIT 4`, owner, string(keys), local)
 	}
 	if err != nil {
 		return nil, err

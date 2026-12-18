@@ -80,6 +80,13 @@ struct MemoryEntry: Codable, Identifiable, Sendable {
     let version: Int
     let run_id: String?
     var local_only: Bool? = nil
+    var profile: MemoryProfile? = nil
+    var locked: Bool? = nil
+    var archived: Bool? = nil
+    var claim_key: String? = nil
+    var claim_value: String? = nil
+    var contested: Bool? = nil
+    var duplicate: Bool? = nil
     var confirmed: Bool { state == "confirmed" }
 }
 
@@ -91,7 +98,11 @@ struct DreamSource: Decodable, Identifiable, Sendable {
     }
 }
 
-private struct FactEdit: Encodable, Sendable { let text: String; let version: Int }
+private struct FactEdit: Encodable, Sendable {
+    let text: String
+    let version: Int
+    let profile: MemoryProfile
+}
 private struct DreamNote: Encodable, Sendable { let request_id, category, text: String }
 
 struct MemoryView: View {
@@ -126,7 +137,7 @@ private struct OfflineMemories: View {
                     model.keepMemory(nil, generation: model.connectionGeneration)
                 }
             }
-            ForEach(entries.filter { query.isEmpty || $0.text.localizedCaseInsensitiveContains(query) }) { item in
+            ForEach(entries.filter { $0.offlineAllowed && (query.isEmpty || $0.text.localizedCaseInsensitiveContains(query)) }) { item in
                 VStack(alignment: .leading, spacing: 6) {
                     Text(item.text).textSelection(.enabled)
                     if item.local_only == true { LocalMemoryLabel() }
@@ -170,6 +181,11 @@ private struct MemoryLibrary: View {
             }
             Section {
                 Button { add = true } label: { Label("记住一件事或安排整理", systemImage: "plus.circle.fill") }
+                NavigationLink {
+                    MemorySearchLibrary(api: api, generation: generation)
+                } label: {
+                    Label("全部记忆、冲突与归档", systemImage: "rectangle.stack.badge.magnifyingglass")
+                }
                 if entries.isEmpty && sources.isEmpty && !busy && issue == nil {
                     Text("可以直接保存偏好，也可以把笔记、反馈和问题放入 Dreaming 队列。")
                         .foregroundStyle(.secondary)
@@ -181,7 +197,8 @@ private struct MemoryLibrary: View {
                 get: { model.offlineMemory != nil },
                 set: { model.keepMemory($0 ? entries : nil, generation: generation) }))
             group("待确认", visible.filter { !$0.confirmed })
-            group("已记住", visible.filter { $0.confirmed })
+            group("已记住", visible.filter { $0.available }.sorted { ($0.profile?.pinned ?? false) && !($1.profile?.pinned ?? false) })
+            group("暂停使用", visible.filter { $0.confirmed && !$0.available })
             if !sources.isEmpty && query.isEmpty {
                 Section("整理队列") {
                     ForEach(sources) { source in
@@ -228,6 +245,9 @@ private struct MemoryLibrary: View {
                         VStack(alignment: .leading, spacing: 6) {
                             Text(entry.text).lineLimit(4).foregroundStyle(.primary)
                             if entry.local_only == true { LocalMemoryLabel() }
+                            if !entry.badges.isEmpty {
+                                Text(entry.badges.joined(separator: " · ")).foregroundStyle(entry.contested == true ? Color.orange : .secondary).font(.caption)
+                            }
                             Text((entry.run_id == nil ? "手动保存" : AnalysisPolicy.names[entry.category] ?? entry.category)
                                 + " · " + String(entry.updated_at.prefix(10)))
                                 .font(.caption).foregroundStyle(.secondary)
@@ -265,6 +285,24 @@ private struct MemoryLibrary: View {
     }
 }
 
+private struct MemorySearchLibrary: View {
+    let api: any CompanionTransport
+    let generation: Int
+    @EnvironmentObject private var model: AssistantModel
+    @State private var chosen: MemoryEntry?
+    @State private var refreshID = UUID()
+
+    var body: some View {
+        MemoryBrowser(api: api) { chosen = $0 }
+            .id(refreshID)
+            .sheet(item: $chosen, onDismiss: { refreshID = UUID() }) { item in
+                MemoryEditor(api: api, entry: item) {
+                    if model.offlineMemory != nil { model.keepMemory([], generation: generation) }
+                }
+            }
+    }
+}
+
 private struct MemoryEditor: View {
     let api: any CompanionTransport
     let entry: MemoryEntry?
@@ -272,6 +310,7 @@ private struct MemoryEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var text: String
     @State private var mode = "save"
+    @State private var profile: MemoryProfile
     @State private var requestID = UUID().uuidString
     @State private var busy = false
     @State private var issue: String?
@@ -283,6 +322,7 @@ private struct MemoryEditor: View {
         self.api = api
         self.entry = entry
         _text = State(initialValue: entry?.text ?? "")
+        _profile = State(initialValue: entry?.profile ?? MemoryProfile())
     }
 
     var body: some View {
@@ -297,13 +337,19 @@ private struct MemoryEditor: View {
                     }
                 }
                 Section {
-                    TextField("输入偏好、笔记或问题", text: $text, axis: .vertical).lineLimit(5...15)
+                    TextField("输入偏好、笔记或问题", text: $text, axis: .vertical).lineLimit(5...15).disabled(entry?.locked == true)
                 } footer: {
                     if entry?.local_only == true {
                         Text("这条记忆来自电脑资料库。确认或修改后，仍然只有本地模型可以使用。")
                     } else {
                         Text(mode == "save" ? "保存后成为可检索的已确认记忆。请勿填写密码或密钥。" : "加入队列后按设置中的模型执行。如果选用 DeepSeek，排队内容会发送到云端。")
                     }
+                }
+                if let entry, entry.profile != nil {
+                    MemoryManagement(api: api, entry: entry, invalidate: willChange) { dismiss() }
+                }
+                if mode == "save" && entry?.locked != true {
+                    MemoryProfileFields(profile: $profile, localOnly: entry?.local_only == true)
                 }
                 if !sources.isEmpty {
                     Section("草稿来源") {
@@ -319,7 +365,7 @@ private struct MemoryEditor: View {
                     Text("内容过长，请缩短到 8,000 字节以内。").foregroundStyle(.red)
                 }
                 if let issue { Text(issue).foregroundStyle(.red) }
-                if entry != nil {
+                if entry != nil && entry?.locked != true {
                     Button("删除这条记录", role: .destructive) { delete = true }
                 }
             }
@@ -328,8 +374,11 @@ private struct MemoryEditor: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(mode == "save" ? "确认保存" : "加入队列") { Task { await submit(false) } }
-                        .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || text.utf8.count > 8000)
+                    if entry?.locked != true {
+                        Button(mode == "save" ? "确认保存" : "加入队列") { Task { await submit(false) } }
+                            .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+                                      text.utf8.count > 8000 || (mode == "save" && !profile.valid))
+                    }
                 }
             }
             .onChange(of: text) { _, _ in requestID = UUID().uuidString }
@@ -359,10 +408,10 @@ private struct MemoryEditor: View {
                 if removing {
                     _ = try await api.post(path + "/commands", body: ["action": "delete"], as: Acceptance.self)
                 } else {
-                    _ = try await api.put(path, body: FactEdit(text: text, version: entry.version), as: MemoryEntry.self)
+                    _ = try await api.put(path, body: FactEdit(text: text, version: entry.version, profile: profile), as: MemoryEntry.self)
                 }
             } else if mode == "save" {
-                _ = try await api.post("v2/memories", body: FactEdit(text: text, version: 0), as: MemoryEntry.self)
+                _ = try await api.post("v2/memories", body: FactEdit(text: text, version: 0, profile: profile), as: MemoryEntry.self)
             } else {
                 let note = DreamNote(request_id: requestID, category: mode, text: text)
                 _ = try await api.post("v2/dreams/sources", body: note, as: DreamSource.self)

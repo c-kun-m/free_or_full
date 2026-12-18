@@ -3,6 +3,7 @@ package gateway
 import (
 	"errors"
 	"net/http"
+	"strconv"
 
 	"phoneassistant/internal/harness"
 	"phoneassistant/internal/memory"
@@ -13,6 +14,8 @@ func memoryError(err error) error {
 	switch {
 	case errors.Is(err, memory.Invalid):
 		return &harness.Fault{Code: 400, Message: "请检查输入长度、类别和内容，勿加入密钥或凭证"}
+	case errors.Is(err, memory.Locked):
+		return &harness.Fault{Code: 409, Message: "这条记忆已锁定，请先解锁再更改。"}
 	case errors.Is(err, memory.Conflict):
 		return &harness.Fault{Code: 409, Message: "记录已变化，请刷新后重试"}
 	default:
@@ -22,8 +25,45 @@ func memoryError(err error) error {
 
 func (a *API) registerMemory(d *scheduler.Scheduler) {
 	a.route("GET /v2/memories", func(w http.ResponseWriter, r *http.Request, owner string) error {
-		items, err := d.Memory.List(owner, r.URL.Query().Get("q"))
+		values := r.URL.Query()
+		start := 0
+		if raw := values.Get("offset"); raw != "" {
+			n, err := strconv.Atoi(raw)
+			if err != nil {
+				return harness.ErrInvalid
+			}
+			start = n
+		}
+		items, err := d.Memory.Browse(owner, values.Get("q"), values.Get("filter"), start)
 		return reply(w, 200, items, memoryError(err))
+	})
+	a.route("POST /v2/memories/search", func(w http.ResponseWriter, r *http.Request, owner string) error {
+		var q struct {
+			Q      string `json:"q"`
+			Filter string `json:"filter"`
+			Offset int    `json:"offset"`
+		}
+		if !decode(r, &q) {
+			return harness.ErrInvalid
+		}
+		items, err := d.Memory.Browse(owner, q.Q, q.Filter, q.Offset)
+		return reply(w, 200, items, memoryError(err))
+	})
+	a.route("GET /v2/memories/{id}", func(w http.ResponseWriter, r *http.Request, owner string) error {
+		item, err := d.Memory.Get(owner, r.PathValue("id"))
+		return reply(w, 200, item, memoryError(err))
+	})
+	a.route("GET /v2/memories/{id}/related", func(w http.ResponseWriter, r *http.Request, owner string) error {
+		items, err := d.Memory.Related(owner, r.PathValue("id"))
+		return reply(w, 200, items, memoryError(err))
+	})
+	a.route("POST /v2/memories/{id}/manage", func(w http.ResponseWriter, r *http.Request, owner string) error {
+		var cmd memory.Manage
+		if !decode(r, &cmd) {
+			return harness.ErrInvalid
+		}
+		item, err := d.Memory.Manage(owner, r.PathValue("id"), cmd)
+		return reply(w, 200, item, memoryError(err))
 	})
 	for _, path := range []string{"POST /v2/memories", "PUT /v2/memories/{id}"} {
 		a.route(path, func(w http.ResponseWriter, r *http.Request, owner string) error {

@@ -224,7 +224,44 @@ final class CompanionLoopbackTests: XCTestCase {
         let remaining = try await service.list()
         XCTAssertTrue(remaining.isEmpty)
         print("iOS loopback verified manual and background goals")
+        try await verifyConflicts(api)
         await api.close()
+    }
+
+    private func verifyConflicts(_ api: any CompanionTransport) async throws {
+        struct Create: Encodable {
+            let text: String
+            var version = 0
+            var profile: MemoryProfile
+        }
+        struct Resolve: Encodable {
+            var action = "choose"
+            let version: Int
+            let other: String
+            let other_version: Int
+        }
+        struct Related: Decodable { let reason: String; let entry: MemoryEntry }
+        var p = MemoryProfile()
+        p.kind = "preference"
+        p.tags = ["早餐", "早餐", "饮料"]
+        let old = try await api.post("v2/memories", body: Create(text: "我喜欢牛奶", profile: p), as: MemoryEntry.self)
+        XCTAssertEqual(old.profile?.tags.count, 2)
+        p.private = true
+        let new = try await api.post("v2/memories", body: Create(text: "我不喜欢牛奶", profile: p), as: MemoryEntry.self)
+        XCTAssertEqual(new.contested, true)
+        let found = try await api.post("v2/memories/search", body: MemorySearch(q: "早餐", filter: "review", offset: 0), as: [MemoryEntry].self)
+        XCTAssertEqual(found.count, 2)
+        XCTAssertTrue(found.allSatisfy { !$0.available })
+        let rel = try await api.get("v2/memories/" + new.id + "/related", as: [Related].self)
+        XCTAssertEqual(rel.first?.entry.id, old.id)
+        XCTAssertEqual(rel.first?.reason, "conflict")
+        let chosen = try await api.post("v2/memories/" + new.id + "/manage",
+            body: Resolve(version: new.version, other: old.id, other_version: old.version), as: MemoryEntry.self)
+        XCTAssertTrue(chosen.available)
+        XCTAssertFalse(chosen.offlineAllowed)
+        let past = try await api.get("v2/memories/" + old.id, as: MemoryEntry.self)
+        XCTAssertTrue(past.archived == true)
+        print("iOS loopback verified conflict review, privacy and supersession")
     }
 
     private func sampleChatLatency(_ api: any CompanionTransport) async throws {

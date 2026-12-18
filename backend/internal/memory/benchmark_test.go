@@ -13,7 +13,7 @@ import (
 
 // Stable synthetic IDs avoid a physically sorted index by accident. Use one
 // seed transaction so fixture creation never measures 10,000 fsyncs.
-func benchmarkStore(b *testing.B) *Store {
+func benchmarkStore(b *testing.B, size int) *Store {
 	b.Helper()
 	db, err := storage.Open(filepath.Join(b.TempDir(), "memory.sqlite"))
 	if err != nil {
@@ -32,7 +32,7 @@ func benchmarkStore(b *testing.B) *Store {
 	if _, err = tx.Exec("INSERT INTO devices(id,name,digest) VALUES('phone','phone',x'01'),('other','other',x'02')"); err != nil {
 		b.Fatal(err)
 	}
-	for i := range 10000 {
+	for i := range size {
 		sum := sha256.Sum256([]byte(fmt.Sprint(i)))
 		device, body := "other", "晚上散步，喜欢燕麦咖啡"
 		if i%5 == 0 {
@@ -62,7 +62,15 @@ var benchmarkClock = func() func() float64 {
 }
 
 func BenchmarkMemory(b *testing.B) {
-	m := benchmarkStore(b)
+	runMemoryBench(b, 10000)
+}
+
+func BenchmarkLargeArchive(b *testing.B) {
+	runMemoryBench(b, 100000)
+}
+
+func runMemoryBench(b *testing.B, size int) {
+	m := benchmarkStore(b, size)
 	for _, tc := range []struct {
 		name, query string
 		list        bool
@@ -72,7 +80,7 @@ func BenchmarkMemory(b *testing.B) {
 		{"CommonHan", "喜欢燕麦咖啡", false, 4},
 		{"OtherOwnerOnly", "晚上散步", false, 0},
 		{"Recent", "", true, 100},
-		{"Substring", "西湖龙井", true, 40},
+		{"Substring", "西湖龙井", true, min(size/250, 100)},
 	} {
 		b.Run(tc.name, func(b *testing.B) {
 			b.ReportAllocs()

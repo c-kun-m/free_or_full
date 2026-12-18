@@ -10,7 +10,7 @@ import (
 // Use full-length device IDs to reflect the space cost of the partition key.
 func BenchmarkIndexUpgrade(b *testing.B) {
 	b.StopTimer()
-	m := benchmarkStore(b)
+	m := benchmarkStore(b, 10000)
 	db := m.DB
 	if _, err := db.Exec(`
         INSERT INTO devices(id,name,digest)
