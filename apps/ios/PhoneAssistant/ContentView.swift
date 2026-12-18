@@ -9,6 +9,8 @@ struct ContentView: View {
     @StateObject private var agenda = AgendaModel()
     @AppStorage("pa.readReplies") private var readReplies = false
     @AppStorage("pa.bargeWhileReading") private var bargeWhileReading = false
+    @AppStorage("pa.deviceOnlyVoice") private var deviceOnlyVoice = true
+    @AppStorage("pa.wakeLocalQueries") private var wakeLocalQueries = false
     @State private var tab = 0
     @State private var dictationPrefix = ""
     @State private var showPairing = false
@@ -87,6 +89,21 @@ struct ContentView: View {
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
+                        Section {
+                            Button("听一次「小管家」", systemImage: "waveform.badge.mic") {
+                                Task {
+                                    guard canArm else { return }
+                                    hush()
+                                    await voice.start(wakeWord: true)
+                                }
+                            }
+                            .disabled(!canArm)
+                            .accessibilityIdentifier("listenOnce")
+                            Toggle("唤醒后直接查本机支出和行程", isOn: $wakeLocalQueries)
+                            Text("输入框为空时可开启，前台听一次，最长 45 秒。说「小管家，今天花了多少钱」。其他内容仅填入输入框。")
+                        }
+                        Toggle("普通听写仅用本机识别", isOn: $deviceOnlyVoice)
+                        Text("关闭后如本机无法识别，普通听写可能使用 Apple 的语音服务。唤醒和插话始终只用本机识别。")
                         Toggle("自动朗读新回答", isOn: $readReplies)
                             .accessibilityIdentifier("autoRead")
                         Toggle("朗读时允许语音插话", isOn: $bargeWhileReading)
@@ -174,6 +191,12 @@ struct ContentView: View {
                 model.draft = dictationPrefix + (dictationPrefix.isEmpty ? "" : " ") + capture.text
             }
         }
+        .onChange(of: voice.wakeReady) { _, capture in
+            guard let capture, canArm else { return }
+            if let query = WakeWindow.query(capture.text, enabled: wakeLocalQueries) {
+                Task { if canArm { await day.command(query, original: capture.text) } }
+            } else { model.draft = capture.text }
+        }
         .onChange(of: voice.bargeCount) { _, _ in
             if delegated != nil { delegated = nil }
             else { interrupt() }
@@ -199,8 +222,13 @@ struct ContentView: View {
         } message: { Text(model.error ?? "") }
     }
 
+    private var canArm: Bool {
+        scenePhase == .active && tab == 0 && !showPairing && delegated == nil && !model.sending &&
+        model.pending == nil && model.draft.isEmpty && !model.isPairing && !voice.isStarting && !voice.isRecording &&
+        !voice.isSpeaking && !model.visibleChats.contains(where: { $0.isRunning })
+    }
     private var canRead: Bool {
-        scenePhase == .active && tab == 0 && !showPairing && delegated == nil && (!voice.isRecording || voice.monitoring)
+        scenePhase == .active && tab == 0 && !showPairing && delegated == nil && !voice.wakeArmed && (!voice.isRecording || voice.monitoring)
     }
     private func hush() { model.silence(); voice.stop() }
     private func read(_ text: String) {
@@ -307,11 +335,11 @@ struct ContentView: View {
             }
             HStack(alignment: .bottom) {
                 Button {
-                    if (voice.isRecording || voice.isStarting) && !voice.monitoring { voice.stopRecording() }
+                    if (voice.isRecording || voice.isStarting) && !voice.monitoring { voice.finishInputManually() }
                     else {
                         hush()
                         interrupt()
-                        Task { if scenePhase == .active && tab == 0 { await voice.start() } }
+                        Task { if scenePhase == .active && tab == 0 { await voice.start(localOnly: deviceOnlyVoice) } }
                     }
                 } label: {
                     Image(systemName: (voice.isRecording || voice.isStarting) && !voice.monitoring ? "stop.circle.fill" : "mic.fill")
@@ -328,7 +356,10 @@ struct ContentView: View {
                     .accessibilityIdentifier("sendMessage")
                     .disabled(!hasInput || (voice.isRecording || voice.isStarting) && !voice.monitoring)
             }
-            if voice.monitoring {
+            if voice.wakeArmed {
+                let display = voice.wakePreview.map { $0.isEmpty ? "已唤醒，请说出问题" : $0 } ?? "等待「小管家」 · 前台最多 45 秒"
+                Label(display, systemImage: "waveform").lineLimit(2).font(.caption).foregroundStyle(.orange)
+            } else if voice.monitoring {
                 Label("正在听取插话 · 说「停一下」或直接提问", systemImage: "waveform")
                     .font(.caption).foregroundStyle(.orange)
             } else if voice.isRecording {

@@ -38,6 +38,11 @@ private final class RecognitionSink: @unchecked Sendable {
 @MainActor
 final class VoiceController: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     @Published private(set) var captured: CapturedWords?
+    @Published private(set) var wakeReady: CapturedWords?
+    @Published private(set) var wakeArmed = false
+    @Published private(set) var wakePreview: String?
+    private var wake = WakeWindow()
+    private var silence: Task<Void, Never>?
     @Published private(set) var isRecording = false
     @Published private(set) var isStarting = false
     @Published private(set) var isSpeaking = false
@@ -94,12 +99,13 @@ final class VoiceController: NSObject, ObservableObject, AVSpeechSynthesizerDele
         }
     }
 
-    func start() async {
+    func start(wakeWord: Bool = false, localOnly: Bool = true) async {
         stop()
         resetPlaybackOptions()
-        await listen(overPlayback: false)
+        wakeArmed = wakeWord
+        await listen(overPlayback: false, localOnly: localOnly || wakeWord)
     }
-    private func listen(overPlayback: Bool) async {
+    private func listen(overPlayback: Bool, localOnly: Bool = true) async {
         let expected = generation
         isStarting = true
         let microphone = await AVAudioApplication.requestRecordPermission()
@@ -113,7 +119,7 @@ final class VoiceController: NSObject, ObservableObject, AVSpeechSynthesizerDele
         guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "zh-CN")), recognizer.isAvailable else {
             failedCapture("语音识别暂不可用。"); return
         }
-        guard !overPlayback || recognizer.supportsOnDeviceRecognition else {
+        guard !localOnly || recognizer.supportsOnDeviceRecognition else {
             failedCapture("本机暂不支持中文离线识别。"); return
         }
         do {
@@ -127,7 +133,8 @@ final class VoiceController: NSObject, ObservableObject, AVSpeechSynthesizerDele
             usedAudio = true
             let request = SFSpeechAudioBufferRecognitionRequest()
             request.shouldReportPartialResults = true
-            request.requiresOnDeviceRecognition = overPlayback || recognizer.supportsOnDeviceRecognition
+            request.requiresOnDeviceRecognition = localOnly || recognizer.supportsOnDeviceRecognition
+            if wakeArmed { request.contextualStrings = ["小管家", "查账", "提醒我", "今天花了多少钱"] }
             let sink = RecognitionSink(request, detectSpeech: overPlayback)
             self.sink = sink
             let input = engine.inputNode
@@ -140,6 +147,12 @@ final class VoiceController: NSObject, ObservableObject, AVSpeechSynthesizerDele
                 let failed = failure != nil
                 Task { @MainActor [weak self] in
                     guard let self, self.generation == expected else { return }
+                    if self.wakeArmed {
+                        if let text { self.updateWake(text, session: expected) }
+                        if failed { self.failedCapture("唤醒识别已停止。") }
+                        else if finished { self.finishWake(session: expected) }
+                        return
+                    }
                     if let text {
                         var words: String? = text
                         if overPlayback {
@@ -171,10 +184,34 @@ final class VoiceController: NSObject, ObservableObject, AVSpeechSynthesizerDele
             limit = Task { [weak self] in
                 try? await Task.sleep(until: deadline, clock: .continuous)
                 guard !Task.isCancelled, let self, self.generation == expected else { return }
+                if self.wakeArmed { self.finishWake(session: expected); return }
                 if self.monitoring { self.notice = "语音插话已到时，可点麦克风打断。" }
                 self.stopRecording()
             }
         } catch { failedCapture(error.localizedDescription) }
+    }
+    private func updateWake(_ text: String, session: Int) {
+        let candidate = wake.receive(text)
+        guard wakePreview != candidate else { return }
+        wakePreview = candidate
+        silence?.cancel()
+        guard let candidate, !candidate.isEmpty else { return }
+        silence = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(1700)) } catch { return }
+            guard !Task.isCancelled else { return }
+            self?.finishWake(session: session)
+        }
+    }
+    private func finishWake(session: Int) {
+        guard generation == session, wakeArmed else { return }
+        let text = wakePreview
+        stopRecording()
+        guard let text, !text.isEmpty else {
+            notice = "这次没有听到「小管家」和完整问题，麦克风已关闭。"
+            return
+        }
+        notice = "已结束本次唤醒，麦克风已关闭。"
+        wakeReady = CapturedWords(session: session, text: text)
     }
     private func failedCapture(_ message: String) {
         if monitoring {
@@ -189,10 +226,20 @@ final class VoiceController: NSObject, ObservableObject, AVSpeechSynthesizerDele
             usedAudio = false
         }
     }
+    func finishInputManually() {
+        if wakeArmed, let text = wakePreview, !text.isEmpty {
+            captured = CapturedWords(session: generation, text: text)
+        }
+        stopRecording()
+    }
     func stopRecording() {
         generation += 1
         isStarting = false
         limit?.cancel(); limit = nil
+        silence?.cancel(); silence = nil
+        wakeArmed = false
+        wakePreview = nil
+        wake = WakeWindow()
         if hasTap || engine.isRunning {
             engine.stop()
             if hasTap { engine.inputNode.removeTap(onBus: 0); hasTap = false }
