@@ -361,6 +361,19 @@ type Limit string
 
 func (l Limit) Error() string { return string(l) }
 
+// WaitForQuota is true only for pre-dispatch denials. Never replay a
+// timeout, missing receipt, invalid price, or private-input rejection.
+func (l Limit) WaitForQuota() bool {
+	switch l {
+	case "daily", "weekly", "model", "category", "library_daily", "per_run",
+		"host_daily", "host_monthly", "cost_daily", "cost_monthly",
+		"usd_host_daily", "usd_host_monthly", "usd_cost_daily", "usd_cost_monthly",
+		"web_daily", "codex_daily", "host_web_daily", "host_codex_daily":
+		return true
+	}
+	return false
+}
+
 // Reserve serializes the last-slot decision with insertion. A restart never
 // silently refunds an attempt whose outcome is unknown.
 func (l *Ledger) Reserve(r Request) (time.Duration, error) {
@@ -380,7 +393,7 @@ func (l *Ledger) Reserve(r Request) (time.Duration, error) {
 	tool := external(r.Model)
 	// A research step invokes exactly one destination. A web or Codex
 	// operation consumes the research lane and its own tool quota, without
-	// inventing a background model call or a DeepSeek charge.
+	// inventing a background model call or charge.
 	if !ok || r.Version != p.Version || tool == "" && route.Model != r.Model ||
 		tool != "" && (r.Lane != "research" || r.Library || r.Model != p.Target(tool)) {
 		return 0, Conflict

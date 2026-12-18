@@ -190,11 +190,7 @@ func goalFailure(err error) (string, bool) {
 	var limit budget.Limit
 	switch {
 	case errors.As(err, &limit):
-		switch limit {
-		case "daily", "weekly", "model", "category", "library_daily", "host_daily", "host_monthly", "cost_daily", "cost_monthly", "per_run", "web_daily", "codex_daily", "host_web_daily", "host_codex_daily":
-			return string(limit), true
-		}
-		return string(limit), false
+		return string(limit), limit.WaitForQuota()
 	case errors.Is(err, context.Canceled), errors.Is(err, budget.Conflict):
 		return "interrupted", false
 	case errors.Is(err, context.DeadlineExceeded):

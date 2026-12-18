@@ -144,7 +144,7 @@ func insert(tx *sql.Tx, owner string, in Input, source string, at time.Time) (Go
 	if blocked {
 		return Goal{}, Conflict
 	}
-	if err = available(tx, owner, g); err != nil {
+	if err = available(tx, owner, g, at); err != nil {
 		return Goal{}, err
 	}
 	if source != "" {
@@ -168,10 +168,10 @@ func insert(tx *sql.Tx, owner string, in Input, source string, at time.Time) (Go
 	return g, err
 }
 
-func available(tx *sql.Tx, owner string, g Goal) error {
+func available(tx *sql.Tx, owner string, g Goal, at time.Time) error {
 	var taken bool
-	err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM goals WHERE owner=? AND topic=? AND id!=? AND state NOT IN ('cancelled','done'))`,
-		owner, strings.ToLower(g.Title), g.ID).Scan(&taken)
+	err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM goals WHERE owner=? AND topic=? AND id!=? AND expires>? AND state NOT IN ('cancelled','done'))`,
+		owner, strings.ToLower(g.Title), g.ID, at.UnixMilli()).Scan(&taken)
 	if err != nil {
 		return err
 	}
@@ -193,12 +193,12 @@ func (s *Store) Mutate(owner, id string, at time.Time, change func(*Goal) error)
 	if err != nil {
 		return Goal{}, err
 	}
-	title := g.Title
+	title, expires := g.Title, g.Expires
 	if err = change(&g); err != nil {
 		return Goal{}, err
 	}
-	if g.Title != title {
-		if err = available(tx, owner, g); err != nil {
+	if g.Title != title || g.Expires != expires {
+		if err = available(tx, owner, g, at); err != nil {
 			return Goal{}, err
 		}
 	}
@@ -259,6 +259,7 @@ func (s *Store) Owners(at time.Time) ([]string, error) {
 
 func (s *Store) Due(owner, window string, at time.Time) (Goal, error) {
 	return scan(s.db.QueryRow(`SELECT body FROM goals WHERE owner=? AND automatic=1 AND state='ready' AND expires>? AND window<?
+        AND EXISTS (SELECT 1 FROM devices WHERE id=goals.owner AND revoked=0)
         ORDER BY priority DESC,updated ASC,rowid ASC LIMIT 1`, owner, at.UnixMilli(), window))
 }
 

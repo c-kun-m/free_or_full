@@ -190,9 +190,7 @@ func (d *Scheduler) finish(owner string, r Result, p budget.Policy, sources []me
 				}
 				state = "processed"
 			}
-		} else if r.Status == "blocked" && (r.Reason == "daily" || r.Reason == "weekly" || r.Reason == "model" ||
-			r.Reason == "category" || r.Reason == "library_daily" || r.Reason == "cost_daily" ||
-			r.Reason == "cost_monthly" || r.Reason == "host_daily" || r.Reason == "host_monthly") {
+		} else if r.Status == "blocked" && budget.Limit(r.Reason).WaitForQuota() {
 			state = "queued"
 		}
 		if err = memory.Finish(tx, owner, r.ID, state); err != nil {
