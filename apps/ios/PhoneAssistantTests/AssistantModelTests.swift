@@ -7,6 +7,13 @@ private actor TestTransport: CompanionTransport {
     func liveModels() {
         info = #"{"assistant":{"configured":true,"demo":false,"memory":true,"chat_models":["openai/test","ollama/local"]}}"#
     }
+    private var stopIDs: [String] = []
+    private var simulateStopFailure = false
+    func enableEarlyStop(fail: Bool = false) {
+        info = #"{"assistant":{"configured":true,"stop_by_request":true}}"#
+        simulateStopFailure = fail
+    }
+    func stops() -> [String] { stopIDs }
     func requestModels() -> [String?] { requests.map(\.model_id) }
     var nextError: ClientError?
     var snapshot = #"{"tasks":[],"chats":[],"cursor":0}"#
@@ -29,6 +36,14 @@ private actor TestTransport: CompanionTransport {
         if path == "v1/pairings/claim" {
             if let error = nextError { nextError = nil; throw error }
             return try JSONDecoder().decode(T.self, from: Data(#"{"device_id":"phone","token":"credential"}"#.utf8))
+        }
+        if path == "v2/chat-stops" {
+            let input = try JSONDecoder().decode([String: String].self, from: JSONEncoder().encode(body))
+            let id = input["request_id"] ?? ""
+            stopIDs.append(id)
+            if simulateStopFailure { throw ClientError.message("Stop timed out") }
+            let data = try JSONSerialization.data(withJSONObject: ["accepted": true, "request_id": id])
+            return try JSONDecoder().decode(T.self, from: data)
         }
         let command = try JSONDecoder().decode(ChatCommand.self, from: JSONEncoder().encode(body))
         requests.append(command)
@@ -268,6 +283,68 @@ final class AssistantModelTests: XCTestCase {
         await send.value
         XCTAssertNil(model.conversation)
         XCTAssertEqual(model.chats.count, 1)
+    }
+    func testStopBeforeAcceptanceNeverRestartsOrStealsNewDraft() async throws {
+        let transport = TestTransport()
+        await transport.enableEarlyStop()
+        let (model, file) = try await makeModel(transport)
+        await transport.holdNext()
+        model.draft = "被打断的请求"
+        let first = Task { await model.send(narrate: true) }
+        for _ in 0..<100 where await transport.requestIDs().isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        let id = try XCTUnwrap(model.pending?.request_id)
+        model.draft = "我的下一句"
+        await model.interruptReply()
+        let stops = await transport.stops()
+        XCTAssertEqual(stops, [id])
+        XCTAssertNil(model.pending)
+        XCTAssertFalse(model.sending)
+        XCTAssertEqual(model.draft, "我的下一句")
+        await model.send(narrate: true)
+        await transport.release()
+        await first.value
+        XCTAssertEqual(model.chats.map(\.prompt), ["我的下一句"])
+        XCTAssertEqual(model.narration?.text, "回答")
+        XCTAssertNotEqual(model.narration?.id, id)
+        XCTAssertNil(model.error)
+        model.pause()
+        XCTAssertNil(model.narration)
+        let (restored, _) = try await makeModel(transport, cache: file)
+        XCTAssertNil(restored.narration)
+    }
+    func testLostResponseAndStopAreRetriedAsStopOnly() async throws {
+        let transport = TestTransport()
+        await transport.enableEarlyStop(fail: true)
+        let (model, file) = try await makeModel(transport)
+        await transport.setError(.message("Timeout"))
+        model.draft = "超时消息"
+        await model.send(narrate: true)
+        let id = try XCTUnwrap(model.pending?.request_id)
+        await model.interruptReply()
+        XCTAssertTrue(model.pendingStop)
+        await model.retryPending()
+        model.pause()
+        XCTAssertEqual(LocalSnapshot.load(from: file)?.pendingStop, true)
+        await transport.enableEarlyStop()
+        let (restored, _) = try await makeModel(transport, cache: file)
+        XCTAssertNil(restored.pending)
+        XCTAssertFalse(restored.pendingStop)
+        let stops = await transport.stops()
+        let submissions = await transport.requestIDs()
+        XCTAssertEqual(stops, [id, id])
+        XCTAssertEqual(submissions, [id])
+    }
+    func testSwitchingConversationCancelsNarration() async throws {
+        let transport = TestTransport()
+        let (model, _) = try await makeModel(transport)
+        model.draft = "新回复"
+        await model.send(narrate: true)
+        XCTAssertEqual(model.narration?.text, "回答")
+        let old = model.conversation
+        model.selectConversation(nil)
+        XCTAssertNil(model.narration)
+        model.selectConversation(old)
+        XCTAssertNil(model.narration)
     }
     func testConnectionValidationRejectsInvalidAddressAndPin() throws {
         XCTAssertThrowsError(try CompanionAPI(config: ConnectionConfig(address: "http://localhost", fingerprint: config.fingerprint, token: "")))

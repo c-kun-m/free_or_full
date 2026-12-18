@@ -55,7 +55,7 @@ func New(ctx context.Context, db *storage.Store, rt *harness.Runtime) (*API, str
 		if rt.Demo() {
 			name = "Go · 模拟环境"
 		}
-		send(w, 200, map[string]any{"protocol_version": 1, "project_name": name, "assistant": map[string]any{"configured": true, "framework": "native", "demo": rt.Demo(), "chat_models": rt.ChatModels(), "memory": true}})
+		send(w, 200, map[string]any{"protocol_version": 1, "project_name": name, "assistant": map[string]any{"configured": true, "framework": "native", "demo": rt.Demo(), "chat_models": rt.ChatModels(), "memory": true, "stop_by_request": true}})
 		return nil
 	})
 	for _, path := range []string{"GET /v1/snapshot", "GET /v1/tasks"} {
@@ -83,6 +83,16 @@ func New(ctx context.Context, db *storage.Store, rt *harness.Runtime) (*API, str
 			return reply(w, 200, rec, err)
 		})
 	}
+	a.route("POST /v2/chat-stops", func(w http.ResponseWriter, r *http.Request, owner string) error {
+		var in struct {
+			Request string `json:"request_id"`
+		}
+		if !decode(r, &in) {
+			return harness.ErrInvalid
+		}
+		rec, err := rt.StopChat(owner, in.Request)
+		return reply(w, 200, map[string]any{"accepted": true, "request_id": in.Request, "chat": rec}, err)
+	})
 	a.route("POST /v1/tasks/{id}/approval", func(w http.ResponseWriter, r *http.Request, owner string) error {
 		var input struct {
 			Approval string `json:"approval_id"`
@@ -157,7 +167,7 @@ func (a *API) allow(r *http.Request, owner string) bool {
 		case "GET /v1/chats/{id}", "GET /v1/tasks/{id}":
 			// A streaming turn can commit every 80 ms, or 750 updates/minute.
 			key, limit = "updates:"+owner, 1200
-		case "POST /v1/chats/{id}/cancel", "POST /v1/tasks/{id}/cancel",
+		case "POST /v2/chat-stops", "POST /v1/chats/{id}/cancel", "POST /v1/tasks/{id}/cancel",
 			"POST /v2/background/pause", "POST /v2/runs/{id}/commands", "POST /v2/goals/{id}/commands":
 			key, limit = "stop:"+owner, 120
 		}

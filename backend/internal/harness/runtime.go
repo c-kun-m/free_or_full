@@ -100,6 +100,15 @@ func (rt *Runtime) Submit(owner, kind string, cmd storage.Command) (storage.Reco
 	if !errors.Is(err, sql.ErrNoRows) {
 		return empty, err
 	}
+	if kind == "chat" {
+		var stopped bool
+		if err := rt.db.DB.QueryRow("SELECT EXISTS(SELECT 1 FROM stopped_chats WHERE owner=? AND request=?)", owner, cmd.RequestID).Scan(&stopped); err != nil {
+			return empty, err
+		}
+		if stopped {
+			return empty, ErrConflict
+		}
+	}
 	if rt.stop {
 		return empty, ErrBusy
 	}
@@ -301,6 +310,27 @@ func (rt *Runtime) update(ref storage.Record, change func(*storage.Record)) erro
 	}
 	change(&current)
 	return rt.db.Save(&current, nil)
+}
+
+// StopChat serializes with Submit. If a stop outruns its POST (or the phone
+// lost the response), a durable device-scoped marker prevents delayed execution.
+// Only IDs for unseen requests need a marker. Accepted turns are idempotent.
+func (rt *Runtime) StopChat(owner, request string) (*storage.Record, error) {
+	if !requestID.MatchString(request) {
+		return nil, ErrInvalid
+	}
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	rec, _, err := rt.db.ByRequest(owner, "chat", request)
+	if errors.Is(err, sql.ErrNoRows) {
+		_, err = rt.db.DB.Exec("INSERT INTO stopped_chats(owner,request) VALUES(?,?) ON CONFLICT DO NOTHING", owner, request)
+		return nil, err
+	}
+	if err != nil {
+		return nil, err
+	}
+	turn, err := rt.cancelLocked(owner, "chat", rec.ID)
+	return &turn, err
 }
 
 func (rt *Runtime) Cancel(owner, kind, id string) (storage.Record, error) {

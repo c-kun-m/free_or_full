@@ -22,7 +22,19 @@ final class AssistantModel: ObservableObject {
     @Published private(set) var isConnected = false
     @Published private(set) var isPaired = false
     @Published private(set) var isPairing = false
-    @Published private(set) var sending = false
+    @Published private var sendingRequest: String?
+    var sending: Bool { sendingRequest != nil }
+    @Published private(set) var pendingStop = false
+    @Published private var narrationRequest: String?
+    private var supportsRequestStop = false
+    private var stopInFlight: String?
+    var narration: SpeechUpdate? {
+        guard let id = narrationRequest, let turn = chats.first(where: {
+            $0.request_id == id && $0.conversation_id == conversation
+        }) else { return nil }
+        return SpeechUpdate(id: id, status: turn.status, version: turn.version, text: turn.output)
+    }
+    func silence() { narrationRequest = nil }
     @Published private(set) var pending: ChatCommand?
     @Published private(set) var pendingError: String?
     private(set) var api: (any CompanionTransport)?
@@ -63,6 +75,7 @@ final class AssistantModel: ObservableObject {
         }
     }
     func selectConversation(_ id: String?) {
+        silence()
         selectionGeneration += 1
         nextContext = .regular
         conversation = id
@@ -72,7 +85,7 @@ final class AssistantModel: ObservableObject {
         if let snapshotURL {
             try LocalSnapshot(tasks: tasks, chats: chats, pending: pending, cursor: cursor,
                               draft: draft, pendingError: pendingError, pendingUncertain: pendingUncertain, chatModel: chatModel,
-                              offlineMemory: offlineMemory).save(to: snapshotURL)
+                              offlineMemory: offlineMemory, pendingStop: pendingStop).save(to: snapshotURL)
         }
     }
     func keepMemory(_ items: [MemoryEntry]?, generation: Int) {
@@ -133,6 +146,9 @@ final class AssistantModel: ObservableObject {
         pause()
         connectionGeneration += 1
         agentConfigured = false
+        sendingRequest = nil
+        supportsRequestStop = false
+        stopInFlight = nil
         chatModels = nil
         hasMemory = false
         isDemo = false
@@ -148,6 +164,7 @@ final class AssistantModel: ObservableObject {
         chats = cached?.chats ?? []
         selectConversation(chats.first?.conversation_id)
         pending = cached?.pending
+        pendingStop = pending != nil && cached?.pendingStop == true
         pendingError = cached?.pendingError
         pendingUncertain = cached?.pendingUncertain ?? (cached?.pending != nil && cached?.pendingError == nil)
         draft = cached?.draft ?? unpairedDraft
@@ -174,6 +191,7 @@ final class AssistantModel: ObservableObject {
         guard expected == epoch else { return }
         chatModels = info.assistant.chat_models
         isDemo = info.assistant.demo == true
+        supportsRequestStop = info.assistant.stop_by_request == true
         hasMemory = info.assistant.memory == true
         if hasMemory { syncMemory(api) }
         else {
@@ -193,6 +211,7 @@ final class AssistantModel: ObservableObject {
         isConnected = true
         connection = "已连接"
         connectionIssue = nil
+        if pendingStop { await stopPending() }
     }
     func resume() async {
         guard let api, eventLoop == nil else { return }
@@ -239,6 +258,7 @@ final class AssistantModel: ObservableObject {
                     // Do not let an old connection close a newly paired socket.
                     guard self.epoch == expected, !Task.isCancelled else { return }
                     self.socket?.cancel(with: .goingAway, reason: nil)
+                    self.silence()
                     self.isConnected = false
                     self.connectionIssue = error.localizedDescription
                     if (error as? ClientError)?.requiresPairing == true {
@@ -255,6 +275,7 @@ final class AssistantModel: ObservableObject {
     }
     func reconnect() async { pause(); await resume() }
     func pause() {
+        silence()
         cacheWrite?.cancel(); cacheWrite = nil
         try? persist()
         epoch += 1
@@ -275,9 +296,11 @@ final class AssistantModel: ObservableObject {
         tasks.sort { $0.created_at > $1.created_at }
         tasks = Array(tasks.prefix(100))
     }
-    func send() async {
+    func send(narrate: Bool = false) async {
         guard canSend else { return }
         let original = draft
+        silence()
+        pendingStop = false
         pending = ChatCommand(request_id: UUID().uuidString, prompt: original, conversation_id: conversation, model_id: chatModel,
             use_memory: hasMemory && nextContext == .recall ? true : nil,
             temporary: hasMemory && nextContext == .temporary ? true : nil)
@@ -289,30 +312,42 @@ final class AssistantModel: ObservableObject {
             self.error = "无法保存待发送请求，尚未提交：" + error.localizedDescription
             return
         }
+        if narrate { narrationRequest = pending?.request_id }
         nextContext = .regular
         await retryPending()
     }
     func retryPending() async {
-        guard !sending, !isPairing, pendingError == nil, let api, let command = pending else { return }
+        guard !sending, !isPairing, !pendingStop, pendingError == nil, let api, let command = pending else { return }
         let expected = connectionGeneration
         let selected = selectionGeneration
         let wasUncertain = pendingUncertain
-        sending = true
-        defer { sending = false }
+        sendingRequest = command.request_id
+        defer { if sendingRequest == command.request_id { sendingRequest = nil } }
         // Persist the in-flight ambiguity before transmission, including across process termination.
         do { pendingUncertain = true; try persist() }
         catch { pendingUncertain = wasUncertain; self.error = "无法保存发送状态，尚未重试：" + error.localizedDescription; return }
         do {
             let turn = try await api.post("v1/chats", body: command, as: ChatTurnRecord.self)
-            guard expected == connectionGeneration else { return }
-            pending = nil; pendingError = nil; pendingUncertain = false
+            guard expected == connectionGeneration, pending?.request_id == command.request_id else { return }
+            guard turn.request_id == command.request_id else { throw ClientError.message("电脑回执与当前消息不符。") }
+            let shouldStop = pendingStop
+            clearPending()
             if selectionGeneration == selected { conversation = turn.conversation_id }
             merge(turn)
-            try persist()
+            if shouldStop && turn.isRunning {
+                await cancelTurn(turn, using: api, generation: expected)
+            }
+            if expected == connectionGeneration {
+                do { try persist() } catch { self.error = "无法保存本地聊天记录。" }
+            }
             // The acceptance already contains the authoritative record. Events deliver later changes.
         } catch {
             guard expected == connectionGeneration else { return }
+            guard pending?.request_id == command.request_id else { return }
+            silence()
+            if pendingStop && supportsRequestStop { await stopPending(); return }
             if (error as? ClientError)?.rejectedSubmission == true && !wasUncertain {
+                pendingStop = false
                 pendingError = error.localizedDescription
                 pendingUncertain = false
                 try? persist()
@@ -331,17 +366,70 @@ final class AssistantModel: ObservableObject {
             self.error = "无法保存草稿，请重试。"
         }
     }
+    private func clearPending() {
+        pending = nil
+        pendingError = nil
+        pendingStop = false
+        pendingUncertain = false
+        sendingRequest = nil
+    }
+    private func cancelTurn(_ turn: ChatTurnRecord, using transport: any CompanionTransport, generation: Int) async {
+        guard connectionGeneration == generation else { return }
+        do {
+            let stopped = try await transport.post("v1/chats/" + turn.id + "/cancel", body: [String: String](), as: ChatTurnRecord.self)
+            guard generation == connectionGeneration, stopped.id == turn.id else { return }
+            merge(stopped)
+        } catch { if generation == connectionGeneration { self.error = "停止回答尚未确认，" + error.localizedDescription } }
+    }
+    func stopPending() async {
+        guard let api, let command = pending, pendingError == nil, pendingUncertain else { return }
+        let id = command.request_id
+        let expected = connectionGeneration
+        guard stopInFlight != id else { return }
+        stopInFlight = id
+        defer { if expected == connectionGeneration && stopInFlight == id { stopInFlight = nil } }
+        silence()
+        pendingStop = true
+        try? persist()
+        do {
+            if supportsRequestStop {
+                let ack = try await api.post("v2/chat-stops", body: ["request_id": id], as: ChatStop.self)
+                guard expected == connectionGeneration, pending?.request_id == id else { return }
+                guard ack.accepted, ack.request_id == id, ack.chat == nil || ack.chat?.request_id == id else {
+                    throw ClientError.message("停止回执与请求不符。")
+                }
+                if let turn = ack.chat { merge(turn) }
+            } else {
+                // Older companions cannot reject an out-of-order POST. Never
+                // resubmit the prompt to discover whether it was received.
+                if sending { return }
+                try await refresh()
+                guard expected == connectionGeneration, pending?.request_id == id else { return }
+                guard let turn = chats.first(where: { $0.request_id == id }) else {
+                    throw ClientError.message("旧版电脑服务没有返回消息记录，请检查连接并升级服务。")
+                }
+                if turn.isRunning {
+                    let stopped = try await api.post("v1/chats/" + turn.id + "/cancel", body: [String: String](), as: ChatTurnRecord.self)
+                    guard expected == connectionGeneration, pending?.request_id == id, stopped.id == turn.id else { return }
+                    merge(stopped)
+                }
+            }
+            clearPending()
+            do { try persist() } catch { self.error = "无法保存停止状态。" }
+        } catch {
+            if expected == connectionGeneration && pending?.request_id == id {
+                self.error = "停止回答尚未确认，" + error.localizedDescription
+            }
+        }
+    }
     func interruptReply() async {
+        silence()
         guard let api else { return }
         let expected = connectionGeneration
-        for turn in chats.filter({ $0.isRunning && $0.conversation_id == conversation }) {
-            do {
-                let stopped = try await api.post("v1/chats/" + turn.id + "/cancel", body: [String: String](), as: ChatTurnRecord.self)
-                guard expected == connectionGeneration else { return }
-                merge(stopped)
-            } catch { if expected == connectionGeneration { self.error = "停止回答尚未确认：" + error.localizedDescription } }
-        }
-        try? persist()
+        let targets = visibleChats.filter { $0.isRunning && $0.request_id != pending?.request_id }
+        if pending != nil { await stopPending() }
+        for turn in targets { await cancelTurn(turn, using: api, generation: expected) }
+        if expected == connectionGeneration { try? persist() }
     }
     func cancel(_ task: TaskRecord) async {
         guard let api else { return }

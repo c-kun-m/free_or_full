@@ -135,7 +135,7 @@ final class DayBookTests: XCTestCase {
         let all = try await book.spending(week)
         XCTAssertEqual(all.fen, 12_340_000)
         var samples: [Double] = []
-        for index in 0...30 {
+        for index in 0...100 {
             let start = DispatchTime.now().uptimeNanoseconds
             let (total, rows) = try await book.overview(day, count: 50)
             let ms = Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6
@@ -144,8 +144,8 @@ final class DayBookTests: XCTestCase {
             if index > 0 { samples.append(ms) }
         }
         samples.sort()
-        print(String(format: "iOS daybook 10k n=30 P50=%.3fms P95=%.3fms", samples[14], samples[28]))
-        XCTAssertLessThan(samples[28], 500)
+        print(String(format: "iOS daybook 10k n=100 P50=%.3fms P95=%.3fms P99=%.3fms", samples[49], samples[94], samples[98]))
+        XCTAssertLessThan(samples[94], 500)
     }
 
     func testConcurrentRetriesAreIdempotent() async throws {

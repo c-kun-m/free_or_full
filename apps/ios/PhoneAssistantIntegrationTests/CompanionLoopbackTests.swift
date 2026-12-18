@@ -186,6 +186,15 @@ final class CompanionLoopbackTests: XCTestCase {
         let after = try await api.get("v2/memories", as: [MemoryEntry].self)
         XCTAssertTrue(after.isEmpty)
         print("iOS loopback verified deletion")
+        let early = ChatCommand(request_id: UUID().uuidString, prompt: "hold", conversation_id: nil, model_id: "demo-economy")
+        let stopped = try await api.post("v2/chat-stops", body: ["request_id":early.request_id], as: ChatStop.self)
+        XCTAssertTrue(stopped.accepted)
+        XCTAssertEqual(stopped.request_id, early.request_id)
+        XCTAssertNil(stopped.chat)
+        do {
+            _ = try await api.post("v1/chats", body: early, as: ChatTurnRecord.self)
+            XCTFail("A delayed request ran despite a confirmed interruption")
+        } catch ClientError.http(409, _) {}
         try await sampleChatLatency(api)
         let service = GoalService(api: api)
         var plan = GoalInput()
@@ -315,7 +324,7 @@ final class CompanionLoopbackTests: XCTestCase {
     private func sampleChatLatency(_ api: any CompanionTransport) async throws {
         var acceptance: [Double] = []
         var cancellation: [Double] = []
-        for index in 0...50 {
+        for index in 0...100 {
             let message = ChatCommand(request_id: UUID().uuidString, prompt: "hold", conversation_id: nil, model_id: "demo-economy")
             let start = DispatchTime.now().uptimeNanoseconds
             let turn: ChatTurnRecord
@@ -340,7 +349,7 @@ final class CompanionLoopbackTests: XCTestCase {
         }
         for (label, values) in [("accept", acceptance), ("cancel", cancellation)] {
             let sorted = values.sorted()
-            print(String(format: "iOS loopback %@ n=50 P50=%.3fms P95=%.3fms", label, sorted[24], sorted[47]))
+            print(String(format: "iOS loopback %@ n=100 P50=%.3fms P95=%.3fms P99=%.3fms", label, sorted[49], sorted[94], sorted[98]))
         }
     }
 }

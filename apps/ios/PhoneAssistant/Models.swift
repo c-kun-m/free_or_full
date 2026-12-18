@@ -83,6 +83,11 @@ struct ChatTurnRecord: Codable, Identifiable, Sendable {
         }
     }
 }
+struct ChatStop: Decodable, Sendable {
+    let accepted: Bool
+    let request_id: String
+    let chat: ChatTurnRecord?
+}
 struct ServiceInfo: Decodable, Sendable {
     let assistant: AssistantInfo
     struct AssistantInfo: Decodable, Sendable {
@@ -90,5 +95,6 @@ struct ServiceInfo: Decodable, Sendable {
         let demo: Bool?
         let chat_models: [String]?
         let memory: Bool?
+        let stop_by_request: Bool?
     }
 }

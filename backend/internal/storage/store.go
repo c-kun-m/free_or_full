@@ -68,6 +68,10 @@ func Open(path string) (*Store, error) {
         UNIQUE(owner,kind,request)
       );
       CREATE INDEX IF NOT EXISTS conversations ON records(owner,kind,conversation);
+      CREATE TABLE IF NOT EXISTS stopped_chats (
+        owner TEXT NOT NULL REFERENCES devices(id), request TEXT NOT NULL,
+        PRIMARY KEY(owner,request)
+      ) WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS events (
         seq INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT NOT NULL REFERENCES devices(id), body BLOB NOT NULL
       );

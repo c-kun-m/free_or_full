@@ -6,6 +6,8 @@ struct ContentView: View {
     @StateObject private var voice = VoiceController()
     @StateObject private var day = DayModel()
     @StateObject private var agenda = AgendaModel()
+    @AppStorage("pa.readReplies") private var readReplies = false
+    @AppStorage("pa.bargeWhileReading") private var bargeWhileReading = false
     @State private var tab = 0
     @State private var dictationPrefix = ""
     @State private var showPairing = false
@@ -62,7 +64,7 @@ struct ContentView: View {
                                         Text("已关联 \(turn.task_ids.count) 个电脑任务，可在“电脑任务”查看进度与审批。").font(.caption)
                                     }
                                     if !turn.output.isEmpty && !turn.isRunning {
-                                        Button { voice.speak(turn.output) } label: { Label("朗读", systemImage: "speaker.wave.2") }
+                                        Button { read(turn.output) } label: { Label("朗读", systemImage: "speaker.wave.2") }
                                     }
                                 }
                             }.id(turn.id)
@@ -77,6 +79,17 @@ struct ContentView: View {
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
                         Button { showPairing = true } label: { Image(systemName: "desktopcomputer") }.accessibilityLabel("配对电脑")
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Menu {
+                            Toggle("自动朗读新回答", isOn: $readReplies)
+                                .accessibilityIdentifier("autoRead")
+                            Toggle("朗读时允许语音插话", isOn: $bargeWhileReading)
+                                .accessibilityIdentifier("autoBarge")
+                            Text("插话仅在聊天页朗读时打开麦克风，使用本机中文识别，最长 45 秒。说「停一下」或直接提问，确认文字后再发送。")
+                        } label: { Image(systemName: readReplies ? "speaker.wave.2.fill" : "speaker") }
+                        .accessibilityLabel("语音设置")
+                        .accessibilityIdentifier("voiceOptions")
                     }
                     ToolbarItem(placement: .topBarTrailing) {
                         Menu {
@@ -118,26 +131,54 @@ struct ContentView: View {
         }
         .environmentObject(day)
         .environmentObject(agenda)
-        .onChange(of: tab) { _, _ in voice.stop() }
-        .onChange(of: voice.transcript) { _, text in
-            model.draft = dictationPrefix + (dictationPrefix.isEmpty || text.isEmpty ? "" : " ") + text
+        .onChange(of: tab) { _, _ in hush() }
+        .onChange(of: readReplies) { _, enabled in if !enabled { hush() } }
+        .onChange(of: bargeWhileReading) { _, enabled in if !enabled && voice.monitoring { hush() } }
+        .onChange(of: model.narration) { old, next in
+            if let next, readReplies && canRead { voice.receive(next, allowBarge: bargeWhileReading) }
+            else if old != nil && next == nil && voice.automatic && voice.isSpeaking { voice.stopSpeaking() }
         }
+        .onChange(of: day.reply) { _, reply in
+            if let reply, readReplies && canRead { read(reply.text) }
+        }
+        .onChange(of: voice.captured) { old, capture in
+            if let capture {
+                if capture.session != old?.session { dictationPrefix = model.draft }
+                model.draft = dictationPrefix + (dictationPrefix.isEmpty ? "" : " ") + capture.text
+            }
+        }
+        .onChange(of: voice.bargeCount) { _, _ in interrupt() }
+        .onChange(of: voice.audioInterrupted) { _, _ in model.silence() }
         .onChange(of: voice.error) { _, error in if let error { model.error = error; voice.error = nil } }
-        .onChange(of: scenePhase) { _, phase in if phase != .active { voice.stop() } }
-        .onChange(of: showPairing) { _, presented in if presented { voice.stop() } }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background || (phase == .inactive && !voice.isStarting) { hush() }
+        }
+        .onChange(of: showPairing) { _, presented in if presented { hush() } }
         .sheet(isPresented: $showPairing) { PairingView().environmentObject(model) }
         .alert("助手提示", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) {
             Button("知道了") { model.error = nil }
         } message: { Text(model.error ?? "") }
     }
 
+    private var canRead: Bool {
+        scenePhase == .active && tab == 0 && !showPairing && (!voice.isRecording || voice.monitoring)
+    }
+    private func hush() { model.silence(); voice.stop() }
+    private func read(_ text: String) {
+        model.silence()
+        voice.speak(text, allowBarge: bargeWhileReading)
+    }
+    private func interrupt() {
+        model.silence()
+        Task { await model.interruptReply() }
+    }
     private var hasInput: Bool {
         !model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
             !model.sending && !model.isPairing && model.pending == nil
     }
 
     private func submit() {
-        voice.stop()
+        hush()
         let text = model.draft
         if let command = LocalCommand.parse(text) {
             if case .spending = command { model.draft = "" }
@@ -145,7 +186,7 @@ struct ContentView: View {
             Task { await day.command(command, original: text) }
         } else if model.canSend {
             day.reply = nil
-            Task { await model.send() }
+            Task { await model.send(narrate: readReplies && canRead) }
         } else {
             day.reply = DayReply("可以说「午餐 25 元」「本周花了多少钱」或「明早八点提醒我带电脑」。其他对话需要连接电脑。")
         }
@@ -164,16 +205,16 @@ struct ContentView: View {
                         }
                     }
                     Spacer()
-                    Button { voice.speak(reply.text) } label: { Image(systemName: "speaker.wave.2") }
+                    Button { read(reply.text) } label: { Image(systemName: "speaker.wave.2") }
                         .accessibilityLabel("朗读本机结果")
                     Button { day.reply = nil; voice.stopSpeaking() } label: { Image(systemName: "xmark") }
                         .accessibilityLabel("关闭本机结果")
                 }.padding(12).background(.thinMaterial, in: RoundedRectangle(cornerRadius: 14))
             }
-            if voice.isSpeaking || model.visibleChats.contains(where: { $0.isRunning }) {
+            if voice.isSpeaking || model.sending || (model.pending != nil && model.pendingError == nil && !model.pendingStop) || model.visibleChats.contains(where: { $0.isRunning }) {
                 Button("打断回答") {
                     voice.stop()
-                    Task { await model.interruptReply() }
+                    interrupt()
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
             if let pending = model.pending {
@@ -182,7 +223,10 @@ struct ContentView: View {
                     if pending.use_memory == true { Text("本次允许携带已确认记忆").font(.caption) }
                     if pending.temporary == true { Text("本次不参与记忆和夜间整理").font(.caption) }
                     Text(pending.prompt).lineLimit(3).font(.callout).textSelection(.enabled)
-                    if let reason = model.pendingError {
+                    if model.pendingStop {
+                        Text("正在确认停止。不会重新发送消息。").font(.caption)
+                        Button("重试停止") { Task { await model.stopPending() } }
+                    } else if let reason = model.pendingError {
                         Text("消息未被接受：" + reason).font(.caption).foregroundStyle(.red)
                         Button("恢复到输入框") { model.editRejectedMessage() }.disabled(model.sending)
                     } else {
@@ -198,27 +242,34 @@ struct ContentView: View {
             }
             HStack(alignment: .bottom) {
                 Button {
-                    if voice.isRecording || voice.isStarting { voice.stopRecording() }
+                    if (voice.isRecording || voice.isStarting) && !voice.monitoring { voice.stopRecording() }
                     else {
-                        voice.stopSpeaking()
-                        dictationPrefix = model.draft
-                        Task { await model.interruptReply() }
-                        Task { await voice.start() }
+                        hush()
+                        interrupt()
+                        Task { if scenePhase == .active && tab == 0 { await voice.start() } }
                     }
-                } label: { Image(systemName: voice.isRecording || voice.isStarting ? "stop.circle.fill" : "mic.fill").font(.title2) }
-                    .accessibilityLabel(voice.isRecording ? "结束录音" : "语音输入并打断回答")
-                    .disabled(model.sending || model.pending != nil || model.isPairing)
+                } label: {
+                    Image(systemName: (voice.isRecording || voice.isStarting) && !voice.monitoring ? "stop.circle.fill" : "mic.fill")
+                        .font(.title2)
+                }
+                    .accessibilityLabel(voice.isRecording && !voice.monitoring ? "结束录音" : "语音输入并打断回答")
+                    .disabled(model.isPairing || model.pendingError != nil)
                 TextField("输入消息，或点麦克风说话", text: $model.draft, axis: .vertical)
                     .lineLimit(1...6).textFieldStyle(.roundedBorder)
-                    .disabled(voice.isRecording || voice.isStarting || model.pending != nil)
+                    .disabled((voice.isRecording || voice.isStarting) && !voice.monitoring || model.pending != nil)
                     .accessibilityIdentifier("messageInput")
                 Button(action: submit) { Image(systemName: "arrow.up.circle.fill").font(.title) }
                     .accessibilityLabel("发送消息")
                     .accessibilityIdentifier("sendMessage")
-                    .disabled(!hasInput || voice.isRecording || voice.isStarting)
+                    .disabled(!hasInput || (voice.isRecording || voice.isStarting) && !voice.monitoring)
             }
-            if voice.isRecording {
+            if voice.monitoring {
+                Label("正在听取插话 · 说「停一下」或直接提问", systemImage: "waveform")
+                    .font(.caption).foregroundStyle(.orange)
+            } else if voice.isRecording {
                 Text("正在录音，结束后可编辑文字再发送（最长 45 秒）").font(.caption).foregroundStyle(.secondary)
+            } else if let notice = voice.notice {
+                Text(notice).font(.caption).foregroundStyle(.secondary)
             }
         }.padding().background(.bar)
     }

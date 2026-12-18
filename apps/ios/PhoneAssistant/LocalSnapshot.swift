@@ -11,6 +11,7 @@ struct LocalSnapshot: Codable {
     var pendingUncertain: Bool? = nil
     var chatModel: String? = nil
     var offlineMemory: [MemoryEntry]? = nil
+    var pendingStop: Bool? = nil
 
     static func fileURL(config: ConnectionConfig) throws -> URL {
         let directory = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
