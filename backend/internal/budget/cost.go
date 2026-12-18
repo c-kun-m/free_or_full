@@ -26,6 +26,7 @@ var validFrom = time.Date(2026, 12, 18, 0, 0, 0, 0, shanghai)
 var validUntil = time.Date(2027, 1, 18, 0, 0, 0, 0, shanghai)
 
 type HostLimits struct {
+	ToolCaps
 	DailyFen   int64 `json:"daily_fen"`
 	MonthlyFen int64 `json:"monthly_fen"`
 	Library    bool  `json:"library"`
@@ -37,7 +38,7 @@ func enough(daily, monthly int64) bool {
 		daily*microPerFen >= reserveMicro && monthly*microPerFen >= reserveMicro
 }
 func (h HostLimits) Valid() bool {
-	return h.DailyFen == 0 && h.MonthlyFen == 0 || enough(h.DailyFen, h.MonthlyFen)
+	return h.ToolCaps.valid() && (h.DailyFen == 0 && h.MonthlyFen == 0 || enough(h.DailyFen, h.MonthlyFen))
 }
 
 type Price struct {
@@ -63,6 +64,9 @@ func (l *Ledger) Host() HostLimits { return l.host }
 func (l *Ledger) validate(p Policy) error {
 	if err := p.validateFor(l.models); err != nil {
 		return err
+	}
+	if !p.ToolCaps.within(l.host.ToolCaps) {
+		return Invalid
 	}
 	if p.LibraryDaily < 0 || p.LibraryDaily > 1000 || p.LibraryDaily > 0 && (!l.host.Library || p.Routes["research"].Model == Flash) {
 		return Invalid
@@ -111,6 +115,8 @@ type Spending struct {
 	MonthOutput  int64     `json:"month_output"`
 	MonthResets  time.Time `json:"month_resets"`
 	LibraryToday int       `json:"library_today"`
+	WebToday     int       `json:"web_today"`
+	CodexToday   int       `json:"codex_today"`
 }
 
 func windows(at time.Time) (time.Time, time.Time) {
@@ -129,15 +135,20 @@ func spending(q query, owner string, at time.Time) (Spending, error) {
         coalesce(sum(c.amount) FILTER(WHERE a.state='reserved'),0),
         coalesce(sum(c.amount) FILTER(WHERE a.state='unknown'),0),
         coalesce(sum(c.input),0),coalesce(sum(c.output),0),
-        (SELECT count(*) FROM library_calls WHERE owner=?2 AND created_ms>=?1)
+        (SELECT count(*) FROM library_calls WHERE owner=?2 AND created_ms>=?1),
+        (SELECT count(*) FROM research_calls WHERE owner=?2 AND created_ms>=?1 AND tool='web'),
+        (SELECT count(*) FROM research_calls WHERE owner=?2 AND created_ms>=?1 AND tool='codex')
         FROM costs c JOIN attempts a ON a.id=c.attempt WHERE c.owner=?2 AND c.created_ms>=?3`,
-		day.UnixMilli(), owner, month.UnixMilli()).Scan(&s.TodayMicro, &s.MonthMicro, &s.HeldMicro, &s.UnknownMicro, &s.MonthInput, &s.MonthOutput, &s.LibraryToday)
+		day.UnixMilli(), owner, month.UnixMilli()).Scan(&s.TodayMicro, &s.MonthMicro, &s.HeldMicro, &s.UnknownMicro, &s.MonthInput, &s.MonthOutput, &s.LibraryToday, &s.WebToday, &s.CodexToday)
 	return s, err
 }
 
 func (l *Ledger) reserveExtras(tx *sql.Tx, r Request, p Policy, now time.Time) error {
 	day, month := windows(now)
 	ms := now.UnixMilli()
+	if tool := external(r.Model); tool != "" {
+		return l.reserveTool(tx, r, p, now, tool)
+	}
 	if r.Library {
 		if r.Lane != "research" || !l.host.Library || p.LibraryDaily <= 0 || r.Model == Flash {
 			return Invalid

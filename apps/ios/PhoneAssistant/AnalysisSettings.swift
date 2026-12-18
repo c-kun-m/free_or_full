@@ -26,6 +26,10 @@ struct AnalysisPolicy: Codable, Equatable, Sendable {
     var monthly_fen: Int? = nil
     var cloud_chats: Bool? = nil
     var library_daily: Int? = nil
+    var web_provider: String? = nil
+    var web_daily: Int? = nil
+    var codex_model: String? = nil
+    var codex_daily: Int? = nil
 
     var problem: String? {
         guard (0...10000).contains(daily), (0...70000).contains(weekly),
@@ -57,6 +61,10 @@ struct AnalysisPolicy: Codable, Equatable, Sendable {
             copy.monthly_fen = monthly_fen
             copy.cloud_chats = cloud_chats
             copy.library_daily = library_daily
+            copy.web_provider = web_provider
+            copy.web_daily = web_daily
+            copy.codex_model = codex_model
+            copy.codex_daily = codex_daily
         } else {
             copy.disableCloud()
         }
@@ -69,6 +77,7 @@ struct AnalysisUsage: Decodable, Sendable {
     let day_resets, week_resets: String
     let today_micro, month_micro, held_micro, unknown_micro: Int?
     let month_input, month_output, library_today: Int?
+    let web_today, codex_today: Int?
 }
 
 struct AnalysisRun: Decodable, Sendable {

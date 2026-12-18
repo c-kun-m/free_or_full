@@ -54,6 +54,31 @@ private actor SettingsTransport: CompanionTransport {
 
 @MainActor
 final class AnalysisSettingsTests: XCTestCase {
+    func testToolsBindToHostAndChangingPresetDoesNotGrantNewDestinations() async {
+        let transport = SettingsTransport()
+        var p = await transport.policy
+        let host = HostBudget(daily_fen: 0, monthly_fen: 0, library: false,
+                              web_provider: "wikipedia-zh", web_daily: 3, codex_model: "configured", codex_daily: 1)
+        p.web_daily = 1
+        XCTAssertNotNil(p.budgetProblem(host: host, price: nil))
+        p.web_provider = host.web_provider
+        p.codex_model = "other-model"
+        p.codex_daily = 1
+        XCTAssertNotNil(p.budgetProblem(host: host, price: nil))
+        p.codex_model = host.codex_model
+        XCTAssertNil(p.budgetProblem(host: host, price: nil))
+        p.codex_daily = 2
+        XCTAssertNotNil(p.budgetProblem(host: host, price: nil))
+        p.codex_daily = 1
+        var off = p
+        off.disableExternalTools()
+        off.enabled = false
+        XCTAssertNil(p.applying(off).codex_model)
+        XCTAssertNil(p.applying(off).web_provider)
+        XCTAssertNil(off.applying(p).codex_daily)
+        XCTAssertNil(off.applying(p).web_daily)
+    }
+
     func testCloudBudgetRequiresConsentAndNeverUploadsLocalLibrary() async throws {
         let price = FlashPrice(id: "current", model: AnalysisPolicy.flash, currency: "CNY",
             valid_until: "2027-01-18", active: true, reserve_micro: 2105344, input_per_million: 2, output_per_million: 8)

@@ -241,6 +241,7 @@ private struct PolicyEditor: View {
                         draft.dream_enabled = false
                         draft.collect_chats = false
                         draft.disableCloud()
+                        draft.disableExternalTools()
                         if draft.library_daily != nil { draft.library_daily = 0 }
                     }
                 }

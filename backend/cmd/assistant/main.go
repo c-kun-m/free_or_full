@@ -93,8 +93,18 @@ func run() error {
 	daily := flag.Int64("deepseek-daily-fen", 0, "CNY billing only: shared background daily cap in fen, also requires monthly cap")
 	monthly := flag.Int64("deepseek-monthly-fen", 0, "CNY billing only: shared background monthly cap in fen")
 	folder := flag.String("research-dir", "", "Dedicated public .md/.txt library for local research only")
+	web := flag.String("research-web", "", "Public search provider: wikipedia-zh, wikipedia-en or searxng:<public-host>")
+	webDaily := flag.Int("web-daily", 0, "Shared daily web operations (1-1000, opt-in only)")
+	codexBin := flag.String("codex-bin", "", "Absolute path to trusted Codex executable for isolated questions")
+	codexHome := flag.String("codex-profile-dir", "", "Private, dedicated, signed-in Codex profile (absolute path)")
+	codexModel := flag.String("codex-model", "", "Model for read-only Codex questions")
+	codexDaily := flag.Int("codex-daily", 0, "Shared daily Codex turn cap (1-100, not a currency cap)")
 	flag.Parse()
-	limits := budget.HostLimits{DailyFen: *daily, MonthlyFen: *monthly, Library: *folder != ""}
+	caps := budget.ToolCaps{WebProvider: *web, WebDaily: *webDaily, CodexModel: *codexModel, CodexDaily: *codexDaily}
+	if !(budget.HostLimits{ToolCaps: caps}).Valid() || *codexDaily == 0 && (*codexBin != "" || *codexHome != "") {
+		return errors.New("research tools need a named provider or model and its daily limit")
+	}
+	limits := budget.HostLimits{ToolCaps: caps, DailyFen: *daily, MonthlyFen: *monthly, Library: *folder != ""}
 	if !limits.Valid() {
 		return errors.New("DeepSeek CNY caps require both day and month, each 211 to 100000000 fen")
 	}
@@ -104,7 +114,7 @@ func run() error {
 		return errors.New("unexpected positional argument")
 	}
 	if *demo {
-		if *open != "" || *google != "" || *local != "" || *deep != "" || limits.Library || limits.Paid() {
+		if *open != "" || *google != "" || *local != "" || *deep != "" || limits.Library || limits.Paid() || caps != (budget.ToolCaps{}) {
 			return errors.New("--demo cannot be combined with live models")
 		}
 	} else {
@@ -117,6 +127,21 @@ func run() error {
 	}
 	if limits.Paid() && !slices.Contains(client.Models(), budget.Flash) {
 		return errors.New("background CNY limits require --deepseek deepseek-flash")
+	}
+	var tools []research.Tool
+	if caps.WebDaily > 0 {
+		t, e := research.NewWeb(caps.WebProvider)
+		if e != nil {
+			return errors.New("invalid public search provider")
+		}
+		tools = append(tools, t)
+	}
+	if caps.CodexDaily > 0 {
+		t, e := research.NewCodex(*codexBin, *codexHome, caps.CodexModel)
+		if e != nil {
+			return errors.New("invalid Codex executable or dedicated profile")
+		}
+		tools = append(tools, t)
 	}
 	var lib scheduler.Library
 	if limits.Library {
@@ -156,7 +181,7 @@ func run() error {
 		jobs, err = scheduler.New(db.DB)
 	} else {
 		rt = harness.NewLive(db, client, client.Models())
-		jobs, err = scheduler.NewConfigured(db.DB, client, client.Background(), limits, lib)
+		jobs, err = scheduler.NewConfigured(db.DB, client, client.Background(), limits, lib, tools...)
 	}
 	defer rt.Close()
 	if err != nil {
@@ -175,6 +200,9 @@ func run() error {
 		fmt.Println("Phone Assistant · OFFLINE DEMO · no external actions")
 	} else {
 		fmt.Println("Phone Assistant · LIVE · configured cloud chat may incur API charges")
+		for _, s := range jobs.ToolSpecs() {
+			fmt.Printf("Research tool %s requires device quota and separate plan approval\n", s.Target)
+		}
 		if limits.Paid() {
 			fmt.Printf("DeepSeek Flash background available by device opt-in (CNY), shared caps %d fen/day and %d fen/month\n", *daily, *monthly)
 		}

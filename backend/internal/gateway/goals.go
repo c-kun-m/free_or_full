@@ -23,6 +23,10 @@ func goalError(err error) error {
 }
 
 func (a *API) registerGoals(d *scheduler.Scheduler) {
+	a.route("GET /v2/tools", func(w http.ResponseWriter, r *http.Request, owner string) error {
+		send(w, 200, d.ToolSpecs())
+		return nil
+	})
 	a.route("GET /v2/goals", func(w http.ResponseWriter, r *http.Request, owner string) error {
 		list, err := d.Goals.List(owner)
 		return reply(w, 200, list, goalError(err))

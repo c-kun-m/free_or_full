@@ -3,6 +3,10 @@ import SwiftUI
 struct HostBudget: Decodable, Sendable {
     let daily_fen, monthly_fen: Int
     let library: Bool
+    var web_provider: String? = nil
+    var web_daily: Int? = nil
+    var codex_model: String? = nil
+    var codex_daily: Int? = nil
 }
 
 struct FlashPrice: Decodable, Sendable {
@@ -32,8 +36,21 @@ extension AnalysisPolicy {
         }
     }
 
+    mutating func disableExternalTools() {
+        web_provider = nil
+        web_daily = nil
+        codex_model = nil
+        codex_daily = nil
+    }
+
     func budgetProblem(host: HostBudget?, price: FlashPrice?) -> String? {
         if let problem { return problem }
+        if !(0...(host?.web_daily ?? 0)).contains(web_daily ?? 0) ||
+           ((web_daily ?? 0) > 0 && (web_provider == nil || web_provider != host?.web_provider)) ||
+           ((web_daily ?? 0) == 0 && web_provider != nil) { return "请检查联网服务和每日次数，不能超过电脑上限。" }
+        if !(0...(host?.codex_daily ?? 0)).contains(codex_daily ?? 0) ||
+           ((codex_daily ?? 0) > 0 && (codex_model == nil || codex_model != host?.codex_model)) ||
+           ((codex_daily ?? 0) == 0 && codex_model != nil) { return "请检查 Codex 模型和每日次数，不能超过电脑上限。" }
         if let limit = library_daily, !(0...1000).contains(limit) { return "资料库每日次数应在 0 到 1,000 之间。" }
         if (library_daily ?? 0) > 0 && (host?.library != true || routes["research"]?.model == Self.flash) {
             return "本地资料只可交给本地模型。请关闭资料检索或更换研究模型。"
@@ -57,6 +74,9 @@ extension AnalysisPolicy {
         }
         if sendsChats { text += "\n其中包含自动收集的对话提问。" }
         if (library_daily ?? 0) > 0 { text += "\n研究任务可以查阅电脑指定的本地资料库。" }
+        if let web_provider { text += "\n联网服务 \(web_provider)，每天最多 \(web_daily ?? 0) 次。" }
+        if let codex_model { text += "\nCodex \(codex_model) 每天最多 \(codex_daily ?? 0) 个回合，可能产生账号用量。" }
+        text += "\n已授权定时推进的目标需要重新确认。"
         return text
     }
 }
@@ -88,6 +108,28 @@ struct BackgroundBudget: View {
             }
             .onChange(of: draft.sendsChats) { _, needed in
                 if !needed { draft.cloud_chats = nil }
+            }
+        }
+        if let provider = host?.web_provider, let cap = host?.web_daily, cap > 0 {
+            Section {
+                LabeledContent("检索服务", value: provider)
+                Stepper("每日最多 \(draft.web_daily ?? 0) 次", value: Binding(get: { draft.web_daily ?? 0 }, set: { count in
+                    draft.web_daily = count > 0 ? count : nil
+                    draft.web_provider = count > 0 ? provider : nil
+                }), in: 0...cap)
+            } header: { Text("联网研究") } footer: {
+                Text("电脑共用 \(cap) 次。0 次表示关闭。每个目标要另行确认，只发送各步骤的问题。搜索服务可能将查询交给其他搜索引擎。")
+            }
+        }
+        if let model = host?.codex_model, let cap = host?.codex_daily, cap > 0 {
+            Section {
+                LabeledContent("Codex 模型", value: model)
+                Stepper("每日最多 \(draft.codex_daily ?? 0) 个回合", value: Binding(get: { draft.codex_daily ?? 0 }, set: { count in
+                    draft.codex_daily = count > 0 ? count : nil
+                    draft.codex_model = count > 0 ? model : nil
+                }), in: 0...cap)
+            } header: { Text("电脑 Codex · 只读问答") } footer: {
+                Text("电脑共用 \(cap) 个回合。0 表示关闭。单独授权后才发送当前步骤。每步占用一个回合和一次研究额度，可能消耗套餐用量或产生费用。金额以账号账单为准。")
             }
         }
         if host?.library == true {
@@ -129,6 +171,12 @@ struct BudgetUsage: View {
             }
             Text("含预留和待核对金额。已回报的本月输入 \(usage.month_input ?? 0) token、输出 \(usage.month_output ?? 0) token。实际费用以服务商账单为准。")
                 .font(.caption).foregroundStyle(.secondary)
+        }
+        if (policy.web_daily ?? 0) > 0 || (usage.web_today ?? 0) > 0 {
+            LabeledContent("今日联网", value: "\(usage.web_today ?? 0) / \(policy.web_daily ?? 0) 次")
+        }
+        if (policy.codex_daily ?? 0) > 0 || (usage.codex_today ?? 0) > 0 {
+            LabeledContent("今日 Codex", value: "\(usage.codex_today ?? 0) / \(policy.codex_daily ?? 0) 回合")
         }
         if (policy.library_daily ?? 0) > 0 || (usage.library_today ?? 0) > 0 {
             LabeledContent("今日资料检索", value: "\(usage.library_today ?? 0) / \(policy.library_daily ?? 0) 次")

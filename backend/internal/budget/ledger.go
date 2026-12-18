@@ -25,6 +25,7 @@ type Route struct {
 	Model string `json:"model"`
 }
 type Policy struct {
+	ToolCaps
 	Version      int              `json:"version"`
 	Enabled      bool             `json:"enabled"`
 	Paused       bool             `json:"paused"`
@@ -134,7 +135,7 @@ func OpenLimited(db *sql.DB, now func() time.Time, models []string, host HostLim
     );
     CREATE INDEX IF NOT EXISTS attempts_window ON attempts(owner,created_ms);
     CREATE INDEX IF NOT EXISTS attempts_run ON attempts(owner,run);
-    UPDATE attempts SET state='unknown' WHERE state='reserved';` + costSchema)
+    UPDATE attempts SET state='unknown' WHERE state='reserved';` + costSchema + toolSchema)
 	if err != nil {
 		return nil, err
 	}
@@ -361,7 +362,12 @@ func (l *Ledger) Reserve(r Request) (time.Duration, error) {
 		return 0, Limit("disabled")
 	}
 	route, ok := p.Routes[r.Lane]
-	if !ok || route.Model != r.Model || r.Version != p.Version {
+	tool := external(r.Model)
+	// A research step invokes exactly one destination. A web or Codex
+	// operation consumes the research lane and its own tool quota, without
+	// inventing a background model call or a DeepSeek charge.
+	if !ok || r.Version != p.Version || tool == "" && route.Model != r.Model ||
+		tool != "" && (r.Lane != "research" || r.Library || r.Model != p.Target(tool)) {
 		return 0, Conflict
 	}
 	now := l.now()
@@ -376,7 +382,7 @@ func (l *Ledger) Reserve(r Request) (time.Duration, error) {
 		return 0, Limit("weekly")
 	case c.lane >= route.Limit:
 		return 0, Limit("category")
-	case c.model >= p.ModelLimits[r.Model]:
+	case tool == "" && c.model >= p.ModelLimits[r.Model]:
 		return 0, Limit("model")
 	case c.run >= p.PerRun:
 		return 0, Limit("per_run")

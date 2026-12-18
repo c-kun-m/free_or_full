@@ -43,6 +43,10 @@ struct StewardGoal: Decodable, Identifiable, Sendable {
                 "step_limit":"执行次数已达上限，请检查目标。",
                 "timeout":"处理超时，已停止。", "expired":"目标已过期，请修改计划。",
                 "invalid_result":"结果不符合保存要求，已拦截。",
+                "tool_denied":"工具授权已失效或问题包含敏感信息。", "tool_error":"工具未能完成，已停止。请核对用量和电脑配置。",
+                "web_daily":"今日联网检索次数已用完。", "codex_daily":"今日 Codex 回合已用完。",
+                "host_web_daily":"电脑今天的共享检索次数已用完。", "host_codex_daily":"电脑今天的共享 Codex 回合已用完。",
+                "no_evidence":"未找到可引用的证据。请改写问题后再试。",
                 "per_run":"已达本轮上限。", "execution_error":"执行失败，请检查电脑上的服务。"][reason]
             ?? AnalysisRun(id: id, category: "research", model: "", status: "blocked", reason: reason, output: nil, scheduled: nil).label
     }
@@ -117,7 +121,14 @@ extension AnalysisPolicy {
 
     func researchProblem(for goal: StewardGoal) -> String? {
         if !enabled || paused { return "请先在「设置」开启或恢复后台分析。" }
-        guard let route = routes["research"], route.limit > 0, (model_limits[route.model] ?? 0) > 0 else {
+        guard let route = routes["research"], route.limit > 0 else { return "请先为研究任务分配次数。" }
+        if goal.method == "web" {
+            return web_provider != nil && (web_daily ?? 0) > 0 ? nil : "请在电脑配置联网服务，再在「设置」分配联网次数。"
+        }
+        if goal.method == "codex" {
+            return codex_model != nil && (codex_daily ?? 0) > 0 ? nil : "请在电脑配置独立的 Codex 档案，再在「设置」分配回合。"
+        }
+        guard (model_limits[route.model] ?? 0) > 0 else {
             return "请在「设置」为研究提纲和对应模型分配次数。"
         }
         if goal.method == "library" && ((library_daily ?? 0) == 0 || route.model == Self.flash) {
@@ -128,6 +139,15 @@ extension AnalysisPolicy {
 
     func notice(for goal: StewardGoal, automatic: Bool) -> String {
         var message = automatic ? "从下个可用整理窗口起自动推进，直到完成、撤回或到期。" : "现在按顺序执行，最多 \(min(per_run, goal.steps.count - goal.completed)) 个步骤。"
+        if ["web", "codex"].contains(goal.method) {
+            let channel = goal.method == "web" ? web_provider ?? "" : "Codex \(codex_model ?? "")"
+            message += "\n以下问题将逐条发送到 \(channel)，每步扣一次研究额度。"
+            if goal.method == "codex" { message += "\n每步占用一个 Codex 回合，可能消耗套餐或产生费用。未授权访问项目。" }
+            else { message += "\n搜索服务可能转发查询。确认内容可以公开。" }
+            let steps = goal.steps.dropFirst(goal.completed)
+            for step in steps { message += "\n\(step.number). \(step.question)" }
+            return message
+        }
         message += "\n分析模型为 \(researchModel == "builtin/extractive" ? "本地文本摘录" : researchModel)，消耗研究额度。"
         if researchModel == Self.flash { message += "\n目标、完成条件和步骤内容将发送给 DeepSeek，可能产生 API 费用。" }
         if goal.method == "library" { message += "\n每个步骤可以检索一次电脑指定的本地资料。" }

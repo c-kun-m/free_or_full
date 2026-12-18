@@ -11,6 +11,8 @@ import (
 	"phoneassistant/internal/budget"
 	"phoneassistant/internal/goals"
 	"phoneassistant/internal/harness"
+	"phoneassistant/internal/research"
+	"phoneassistant/internal/storage"
 )
 
 var errResearchOff = &harness.Fault{Code: 409, Message: "请在模型与用量中启用研究类别和对应模型，并刷新目标。"}
@@ -20,9 +22,32 @@ func (d *Scheduler) NewGoal(owner string, in goals.Input) (goals.Goal, error) {
 	return d.Goals.Create(owner, in, d.now())
 }
 
+func (d *Scheduler) ToolSpecs() []research.Spec { return d.tools.Specs() }
+
+func goalModel(g goals.Goal, p budget.Policy) string {
+	if g.Method == goals.Web || g.Method == goals.Codex {
+		return p.Target(g.Method)
+	}
+	return p.Routes["research"].Model
+}
+
 func (d *Scheduler) goalRoute(g goals.Goal, p budget.Policy, automatic bool) error {
 	route := p.Routes["research"]
-	if !p.Enabled || p.Paused || automatic && !p.DreamEnabled || route.Limit == 0 || p.ModelLimits[route.Model] == 0 {
+	if !p.Enabled || p.Paused || automatic && !p.DreamEnabled || route.Limit == 0 {
+		return errResearchOff
+	}
+	if g.Method == goals.Web || g.Method == goals.Codex {
+		for _, step := range g.Steps[g.Completed:] {
+			if err := d.tools.Validate(g.Method, p.Target(g.Method), step.Question); err != nil {
+				if errors.Is(err, research.ErrPrivate) {
+					return &harness.Fault{Code: 400, Message: "问题可能含个人信息或不支持的链接，请改写后再授权。"}
+				}
+				return errGoalTool
+			}
+		}
+		return nil
+	}
+	if p.ModelLimits[route.Model] == 0 {
 		return errResearchOff
 	}
 	switch g.Method {
@@ -75,7 +100,7 @@ func (d *Scheduler) GoalCommand(owner, id string, c goals.Command) (goals.Goal, 
 		if c.Action == "run" {
 			return d.startGoalLocked(owner, g, p, "", d.now())
 		}
-		model = p.Routes["research"].Model
+		model = goalModel(g, p)
 	}
 	now := d.now()
 	next, err := d.Goals.Mutate(owner, id, now, func(v *goals.Goal) error { return v.Change(c, now, model) })
@@ -119,7 +144,7 @@ func (d *Scheduler) dueGoal(owner string, at time.Time) error {
 	if err != nil {
 		return err
 	}
-	if g.Policy != p.Version || g.Model != p.Routes["research"].Model || d.goalRoute(g, p, true) != nil {
+	if g.Policy != p.Version || g.Model != goalModel(g, p) || d.goalRoute(g, p, true) != nil {
 		_, err = d.Goals.Mutate(owner, g.ID, at, func(v *goals.Goal) error {
 			if e := v.Change(goals.Command{Action: "disarm", Version: g.Version}, at, ""); e != nil {
 				return e
@@ -136,7 +161,7 @@ func (d *Scheduler) startGoalLocked(owner string, g goals.Goal, p budget.Policy,
 	if _, busy := d.running[owner]; busy || d.stopped {
 		return goals.Goal{}, harness.ErrBusy
 	}
-	next, err := d.Goals.Claim(owner, g, day, p.Routes["research"].Model, p.Version, now)
+	next, err := d.Goals.Claim(owner, g, day, goalModel(g, p), p.Version, now)
 	if err != nil {
 		return goals.Goal{}, err
 	}
@@ -166,7 +191,7 @@ func goalFailure(err error) (string, bool) {
 	switch {
 	case errors.As(err, &limit):
 		switch limit {
-		case "daily", "weekly", "model", "category", "library_daily", "host_daily", "host_monthly", "cost_daily", "cost_monthly", "per_run":
+		case "daily", "weekly", "model", "category", "library_daily", "host_daily", "host_monthly", "cost_daily", "cost_monthly", "per_run", "web_daily", "codex_daily", "host_web_daily", "host_codex_daily":
 			return string(limit), true
 		}
 		return string(limit), false
@@ -174,6 +199,14 @@ func goalFailure(err error) (string, bool) {
 		return "interrupted", false
 	case errors.Is(err, context.DeadlineExceeded):
 		return "timeout", false
+	case errors.Is(err, research.ErrNoEvidence):
+		return "no_evidence", false
+	case errors.Is(err, research.ErrDenied), errors.Is(err, research.ErrPrivate):
+		return "tool_denied", false
+	case errors.Is(err, research.ErrBadReport), errors.Is(err, research.ErrLimit):
+		return "invalid_result", false
+	case errors.Is(err, research.ErrUnavailable):
+		return "tool_error", false
 	case errors.Is(err, errLibrary):
 		return "library_error", false
 	default:
@@ -226,11 +259,14 @@ func (d *Scheduler) checkpoint(ctx context.Context, owner string, p budget.Polic
 	}
 	// All following steps share the original run's wall-clock deadline and
 	// per-run step cap. The persisted window prevents another automatic start.
-	next, err := d.Goals.Claim(owner, v, "", p.Routes["research"].Model, p.Version, now)
+	next, err := d.Goals.Claim(owner, v, "", goalModel(v, p), p.Version, now)
 	return next, err == nil, err
 }
 
 func (d *Scheduler) goalStep(ctx context.Context, owner string, p budget.Policy, g goals.Goal, s goals.Step) (string, []goals.Reference, error) {
+	if g.Method == goals.Web || g.Method == goals.Codex {
+		return d.askTool(ctx, owner, p, g, s)
+	}
 	if g.Method != goals.Library {
 		p.LibraryDaily = 0
 	}
@@ -241,4 +277,50 @@ func (d *Scheduler) goalStep(ctx context.Context, owner string, p budget.Policy,
 	}
 	out, err := d.generate(ctx, owner, p, r, prompt, nil)
 	return out, nil, err
+}
+
+// One bounded external operation per step, with no fallback model. Inputs
+// exclude the goal title, criteria, other steps, drafts, memories and chats.
+func (d *Scheduler) askTool(ctx context.Context, owner string, p budget.Policy, g goals.Goal, s goals.Step) (string, []goals.Reference, error) {
+	if err := ctx.Err(); err != nil {
+		return "", nil, err
+	}
+	if err := d.tools.Validate(g.Method, s.Model, s.Question); err != nil {
+		return "", nil, err
+	}
+	req := budget.Request{Owner: owner, ID: storage.ID(), Run: s.Run, Version: p.Version, Lane: "research", Model: s.Model}
+	left, err := d.Ledger.Reserve(req)
+	if err != nil {
+		return "", nil, err
+	}
+	child, cancel := context.WithTimeout(ctx, left)
+	defer cancel()
+	start := time.Now()
+	err = d.Ledger.Check(req)
+	if err == nil {
+		err = child.Err()
+	}
+	if err != nil {
+		if e := d.Ledger.Release(req); e != nil {
+			return "", nil, e
+		}
+		return "", nil, err
+	}
+	report, err := d.tools.Call(child, g.Method, s.Model, s.Question)
+	if e := d.Ledger.Settle(req, time.Since(start)); e != nil {
+		return "", nil, e
+	}
+	if child.Err() != nil {
+		return "", nil, child.Err()
+	}
+	if err != nil {
+		// Even a tool returning a quota-shaped error cannot cause a refund
+		// or an automatic retry after dispatch.
+		var limit budget.Limit
+		if errors.As(err, &limit) {
+			err = research.ErrUnavailable
+		}
+		return "", nil, err
+	}
+	return report.Text, report.Sources, nil
 }

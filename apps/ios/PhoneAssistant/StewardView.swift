@@ -116,10 +116,16 @@ private struct GoalEditor: View {
                     TextField("例如，调研独立开发方向", text: $input.title, axis: .vertical).lineLimit(1...4)
                     TextField("完成条件（可选）", text: $input.criterion, axis: .vertical)
                     Picker("推进方式", selection: $input.method) {
-                        ForEach(["checklist", "outline", "library"], id: \.self) { key in
+                        ForEach(["checklist", "outline", "library", "web", "codex"], id: \.self) { key in
                             Text(StewardGoal.methods[key] ?? key).tag(key)
                         }
                     }
+                }
+                if ["web", "codex"].contains(input.method) {
+                    Section {
+                        Text(input.method == "web" ? "联网检索支持关键词。使用维基百科时也可填写对应语言的 HTTPS 条目链接。" : "电脑 Codex 在临时空目录中分析问题，无法查看你的代码和聊天记录。")
+                        Text("仅创建目标不会发送内容。授权后会把每个步骤的问题发往外部服务。请逐条检查，避免包含隐私。").foregroundStyle(.secondary)
+                    }.font(.footnote)
                 }
                 Section {
                     TextField("每行写一个步骤", text: $questions, axis: .vertical).lineLimit(4...10)
@@ -210,7 +216,12 @@ struct GoalDetail: View {
                     if let refs = step.sources {
                         ForEach(Array(refs.enumerated()), id: \.offset) { _, ref in
                             if let raw = ref.url, let url = URL(string: raw), url.scheme == "https" {
-                                Link(ref.title, destination: url)
+                                Link(destination: url) {
+                                    VStack(alignment: .leading) {
+                                        Text(ref.title)
+                                        Text(url.host() ?? "").font(.caption).foregroundStyle(.secondary)
+                                    }
+                                }
                             } else { Text(ref.title).font(.subheadline) }
                             if let excerpt = ref.excerpt { Text(excerpt).font(.caption).textSelection(.enabled) }
                         }

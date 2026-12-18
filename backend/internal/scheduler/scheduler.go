@@ -48,6 +48,7 @@ type Library interface {
 }
 type Scheduler struct {
 	library  Library
+	tools    *research.Registry
 	db       *sql.DB
 	provider harness.Provider
 	demo     bool
@@ -69,7 +70,7 @@ func New(db *sql.DB) (*Scheduler, error) {
 func NewLocal(db *sql.DB, provider harness.Provider, models []string) (*Scheduler, error) {
 	return NewConfigured(db, provider, models, budget.HostLimits{}, nil)
 }
-func NewConfigured(db *sql.DB, provider harness.Provider, models []string, limits budget.HostLimits, lib Library) (*Scheduler, error) {
+func NewConfigured(db *sql.DB, provider harness.Provider, models []string, limits budget.HostLimits, lib Library, tools ...research.Tool) (*Scheduler, error) {
 	if limits.Library != (lib != nil) {
 		return nil, budget.Invalid
 	}
@@ -84,7 +85,23 @@ func NewConfigured(db *sql.DB, provider harness.Provider, models []string, limit
 		}
 		models = append(slices.Clone(models), budget.Flash)
 	}
-	return open(db, provider, models, false, limits, lib)
+	reg, err := research.Register(tools...)
+	if err != nil {
+		return nil, err
+	}
+	registered := map[string]string{}
+	for _, spec := range reg.Specs() {
+		registered[spec.ID] = spec.Target
+	}
+	if registered[goals.Web] != limits.Target(goals.Web) || registered[goals.Codex] != limits.Target(goals.Codex) {
+		return nil, budget.Invalid
+	}
+	scheduler, err := open(db, provider, models, false, limits, lib)
+	if err != nil {
+		return nil, err
+	}
+	scheduler.tools = reg
+	return scheduler, nil
 }
 
 func open(db *sql.DB, provider harness.Provider, models []string, demo bool, limits budget.HostLimits, lib Library) (*Scheduler, error) {
