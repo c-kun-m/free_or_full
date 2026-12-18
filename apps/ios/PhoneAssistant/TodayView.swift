@@ -92,6 +92,11 @@ struct TodayView: View {
         }
         .navigationTitle("今日")
         .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button { day.sticker = StickerPrompt(text: "") } label: {
+                    Label("做表情包", systemImage: "face.smiling")
+                }.accessibilityIdentifier("makeSticker")
+            }
             ToolbarItem(placement: .topBarTrailing) { ReceiptPicker() }
             ToolbarItem(placement: .topBarTrailing) {
                 Button { add() } label: { Label("记一笔", systemImage: "plus") }

@@ -125,6 +125,33 @@ final class ClientSmokeTests: XCTestCase {
     #endif
 
     @MainActor
+    func testStickerCreationAndInvalidation() {
+        let app = XCUIApplication()
+        app.launch()
+        XCTAssertTrue(app.tabBars.buttons["今日"].waitForExistence(timeout: 12))
+        app.tabBars.buttons["今日"].tap()
+        let studio = app.buttons["makeSticker"]
+        guard studio.waitForExistence(timeout: 5) else { return XCTFail("No sticker entry point") }
+        studio.tap()
+        let happy = app.buttons["mood-开心"]
+        let tired = app.buttons["mood-困了"]
+        XCTAssertTrue(tired.waitForExistence(timeout: 5))
+        tired.tap()
+        let render = app.buttons["renderSticker"]
+        XCTAssertTrue(render.waitForExistence(timeout: 6))
+        render.tap()
+        let share = app.buttons["shareSticker"]
+        XCTAssertTrue(share.waitForExistence(timeout: 6))
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "Sticker studio"; shot.lifetime = .keepAlways; add(shot)
+        happy.tap()
+        XCTAssertTrue(share.waitForNonExistence(timeout: 4))
+        XCTAssertTrue(render.exists)
+        app.buttons["closeStudio"].tap()
+        XCTAssertTrue(studio.waitForExistence(timeout: 6))
+    }
+
+    @MainActor
     func testLaunchAndPairingForm() {
         let app = XCUIApplication()
         app.launch()

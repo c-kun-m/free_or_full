@@ -135,6 +135,7 @@ struct ContentView: View {
 
     private var composed: some View {
         pages
+        .sheet(item: $day.sticker) { prompt in StickerEditor(prompt: prompt) }
         .sheet(item: $day.sheet) { draft in
             ExpenseEditor(draft: draft).environmentObject(model).environmentObject(day)
         }
@@ -204,7 +205,12 @@ struct ContentView: View {
     private func submit() {
         hush()
         let text = model.draft
-        if let lookup = OfflineLookup.parse(text) {
+        if let sticker = StickerPrompt.parse(text) {
+            model.draft = ""
+            model.nextContext = .regular
+            day.show(nil)
+            day.sticker = sticker
+        } else if let lookup = OfflineLookup.parse(text) {
             model.draft = ""
             model.nextContext = .regular
             day.show(lookup.result(entries: model.offlineMemory, chats: model.chats))

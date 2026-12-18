@@ -30,6 +30,7 @@ final class DayModel: ObservableObject {
     @Published var period: BookPeriod = .day
     @Published var offset = 0
     @Published var displayed = 50
+    @Published var sticker: StickerPrompt?
     @Published var sheet: ExpenseDraft?
     @Published var agendaDraft: AgendaDraft?
     @Published var reply: DayReply?
