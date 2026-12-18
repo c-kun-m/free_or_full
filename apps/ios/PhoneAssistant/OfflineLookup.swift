@@ -49,13 +49,16 @@ enum OfflineLookup: Equatable, Sendable {
         }
         let keys = query.lowercased().split(whereSeparator: { $0.isWhitespace }).map(String.init)
         guard query.count <= 80, keys.count <= 8 else { return reply("请用简短的关键词查找，本次未联网。") }
+        let search = keys.map { key in
+            (key, String.CompareOptions.literal.union(key.uppercased() == key ? [] : .caseInsensitive))
+        }
         var matches: [(text: String, score: Int, position: Int)] = []
         var seen = Set<String>()
         for (i, item) in candidates.enumerated() {
             var strength = 0
             var anchor: String.Index?
-            for key in keys {
-                if let hit = item.0.range(of: key, options: .caseInsensitive) {
+            for (key, options) in search {
+                if let hit = item.0.range(of: key, options: options) {
                     strength += 10
                     if anchor == nil { anchor = hit.lowerBound }
                 } else if item.1.contains(where: { $0.localizedCaseInsensitiveContains(key) }) {
@@ -78,6 +81,10 @@ enum OfflineLookup: Equatable, Sendable {
         }
         let lines = matches.prefix(3).map { "· " + $0.text }.joined(separator: "\n")
         return reply("\(label) · \(matches.count) 条匹配，最多显示 3 条\n" + lines)
+    }
+
+    nonisolated func search(entries: [MemoryEntry]?, chats: [ChatTurnRecord]) async -> DayReply {
+        result(entries: entries, chats: chats)
     }
 
     private func reply(_ message: String) -> DayReply { DayReply(message, allowAutomaticRead: false) }

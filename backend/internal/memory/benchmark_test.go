@@ -13,7 +13,7 @@ import (
 
 // Stable synthetic IDs avoid a physically sorted index by accident. Use one
 // seed transaction so fixture creation never measures 10,000 fsyncs.
-func benchmarkStore(b *testing.B, size int) *Store {
+func benchmarkStore(b *testing.B, size int, one ...bool) *Store {
 	b.Helper()
 	db, err := storage.Open(filepath.Join(b.TempDir(), "memory.sqlite"))
 	if err != nil {
@@ -35,7 +35,7 @@ func benchmarkStore(b *testing.B, size int) *Store {
 	for i := range size {
 		sum := sha256.Sum256([]byte(fmt.Sprint(i)))
 		device, body := "other", "晚上散步，喜欢燕麦咖啡"
-		if i%5 == 0 {
+		if i%5 == 0 || len(one) > 0 && one[0] {
 			device, body = "phone", "早餐喜欢燕麦咖啡"
 			if i%250 == 0 {
 				body += "，也喝西湖龙井"
@@ -65,12 +65,16 @@ func BenchmarkMemory(b *testing.B) {
 	runMemoryBench(b, 10000)
 }
 
+func BenchmarkSingleOwnerArchive(b *testing.B) {
+	runMemoryBench(b, 100000, true)
+}
+
 func BenchmarkLargeArchive(b *testing.B) {
 	runMemoryBench(b, 100000)
 }
 
-func runMemoryBench(b *testing.B, size int) {
-	m := benchmarkStore(b, size)
+func runMemoryBench(b *testing.B, size int, one ...bool) {
+	m := benchmarkStore(b, size, one...)
 	for _, tc := range []struct {
 		name, query string
 		list        bool
@@ -78,6 +82,8 @@ func runMemoryBench(b *testing.B, size int) {
 	}{
 		{"RareHan", "西湖龙井", false, 4},
 		{"CommonHan", "喜欢燕麦咖啡", false, 4},
+		{"NaturalQuestion", "我喜欢燕麦咖啡吗", false, 4},
+		{"Mixed", "燕麦咖啡 西湖龙井", false, 4},
 		{"OtherOwnerOnly", "晚上散步", false, 0},
 		{"Recent", "", true, 100},
 		{"Substring", "西湖龙井", true, min(size/250, 100)},
@@ -107,6 +113,7 @@ func runMemoryBench(b *testing.B, size int) {
 			slices.Sort(us)
 			b.ReportMetric(us[(len(us)-1)/2], "p50-us")
 			b.ReportMetric(us[(95*len(us)+99)/100-1], "p95-us")
+			b.ReportMetric(us[(99*len(us)+99)/100-1], "p99-us")
 		})
 	}
 }

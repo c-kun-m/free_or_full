@@ -351,6 +351,12 @@ func recall(db *sql.DB, owner, query string, local bool) ([]string, error) {
 			if e != nil {
 				return nil, e
 			}
+			if len(complete) < 4 && len(tokens) > 1 {
+				complete, e = uncommonMatches(db, owner, string(keys), local)
+				if e != nil {
+					return nil, e
+				}
+			}
 			if len(complete) == 4 {
 				for _, text := range complete {
 					out = append(out, excerpt(text, query, tokens))

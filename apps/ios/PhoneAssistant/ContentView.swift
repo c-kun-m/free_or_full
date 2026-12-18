@@ -176,7 +176,7 @@ struct ContentView: View {
     var body: some View {
         spoken
         .onChange(of: model.connectionGeneration) { _, _ in
-            if day.reply?.allowAutomaticRead == false { day.show(nil) }
+            day.show(day.reply?.allowAutomaticRead == false ? nil : day.reply)
             hush()
         }
         .onChange(of: voice.audioInterrupted) { _, _ in model.silence() }
@@ -219,7 +219,12 @@ struct ContentView: View {
         } else if let lookup = OfflineLookup.parse(text) {
             model.draft = ""
             model.nextContext = .regular
-            day.show(lookup.result(entries: model.offlineMemory, chats: model.chats))
+            let paired = model.connectionGeneration
+            Task {
+                if model.connectionGeneration == paired {
+                    await day.lookup(lookup, entries: model.offlineMemory, chats: model.chats)
+                }
+            }
         } else if let command = LocalCommand.parse(text) {
             if case .spending = command { model.draft = "" }
             if case .upcoming = command { model.draft = "" }

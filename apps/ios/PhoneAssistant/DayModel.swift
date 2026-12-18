@@ -78,6 +78,14 @@ final class DayModel: ObservableObject {
         self.reply = reply
     }
 
+    func lookup(_ key: OfflineLookup, entries: [MemoryEntry]?, chats: [ChatTurnRecord]) async {
+        let token = UUID()
+        latestCommand = token
+        reply = nil
+        let result = await key.search(entries: entries, chats: chats)
+        if !Task.isCancelled && token == latestCommand { reply = result }
+    }
+
     func command(_ intent: LocalCommand, original: String, at date: Date = Date()) async {
         let id = UUID()
         latestCommand = id

@@ -125,17 +125,23 @@ func (s *Store) Browse(owner, q, filter string, offset int) ([]Entry, error) {
 	return out, rows.Err()
 }
 
-// A hit covering every unique query token already has the maximum score.
+// Terms with no postings for this owner cannot affect any score. This
+// includes many prefixes and question particles in natural-language queries.
+// A hit covering every remaining term already has the maximum score.
 // If four of the top ranked eligible rows do, nothing outside this prefix
 // can outrank them. Otherwise run the full postings query, without sampling.
 func fullMatches(db *sql.DB, owner, keys string, local bool) ([]string, error) {
-	rows, err := db.Query(`WITH recent AS MATERIALIZED(
+	rows, err := db.Query(`WITH words AS MATERIALIZED(
+        SELECT value FROM json_each(?2) w WHERE EXISTS(
+            SELECT 1 FROM memory_terms t WHERE t.owner=?1 AND t.term=w.value
+        )
+    ), recent AS MATERIALIZED(
         SELECT id FROM memories WHERE owner=?1 AND state='confirmed' AND archived=0
         ORDER BY priority DESC,updated DESC,rowid DESC LIMIT 12
     )
     SELECT m.body FROM recent r CROSS JOIN memories m ON m.id=r.id
-    WHERE m.owner=?1 AND `+eligibleSQL+` AND NOT EXISTS(
-        SELECT 1 FROM json_each(?2) word WHERE NOT EXISTS(
+    WHERE EXISTS(SELECT 1 FROM words) AND m.owner=?1 AND `+eligibleSQL+` AND NOT EXISTS(
+        SELECT 1 FROM words word WHERE NOT EXISTS(
             SELECT 1 FROM memory_terms t WHERE t.owner=?1 AND t.term=word.value AND t.id=m.id
         )
     )
