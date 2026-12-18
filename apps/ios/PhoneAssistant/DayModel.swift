@@ -5,6 +5,7 @@ struct ExpenseDraft: Identifiable {
     let id = UUID()
     let entries: [Expense]
     var original: String?
+    var receiptNotice: String?
     var editing: Bool { entries.first?.revision != 0 }
 }
 

@@ -86,12 +86,13 @@ struct TodayView: View {
                     }
                 }
             } header: { Text("支出明细") } footer: {
-                Label("保存在这台 iPhone，断开电脑也能记账和查账。", systemImage: "lock")
+                Label("数据保存在这台 iPhone。点右上角扫描图标可选择一张付款截图，在本机识别后确认入账。", systemImage: "lock")
                     .font(.caption)
             }
         }
         .navigationTitle("今日")
         .toolbar {
+            ToolbarItem(placement: .topBarTrailing) { ReceiptPicker() }
             ToolbarItem(placement: .topBarTrailing) {
                 Button { add() } label: { Label("记一笔", systemImage: "plus") }
                     .accessibilityIdentifier("addExpense")

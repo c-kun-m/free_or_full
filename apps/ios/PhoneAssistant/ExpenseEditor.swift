@@ -35,7 +35,7 @@ struct ExpenseEditor: View {
     private var entries: [Expense] { items.map(\.entry) }
     private var title: String {
         if draft.editing { return "编辑支出" }
-        return draft.original != nil || items.count > 1 ? "核对支出" : "记一笔"
+        return draft.original != nil || draft.receiptNotice != nil || items.count > 1 ? "核对支出" : "记一笔"
     }
 
     var body: some View {
@@ -44,6 +44,11 @@ struct ExpenseEditor: View {
                 Section {
                     LabeledContent("\(items.count) 笔合计", value: Yuan.display(entries.reduce(0) { $0 + $1.fen }))
                         .font(.headline).monospacedDigit()
+                    if let warning = draft.receiptNotice {
+                        Label(warning, systemImage: "doc.text.viewfinder")
+                            .font(.subheadline).foregroundStyle(.orange)
+                            .accessibilityIdentifier("receiptNotice")
+                    }
                     if let issue { Text(issue).foregroundStyle(.red) }
                 } footer: {
                     Text("记录只保存在这台手机。保存前请核对金额、分类和时间。")

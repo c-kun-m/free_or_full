@@ -217,6 +217,19 @@ actor DayBook {
         return try connection().read(sql, args) { try decode(type, $0) }
     }
 
+    func mayDuplicate(_ reading: ReceiptReading) throws -> Bool {
+        let item = reading.expense
+        let window = reading.hasDate ?
+            DateInterval(start: item.date.addingTimeInterval(-120), duration: 241) :
+            BookPeriod.day.interval(at: item.date)
+        var args = try range(window)
+        args.append(.number(item.fen))
+        let hits = try connection().read("""
+            SELECT 1 FROM day_entries WHERE kind='expense' AND stamp>=? AND stamp<? AND amount=? LIMIT 1
+            """, args) { _ in true }
+        return !hits.isEmpty
+    }
+
     func spending(_ interval: DateInterval) throws -> Spending {
         let groups = try connection().read("""
             SELECT category,count(*),sum(amount) FROM day_entries
