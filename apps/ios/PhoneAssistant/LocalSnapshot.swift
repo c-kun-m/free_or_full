@@ -13,11 +13,14 @@ struct LocalSnapshot: Codable {
     var offlineMemory: [MemoryEntry]? = nil
     var pendingStop: Bool? = nil
 
+    static func binding(_ config: ConnectionConfig) -> String {
+        SHA256.hash(data: Data((config.address + config.token).utf8))
+            .map { String(format: "%02x", $0) }.joined()
+    }
     static func fileURL(config: ConnectionConfig) throws -> URL {
         let directory = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
             appropriateFor: nil, create: true)
-        let key = SHA256.hash(data: Data((config.address + config.token).utf8))
-            .map { String(format: "%02x", $0) }.joined()
+        let key = binding(config)
         return directory.appendingPathComponent("chat-v2-" + key + ".json")
     }
     static func load(from url: URL) -> LocalSnapshot? {

@@ -28,14 +28,14 @@ extension DayEntry {
     var indexGroup: String { "" }
 }
 
-private enum Field {
+enum Field {
     case text(String)
     case number(Int64)
 }
 
 // Only DayBook's actor touches this connection. Statements are synchronous
 // and never survive an actor suspension or a transaction boundary.
-private final class BookConnection {
+final class BookConnection {
     let db: OpaquePointer
 
     init(url: URL?) throws {
@@ -64,6 +64,15 @@ private final class BookConnection {
         CREATE INDEX IF NOT EXISTS day_range ON day_entries(kind,stamp DESC,id DESC);
         CREATE TABLE IF NOT EXISTS expense_history(
             id TEXT NOT NULL,revision INTEGER NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(id,revision));
+        CREATE TABLE IF NOT EXISTS book_setup(
+            slot INTEGER PRIMARY KEY CHECK(slot=1),binding TEXT NOT NULL,enabled INTEGER NOT NULL,
+            lease TEXT NOT NULL,cursor INTEGER NOT NULL,verified INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS book_versions(
+            id TEXT PRIMARY KEY,revision INTEGER NOT NULL,seq INTEGER NOT NULL,conflict TEXT);
+        CREATE TABLE IF NOT EXISTS book_outbox(
+            seq INTEGER PRIMARY KEY AUTOINCREMENT,request TEXT UNIQUE NOT NULL,
+            id TEXT NOT NULL,base INTEGER NOT NULL,body TEXT);
+        CREATE INDEX IF NOT EXISTS book_outbox_row ON book_outbox(id,base);
         CREATE TABLE IF NOT EXISTS day_deleted(
             kind TEXT NOT NULL,id TEXT NOT NULL,PRIMARY KEY(kind,id));
         """
@@ -112,12 +121,12 @@ actor DayBook {
         .appending(path: "PrivateDayBook", directoryHint: .isDirectory).appending(path: "daybook.sqlite"))
     private let url: URL?
     private var opened: BookConnection?
-    private let encoder = JSONEncoder()
-    private let decoder = JSONDecoder()
+    let encoder = JSONEncoder()
+    let decoder = JSONDecoder()
 
     init(url: URL?) { self.url = url }
 
-    private func connection() throws -> BookConnection {
+    func connection() throws -> BookConnection {
         if let opened { return opened }
         let db = try BookConnection(url: url)
         opened = db
@@ -126,7 +135,7 @@ actor DayBook {
 
     func close() { opened = nil }
 
-    private func transaction<T>(_ work: (BookConnection) throws -> T) throws -> T {
+    func transaction<T>(_ work: (BookConnection) throws -> T) throws -> T {
         let conn = try connection()
         try conn.write("BEGIN IMMEDIATE")
         do {
@@ -139,7 +148,7 @@ actor DayBook {
         }
     }
 
-    private func decode<T: DayEntry>(_ type: T.Type, _ row: OpaquePointer) throws -> T {
+    func decode<T: DayEntry>(_ type: T.Type, _ row: OpaquePointer) throws -> T {
         guard let bytes = sqlite3_column_text(row, 0) else { throw BookError.corrupt }
         let data = Data(bytes: bytes, count: Int(sqlite3_column_bytes(row, 0)))
         guard let value = try? decoder.decode(T.self, from: data), value.valid,
@@ -160,6 +169,7 @@ actor DayBook {
             else { throw BookError.invalid }
         guard Set(entries.map(\.id)).count == entries.count else { throw BookError.duplicate }
         return try transaction { conn in
+            let copying = T.tableKey == Expense.tableKey ? try hasMirror(conn) : false
             var saved: [T] = []
             for entry in entries {
                 var next = entry
@@ -186,6 +196,7 @@ actor DayBook {
                     ON CONFLICT(kind,id) DO UPDATE SET revision=excluded.revision,stamp=excluded.stamp,
                     amount=excluded.amount,category=excluded.category,payload=excluded.payload
                     """, key + values)
+                if copying, let expense = next as? Expense { try enqueue(conn, expense.id, expense) }
                 saved.append(next)
             }
             return saved
@@ -199,13 +210,14 @@ actor DayBook {
                 else { throw BookError.changed }
             if T.tableKey == Expense.tableKey {
                 try conn.write("DELETE FROM expense_history WHERE id=?", [.text(entry.id.uuidString)])
+                if try hasMirror(conn) { try enqueue(conn, entry.id, nil) }
             }
             try conn.write("DELETE FROM day_entries WHERE kind=? AND id=?", key)
             try conn.write("INSERT INTO day_deleted(kind,id) VALUES(?,?)", key)
         }
     }
 
-    private func stamp(_ date: Date) throws -> Int64 {
+    func stamp(_ date: Date) throws -> Int64 {
         let value = date.timeIntervalSince1970 * 1000
         guard value.isFinite, abs(value) < 1e15 else { throw BookError.invalid }
         return Int64(value.rounded(.down))

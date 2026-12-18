@@ -7,6 +7,8 @@ final class AssistantModel: ObservableObject {
     @Published var chats: [ChatTurnRecord] = []
     @Published private(set) var conversation: String?
     @Published var draft = "" { didSet { scheduleCacheWrite() } }
+    @Published private(set) var supportsBook = false
+    @Published private(set) var bookBinding: String?
     @Published private(set) var didRestore = false
     @Published var agentConfigured = false
     @Published private(set) var chatModels: [String]?
@@ -155,6 +157,8 @@ final class AssistantModel: ObservableObject {
         agentConfigured = false
         sendingRequest = nil
         supportsRequestStop = false
+        supportsBook = false
+        bookBinding = nil
         stopInFlight = nil
         chatModels = nil
         hasMemory = false
@@ -162,6 +166,7 @@ final class AssistantModel: ObservableObject {
         if let api { await api.close() }
         api = nextAPI
         snapshotURL = nextCache
+        bookBinding = LocalSnapshot.binding(config)
         let cached = LocalSnapshot.load(from: nextCache)
         cursor = cached?.cursor ?? 0
         chatModel = cached?.chatModel
@@ -199,6 +204,7 @@ final class AssistantModel: ObservableObject {
         chatModels = info.assistant.chat_models
         isDemo = info.assistant.demo == true
         supportsRequestStop = info.assistant.stop_by_request == true
+        supportsBook = info.assistant.expense_sync == true
         hasMemory = info.assistant.memory == true
         if hasMemory { syncMemory(api) }
         else {

@@ -40,6 +40,8 @@ struct Expense: DayEntry {
     var title = ""
     var fen: Int64 = 0
     var kind: ExpenseKind = .other
+    var source: String?
+    var offsetMinutes: Int?
     var indexAmount: Int64 { fen }
     var indexGroup: String { kind.rawValue }
     var valid: Bool {

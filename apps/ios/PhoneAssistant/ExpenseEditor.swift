@@ -55,7 +55,7 @@ struct ExpenseEditor: View {
                     }
                     if let issue { Text(issue).foregroundStyle(.red) }
                 } footer: {
-                    Text("记录只保存在这台手机。保存前请核对金额、分类和时间。")
+                    Text("保存前请核对金额、分类和时间。默认保存在本机，可在「今日」开启电脑同步。")
                 }
                 ForEach($items) { $item in
                     Section {

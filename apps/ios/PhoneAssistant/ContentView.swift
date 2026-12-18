@@ -5,6 +5,7 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var voice = VoiceController()
     @StateObject private var day = DayModel()
+    @StateObject private var mirror = BookCoordinator()
     @StateObject private var agenda = AgendaModel()
     @AppStorage("pa.readReplies") private var readReplies = false
     @AppStorage("pa.bargeWhileReading") private var bargeWhileReading = false
@@ -145,6 +146,8 @@ struct ContentView: View {
         .sheet(item: $day.agendaDraft) { draft in
             AgendaEditor(draft: draft).environmentObject(model).environmentObject(agenda).environmentObject(day)
         }
+        .background(BookSyncTrigger())
+        .environmentObject(mirror)
         .environmentObject(day)
         .environmentObject(agenda)
     }

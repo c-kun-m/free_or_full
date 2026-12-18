@@ -76,7 +76,7 @@ func Open(path string) (*Store, error) {
         seq INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT NOT NULL REFERENCES devices(id), body BLOB NOT NULL
       );
       CREATE INDEX IF NOT EXISTS replay ON events(owner,seq);
-    `)
+    ` + bookSchema)
 	if err != nil {
 		db.Close()
 		return nil, err

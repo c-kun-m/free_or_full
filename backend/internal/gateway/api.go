@@ -46,6 +46,7 @@ func New(ctx context.Context, db *storage.Store, rt *harness.Runtime) (*API, str
 	rand.Read(random[:])
 	code := hex.EncodeToString(random[:])
 	a := &API{db: db, rt: rt, shutdown: ctx, code: sha256.Sum256([]byte(code)), expires: time.Now().Add(5 * time.Minute), mux: http.NewServeMux()}
+	a.registerBook()
 	a.mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		send(w, 200, map[string]any{"ok": true, "protocol_version": 1})
 	})
@@ -55,7 +56,7 @@ func New(ctx context.Context, db *storage.Store, rt *harness.Runtime) (*API, str
 		if rt.Demo() {
 			name = "Go · 模拟环境"
 		}
-		send(w, 200, map[string]any{"protocol_version": 1, "project_name": name, "assistant": map[string]any{"configured": true, "framework": "native", "demo": rt.Demo(), "chat_models": rt.ChatModels(), "memory": true, "stop_by_request": true}})
+		send(w, 200, map[string]any{"protocol_version": 1, "project_name": name, "assistant": map[string]any{"configured": true, "framework": "native", "demo": rt.Demo(), "chat_models": rt.ChatModels(), "memory": true, "stop_by_request": true, "expense_sync": true}})
 		return nil
 	})
 	for _, path := range []string{"GET /v1/snapshot", "GET /v1/tasks"} {
@@ -164,6 +165,8 @@ func (a *API) allow(r *http.Request, owner string) bool {
 		}
 		key = "device:" + owner
 		switch r.Pattern {
+		case "GET /v2/changes", "POST /v2/changes", "POST /v2/operations":
+			key, limit = "book:"+owner, 240
 		case "GET /v1/chats/{id}", "GET /v1/tasks/{id}":
 			// A streaming turn can commit every 80 ms, or 750 updates/minute.
 			key, limit = "updates:"+owner, 1200

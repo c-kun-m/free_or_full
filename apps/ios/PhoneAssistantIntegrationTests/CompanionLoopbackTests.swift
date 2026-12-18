@@ -195,6 +195,8 @@ final class CompanionLoopbackTests: XCTestCase {
             _ = try await api.post("v1/chats", body: early, as: ChatTurnRecord.self)
             XCTFail("A delayed request ran despite a confirmed interruption")
         } catch ClientError.http(409, _) {}
+        XCTAssertTrue(model.supportsBook)
+        try await verifyBookSync(api, binding: XCTUnwrap(model.bookBinding))
         try await sampleChatLatency(api)
         let service = GoalService(api: api)
         var plan = GoalInput()
@@ -319,6 +321,40 @@ final class CompanionLoopbackTests: XCTestCase {
         let reverted = try await api.post("v2/persona/commands", body: undo, as: PersonaSnapshot.self)
         XCTAssertEqual(reverted.current["detail"], 3)
         print("iOS loopback verified Dreaming report, proposed goal, growth and rollback")
+    }
+
+    private func verifyBookSync(_ api: any CompanionTransport, binding: String) async throws {
+        let phone = DayBook(url: nil)
+        let remote = CompanionBook(api: api)
+        let sync = BookReplicator(book: phone, remote: remote)
+        let one = Expense(title: "午饭", fen: 3800, kind: .food)
+        var fresh = try await phone.save([one])[0]
+        try await sync.exchange(for: binding)
+        let empty = try await remote.pull(after: 0)
+        XCTAssertTrue(empty.changes.isEmpty)
+        try await phone.enableMirror(binding: binding)
+        let active = try await phone.session(binding)
+        let original = try await phone.pendingBatch(XCTUnwrap(active))
+        _ = try await remote.push(original) // Simulate losing the server response.
+        fresh.fen = 2800
+        _ = try await phone.save([fresh])
+        try await sync.exchange(for: binding)
+        let replay = try await remote.push(original)
+        XCTAssertEqual(replay.receipts.first?.version, 1)
+        let server = try await remote.pull(after: 0)
+        XCTAssertEqual(server.changes.map(\.entry?.fen), [2800])
+        let local = try await phone.list(Expense.self)
+        XCTAssertEqual(local.map(\.fen), [2800])
+        let meta = try await phone.mirrorStatus()
+        XCTAssertEqual(meta.pending, 0)
+        XCTAssertEqual(meta.cursor, 2)
+        try await phone.remove(local[0])
+        try await sync.exchange(for: binding)
+        let final = try await remote.pull(after: 2)
+        XCTAssertEqual(final.changes.count, 1)
+        XCTAssertTrue(final.changes[0].deleted)
+        XCTAssertNil(final.changes[0].entry)
+        print("iOS loopback verified local privacy, lost expense response, correction, retry and tombstone")
     }
 
     private func sampleChatLatency(_ api: any CompanionTransport) async throws {

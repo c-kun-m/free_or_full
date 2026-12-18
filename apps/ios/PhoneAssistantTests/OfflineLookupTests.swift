@@ -32,6 +32,26 @@ final class OfflineLookupTests: XCTestCase {
         XCTAssertFalse(match.allowAutomaticRead)
         XCTAssertTrue(OfflineLookup.memory("早餐 偏好").result(entries: entries, chats: []).text.hasSuffix("偏好 6"))
     }
+    func testPhoneCachePerformance() {
+        let facts = (0..<50).map { fact("我喜欢燕麦咖啡，第 \($0) 条。") }
+        let chats = (0..<100).map { n in
+            ChatTurnRecord(id: String(n), request_id: "r", conversation_id: "c", prompt: "你还记得吗",
+                           output: String(repeating: "这是一个很长的聊天记录", count: 150) + "上海散步 \(n)",
+                           status: "succeeded", error: nil, task_ids: [], created_at: "today", version: 1)
+        }
+        for (key, query) in [("facts", OfflineLookup.memory("燕麦咖啡")), ("chats", .history("上海散步"))] {
+            var times = [Double]()
+            for n in 0...100 {
+                let start = DispatchTime.now().uptimeNanoseconds
+                let result = query.result(entries: facts, chats: chats)
+                let ms = Double(DispatchTime.now().uptimeNanoseconds-start)/1e6
+                XCTAssertTrue(result.text.contains("匹配"))
+                if n > 0 { times.append(ms) }
+            }
+            times.sort()
+            print(String(format: "iOS lookup %@ n=100 P50=%.2fms P95=%.2fms P99=%.2fms", key,times[49],times[94],times[98]))
+        }
+    }
     func testHistoryCentersOnFarMatchAndExcludesCancelledOutput() {
         let repeated = String(repeating: "今天很开心", count: 550)
         let chats = ["succeeded", "cancelled"].map { status in

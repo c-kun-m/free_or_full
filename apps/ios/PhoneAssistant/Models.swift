@@ -96,5 +96,6 @@ struct ServiceInfo: Decodable, Sendable {
         let chat_models: [String]?
         let memory: Bool?
         let stop_by_request: Bool?
+        let expense_sync: Bool?
     }
 }

@@ -130,7 +130,17 @@ final class DayModel: ObservableObject {
         guard !saving, !entries.isEmpty else { throw BookError.invalid }
         saving = true
         defer { saving = false }
-        let result = try await book.save(entries)
+        let normalized = entries.map { row in
+            var item = row
+            if item.source == nil {
+                item.source = draft.receiptNotice != nil ? "screenshot" : (draft.original != nil && !draft.editing ? "command" : "manual")
+            }
+            if item.offsetMinutes == nil || draft.entries.first(where: { $0.id == row.id })?.date != row.date {
+                item.offsetMinutes = TimeZone.current.secondsFromGMT(for: row.date) / 60
+            }
+            return item
+        }
+        let result = try await book.save(normalized)
         latestCommand = UUID()
         if draft.original != nil {
             let total = result.reduce(Int64(0)) { $0 + $1.fen }

@@ -43,6 +43,7 @@ struct TodayView: View {
             Section {
                 ExpenseOverview(header: header, showBreakdown: $showBreakdown)
             }.listRowInsets(EdgeInsets())
+            Section { BookSettingsLink() }
             if let error = day.issue {
                 Section {
                     Text(error).foregroundStyle(.red)
@@ -86,7 +87,7 @@ struct TodayView: View {
                     }
                 }
             } header: { Text("支出明细") } footer: {
-                Label("数据保存在这台 iPhone。点右上角扫描图标可选择一张付款截图，在本机识别后确认入账。", systemImage: "lock")
+                Label("点右上角扫描图标选择付款截图，在本机识别后确认入账。", systemImage: "doc.text.viewfinder")
                     .font(.caption)
             }
         }
