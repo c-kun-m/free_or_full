@@ -35,6 +35,7 @@ var ErrBusy = &Fault{http.StatusTooManyRequests, "任务队列已满"}
 var requestID = regexp.MustCompile("^[A-Za-z0-9_-]{1,100}$")
 
 type execution struct {
+	owner  string
 	cancel context.CancelFunc
 	answer chan bool
 }
@@ -79,6 +80,32 @@ func (rt *Runtime) Close() {
 	}
 	rt.mu.Unlock()
 	rt.wg.Wait()
+}
+
+// Revoke prevents queued work from starting even when a provider ignores
+// cancellation. A failed write to the audit record cannot restore access.
+func (rt *Runtime) Revoke(owner string) error {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	if err := rt.db.Revoke(owner); err != nil {
+		return err
+	}
+	for _, run := range rt.active {
+		if run.owner == owner {
+			run.cancel()
+		}
+	}
+	rt.pending = slices.DeleteFunc(rt.pending, func(r storage.Record) bool {
+		if r.Device != owner {
+			return false
+		}
+		r.Status = "cancelled"
+		if err := rt.db.Save(&r, nil); err != nil {
+			log.Print("unable to record withdrawn task")
+		}
+		return true
+	})
+	return nil
 }
 
 func (rt *Runtime) Submit(owner, kind string, cmd storage.Command) (storage.Record, error) {
@@ -172,7 +199,7 @@ func (rt *Runtime) pump() {
 
 func (rt *Runtime) start(r storage.Record) {
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
-	run := &execution{cancel: cancel}
+	run := &execution{cancel: cancel, owner: r.Device}
 	rt.active[r.ID] = run
 	if r.Chat != nil {
 		rt.chatID[r.Device] = r.ID

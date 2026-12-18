@@ -10,6 +10,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"flag"
@@ -83,6 +84,8 @@ func certificate(path string) (tls.Certificate, error) {
 }
 
 func run() error {
+	listDevices := flag.Bool("list-devices", false, "List paired device IDs in this data directory while the service is stopped")
+	revoke := flag.String("revoke-device", "", "Revoke one exact device ID offline and exit")
 	demo := flag.Bool("demo", false, "Use the isolated offline simulator")
 	listen := flag.String("listen", "127.0.0.1:4319", "HTTPS address")
 	dir := flag.String("data", "", "Private service data directory")
@@ -103,6 +106,32 @@ func run() error {
 	codexModel := flag.String("codex-model", "", "Model for read-only Codex questions")
 	codexDaily := flag.Int("codex-daily", 0, "Shared daily Codex turn cap (1-100, not a currency cap)")
 	flag.Parse()
+	var hasRevoke bool
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "revoke-device" {
+			hasRevoke = true
+		}
+	})
+	if hasRevoke && *revoke == "" {
+		return errors.New("a full device ID is required")
+	}
+	if *listDevices || *revoke != "" {
+		if flag.NArg() != 0 || *listDevices && *revoke != "" {
+			return errors.New("choose only --list-devices or --revoke-device <id>")
+		}
+		mode := "live"
+		if *demo {
+			mode = "demo"
+		}
+		if *dir == "" {
+			*dir = filepath.Join(".local", "go-"+mode)
+		}
+		devices, err := storage.OfflineDevices(filepath.Join(*dir, "go-"+mode+".sqlite"), *revoke)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(devices)
+	}
 	caps := budget.ToolCaps{WebProvider: *web, WebDaily: *webDaily, CodexModel: *codexModel, CodexDaily: *codexDaily}
 	if !(budget.HostLimits{ToolCaps: caps}).Valid() || *codexDaily == 0 && (*codexBin != "" || *codexHome != "") {
 		return errors.New("research tools need a named provider or model and its daily limit")

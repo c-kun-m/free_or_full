@@ -146,6 +146,17 @@ func open(db *sql.DB, provider harness.Provider, models []string, demo bool, lim
 	}
 	return &Scheduler{Persona: profile, db: db, library: lib, provider: provider, demo: demo, Ledger: ledger, Memory: mem, Goals: plans, now: time.Now, running: map[string]active{}, wake: make(chan struct{}, 1)}, nil
 }
+
+// StopDevice is called after the credential is durably revoked. Future
+// budget checks, source selection, and automatic goals all check that flag.
+func (d *Scheduler) StopDevice(owner string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if job, ok := d.running[owner]; ok {
+		job.cancel()
+	}
+}
+
 func (d *Scheduler) Close() {
 	d.mu.Lock()
 	d.stopped = true

@@ -52,7 +52,9 @@ final class CompanionLoopbackTests: XCTestCase {
     func testLibraryRestrictionSurvivesConfirmationAndQuota() async throws {
         let fixture = try readFixture("LocalResearch")
         let cache = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let model = AssistantModel(cacheURL: cache, saveCredentials: { _ in })
+        var stored: ConnectionConfig?
+        var cleared = false
+        let model = AssistantModel(cacheURL: cache, clearCredentials: { cleared = true }, saveCredentials: { stored = $0 })
         defer {
             model.pause()
             try? FileManager.default.removeItem(at: cache)
@@ -105,8 +107,29 @@ final class CompanionLoopbackTests: XCTestCase {
         XCTAssertEqual(settings.usage?.library_today, 1)
         XCTAssertEqual(settings.usage?.month_micro, 0)
         XCTAssertEqual(settings.usage?.usd_month_micro, 0)
-        await api.close()
         print("iOS loopback verified local documents, excluded symlinks and checked budget")
+        XCTAssertTrue(model.supportsRevocation)
+        XCTAssertNotNil(model.deviceID)
+        let stale = try CompanionAPI(config: XCTUnwrap(stored))
+        let book = DayBook(url: nil)
+        let binding = try XCTUnwrap(model.bookBinding)
+        try await book.enableMirror(binding: binding)
+        model.draft = "old device"
+        try await model.unpair(revoke: true, book: book)
+        XCTAssertTrue(cleared)
+        XCTAssertFalse(model.isPaired)
+        XCTAssertNil(model.api)
+        XCTAssertNil(model.deviceID)
+        XCTAssertTrue(model.draft.isEmpty)
+        let status = try await book.mirrorStatus()
+        XCTAssertFalse(status.enabled)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: cache.path))
+        do {
+            _ = try await stale.get("v1/info", as: ServiceInfo.self)
+            XCTFail("Revoked device still authorized")
+        } catch ClientError.http(401, _) {}
+        await stale.close()
+        print("iOS loopback verified self-revocation, local cleanup and old credential rejection")
     }
 
     func testPinnedPairingDreamingRecallAndInterruption() async throws {

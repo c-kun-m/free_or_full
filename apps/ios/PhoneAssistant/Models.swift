@@ -97,5 +97,7 @@ struct ServiceInfo: Decodable, Sendable {
         let memory: Bool?
         let stop_by_request: Bool?
         let expense_sync: Bool?
+        let device_revoke: Bool?
+        let device_id: String?
     }
 }

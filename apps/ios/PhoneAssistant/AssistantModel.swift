@@ -8,6 +8,8 @@ final class AssistantModel: ObservableObject {
     @Published private(set) var conversation: String?
     @Published var draft = "" { didSet { scheduleCacheWrite() } }
     @Published private(set) var supportsBook = false
+    @Published private(set) var supportsRevocation = false
+    @Published private(set) var deviceID: String?
     @Published private(set) var bookBinding: String?
     @Published private(set) var didRestore = false
     @Published var agentConfigured = false
@@ -53,13 +55,16 @@ final class AssistantModel: ObservableObject {
     private let cacheOverride: URL?
     private let makeAPI: @Sendable (ConnectionConfig) throws -> any CompanionTransport
     private let saveCredentials: (ConnectionConfig) throws -> Void
+    private let clearCredentials: () throws -> Void
 
     init(cacheURL: URL? = nil,
          makeAPI: @escaping @Sendable (ConnectionConfig) throws -> any CompanionTransport = { try CompanionAPI(config: $0) },
+         clearCredentials: @escaping () throws -> Void = { try CredentialStore.clear() },
          saveCredentials: @escaping (ConnectionConfig) throws -> Void = { try CredentialStore.save($0) }) {
         self.cacheOverride = cacheURL
         self.makeAPI = makeAPI
         self.saveCredentials = saveCredentials
+        self.clearCredentials = clearCredentials
     }
     var visibleChats: [ChatTurnRecord] { Array(chats.filter { $0.conversation_id == conversation }.reversed()) }
     var canSend: Bool { isPaired && isConnected && agentConfigured && !sending && !isPairing && pending == nil && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -147,6 +152,65 @@ final class AssistantModel: ObservableObject {
             return true
         } catch { self.error = error.localizedDescription; return false }
     }
+    // Losing the response to a revoke must not be presented as confirmation.
+    // A failed attempt preserves the token so the user can check the host or retry.
+    func unpair(revoke: Bool, book: DayBook = .shared) async throws {
+        guard !sending, !isPairing, isPaired, let transport = api else {
+            throw ClientError.message("请等当前请求完成。")
+        }
+        isPairing = true
+        defer { isPairing = false }
+        if revoke {
+            guard supportsRevocation, isConnected else { throw ClientError.message("请先连接支持撤销的电脑。") }
+            do {
+                let result = try await transport.post("v2/device/revoke", body: ["confirm": true], as: Acceptance.self)
+                guard result.accepted else { throw ClientError.message("电脑未确认撤销。") }
+            } catch {
+                throw ClientError.message("未收到电脑的撤销确认。请重连或从电脑端核对设备列表。")
+            }
+        }
+        try clearCredentials()
+        pause()
+        let oldFile = snapshotURL
+        let oldBinding = bookBinding
+        connectionGeneration += 1
+        memoryRevision += 1
+        snapshotURL = nil
+        api = nil
+        isPaired = false
+        deviceID = nil
+        supportsRequestStop = false
+        supportsBook = false
+        supportsRevocation = false
+        bookBinding = nil
+        stopInFlight = nil
+        chatModels = nil
+        chatModel = nil
+        agentConfigured = false
+        isDemo = false
+        hasMemory = false
+        offlineMemory = nil
+        clearPending()
+        draft = ""
+        cursor = 0
+        tasks = []
+        chats = []
+        selectConversation(nil)
+        connectionIssue = nil
+        connection = "未连接"
+        await transport.close()
+        if let oldBinding, let link = try? await book.mirrorStatus(), link.binding == oldBinding, link.enabled {
+            try? await book.pauseMirror(binding: oldBinding)
+        }
+        if let file = oldFile, FileManager.default.fileExists(atPath: file.path) {
+            do {
+                guard try file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+                    throw ClientError.message("缓存路径无效。")
+                }
+                try FileManager.default.removeItem(at: file)
+            } catch { throw ClientError.message("已移除配对，但未能删除旧聊天缓存。") }
+        }
+    }
     // Injected transport/cache allow the real client state machine to run in XCTest.
     func connect(_ config: ConnectionConfig, startEvents: Bool = true) async throws {
         let unpairedDraft = isPaired ? "" : draft
@@ -158,6 +222,8 @@ final class AssistantModel: ObservableObject {
         sendingRequest = nil
         supportsRequestStop = false
         supportsBook = false
+        supportsRevocation = false
+        deviceID = nil
         bookBinding = nil
         stopInFlight = nil
         chatModels = nil
@@ -205,6 +271,8 @@ final class AssistantModel: ObservableObject {
         isDemo = info.assistant.demo == true
         supportsRequestStop = info.assistant.stop_by_request == true
         supportsBook = info.assistant.expense_sync == true
+        supportsRevocation = info.assistant.device_revoke == true
+        deviceID = info.assistant.device_id
         hasMemory = info.assistant.memory == true
         if hasMemory { syncMemory(api) }
         else {

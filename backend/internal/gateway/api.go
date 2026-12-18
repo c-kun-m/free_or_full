@@ -27,16 +27,18 @@ import (
 )
 
 type API struct {
-	db       *storage.Store
-	rt       *harness.Runtime
-	mux      *http.ServeMux
-	shutdown context.Context
-	pairing  sync.Mutex
-	code     [32]byte
-	expires  time.Time
-	limits   sync.Mutex
-	counts   map[string]int
-	reset    time.Time
+	devices        sync.Map
+	stopBackground func(string)
+	db             *storage.Store
+	rt             *harness.Runtime
+	mux            *http.ServeMux
+	shutdown       context.Context
+	pairing        sync.Mutex
+	code           [32]byte
+	expires        time.Time
+	limits         sync.Mutex
+	counts         map[string]int
+	reset          time.Time
 }
 
 type endpoint func(http.ResponseWriter, *http.Request, string) error
@@ -47,6 +49,7 @@ func New(ctx context.Context, db *storage.Store, rt *harness.Runtime) (*API, str
 	code := hex.EncodeToString(random[:])
 	a := &API{db: db, rt: rt, shutdown: ctx, code: sha256.Sum256([]byte(code)), expires: time.Now().Add(5 * time.Minute), mux: http.NewServeMux()}
 	a.registerBook()
+	a.route(revokeRoute, a.revoke)
 	a.mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		send(w, 200, map[string]any{"ok": true, "protocol_version": 1})
 	})
@@ -56,7 +59,7 @@ func New(ctx context.Context, db *storage.Store, rt *harness.Runtime) (*API, str
 		if rt.Demo() {
 			name = "Go · 模拟环境"
 		}
-		send(w, 200, map[string]any{"protocol_version": 1, "project_name": name, "assistant": map[string]any{"configured": true, "framework": "native", "demo": rt.Demo(), "chat_models": rt.ChatModels(), "memory": true, "stop_by_request": true, "expense_sync": true}})
+		send(w, 200, map[string]any{"protocol_version": 1, "project_name": name, "assistant": map[string]any{"configured": true, "framework": "native", "demo": rt.Demo(), "chat_models": rt.ChatModels(), "memory": true, "stop_by_request": true, "expense_sync": true, "device_revoke": true, "device_id": owner}})
 		return nil
 	})
 	for _, path := range []string{"GET /v1/snapshot", "GET /v1/tasks"} {
@@ -165,6 +168,8 @@ func (a *API) allow(r *http.Request, owner string) bool {
 		}
 		key = "device:" + owner
 		switch r.Pattern {
+		case revokeRoute:
+			key, limit = "revoke:"+owner, 5
 		case "GET /v2/changes", "POST /v2/changes", "POST /v2/operations":
 			key, limit = "book:"+owner, 240
 		case "GET /v1/chats/{id}", "GET /v1/tasks/{id}":
@@ -244,6 +249,25 @@ func (a *API) route(pattern string, fn endpoint) {
 			fail(w, 429, "Too many requests")
 			return
 		}
+		gate := a.guard(owner)
+		if pattern != "GET /v1/events" {
+			// A slow peer should not keep a read lease indefinitely.
+			_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(20 * time.Second))
+			if pattern == revokeRoute {
+				gate.mu.Lock()
+				defer gate.mu.Unlock()
+			} else {
+				gate.mu.RLock()
+				defer gate.mu.RUnlock()
+			}
+			if gate.revoked {
+				fail(w, 401, "Invalid device credential")
+				return
+			}
+		} else if gate.ctx.Err() != nil {
+			fail(w, 401, "Invalid device credential")
+			return
+		}
 		if err = fn(w, r, owner); err != nil {
 			problem(w, err)
 		}
@@ -268,8 +292,11 @@ func (a *API) events(w http.ResponseWriter, r *http.Request, owner string) error
 		return nil
 	} // Accept already wrote the failure.
 	defer conn.CloseNow()
-	ctx := conn.CloseRead(a.shutdown)
+	ctx := conn.CloseRead(a.guard(owner).ctx)
 	for {
+		if ctx.Err() != nil {
+			return nil
+		}
 		// Subscribe before reading to close the query-to-wait race.
 		signal := a.db.Changes()
 		batch, err := a.db.Events(owner, cursor)
@@ -277,6 +304,9 @@ func (a *API) events(w http.ResponseWriter, r *http.Request, owner string) error
 			return nil
 		}
 		for _, e := range batch {
+			if ctx.Err() != nil {
+				return nil
+			}
 			sendCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 			err = wsjson.Write(sendCtx, conn, e)
 			cancel()
