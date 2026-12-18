@@ -86,6 +86,8 @@ def main():
             (temp / group).mkdir()
             for file in (IOS / group).glob('*.swift'):
                 shutil.copy2(file, temp / group)
+        catalog = Path('PhoneAssistant') / 'Assets.xcassets'
+        shutil.copytree(IOS / catalog, temp / catalog)
         shutil.copy2(IOS / 'project.yml', temp)
         tests = temp / 'PhoneAssistantTests'
         shutil.copy2(IOS / 'PhoneAssistantIntegrationTests' / 'CompanionLoopbackTests.swift', tests)
