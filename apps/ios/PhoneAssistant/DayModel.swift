@@ -32,6 +32,8 @@ final class DayModel: ObservableObject {
     @Published var offset = 0
     @Published var displayed = 50
     @Published var sticker: StickerPrompt?
+    @Published var activityDraft: ActivityDraft?
+    @Published var activityRevision = UUID()
     @Published var alternatives: ExpenseAlternatives?
     @Published var sheet: ExpenseDraft?
     @Published var agendaDraft: AgendaDraft?
@@ -90,6 +92,14 @@ final class DayModel: ObservableObject {
         let id = UUID()
         latestCommand = id
         switch intent {
+        case .activity(let item):
+            activityDraft = ActivityDraft(item: item, original: original)
+        case .activityReport(let query):
+            do {
+                let interval = query.period.interval(at: date, offset: query.offset)
+                let groups = try await book.activities(interval, title: query.title, unit: query.unit)
+                if id == latestCommand && !Task.isCancelled { reply = DayReply(query.answer(groups)) }
+            } catch { if id == latestCommand { reply = DayReply(error.localizedDescription) } }
         case .agenda(let event):
             agendaDraft = AgendaDraft(item: event, original: original)
         case .upcoming(let days):

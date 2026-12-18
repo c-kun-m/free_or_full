@@ -2,6 +2,42 @@ import XCTest
 
 final class ClientSmokeTests: XCTestCase {
     @MainActor
+    func testLocalActivityAndSevenDayChart() {
+        let app = XCUIApplication()
+        app.launch()
+        let tab = app.tabBars.buttons["今日"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 12))
+        tab.tap()
+        let link = app.buttons["activityDashboard"]
+        guard link.waitForExistence(timeout: 5) else { return XCTFail("No activity dashboard") }
+        if !link.isHittable { app.swipeUp() }
+        link.tap()
+        let create = app.buttons["addActivity"]
+        guard create.waitForExistence(timeout: 5) else { return XCTFail("Missing activity button") }
+        create.tap()
+        let preset = app.buttons["preset-阅读"]
+        guard preset.waitForExistence(timeout: 5) else { return XCTFail("Missing preset") }
+        preset.tap()
+        app.buttons["saveActivity"].tap()
+        let total = app.staticTexts["activityTotal"]
+        guard total.waitForExistence(timeout: 6) else { return XCTFail("Missing activity summary") }
+        XCTAssertTrue(total.label.contains("分钟"))
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "Activity trend"
+        shot.lifetime = .keepAlways
+        add(shot)
+        let row = app.buttons["activityRow"].firstMatch
+        if !row.isHittable { app.swipeUp() }
+        guard row.waitForExistence(timeout: 4) else { return XCTFail("Activity not saved") }
+        row.tap()
+        let remove = app.buttons["removeActivity"]
+        guard remove.waitForExistence(timeout: 4) else { return XCTFail("Activity not editable") }
+        remove.tap()
+        app.buttons["确认删除"].tap()
+        XCTAssertTrue(row.waitForNonExistence(timeout: 6))
+    }
+
+    @MainActor
     func testUnpairedExpenseRoundTrip() {
         let app = XCUIApplication()
         app.launch()

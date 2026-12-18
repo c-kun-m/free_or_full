@@ -99,7 +99,7 @@ struct ContentView: View {
                             }
                             .disabled(!canArm)
                             .accessibilityIdentifier("listenOnce")
-                            Toggle("唤醒后直接查本机支出和行程", isOn: $wakeLocalQueries)
+                            Toggle("唤醒后直接查本机支出、事项和行程", isOn: $wakeLocalQueries)
                             Text("输入框为空时可开启，前台听一次，最长 45 秒。说「小管家，今天花了多少钱」。其他内容仅填入输入框。")
                         }
                         Toggle("普通听写仅用本机识别", isOn: $deviceOnlyVoice)
@@ -156,6 +156,9 @@ struct ContentView: View {
         pages
         .sheet(item: $delegated) { prompt in
             if let api = model.api { QuickResearch(prompt, api: api, voice: voice).environmentObject(model) }
+        }
+        .sheet(item: $day.activityDraft) { draft in
+            ActivityEditor(draft: draft).environmentObject(model).environmentObject(day)
         }
         .sheet(item: $day.sticker) { prompt in StickerEditor(prompt: prompt) }
         .sheet(item: $day.alternatives) { choice in
@@ -275,6 +278,7 @@ struct ContentView: View {
             }
         } else if let command = LocalCommand.parse(text) {
             if case .spending = command { model.draft = "" }
+            if case .activityReport = command { model.draft = "" }
             if case .upcoming = command { model.draft = "" }
             Task { await day.command(command, original: text) }
         } else if model.canSend {

@@ -43,7 +43,10 @@ struct TodayView: View {
             Section {
                 ExpenseOverview(header: header, showBreakdown: $showBreakdown)
             }.listRowInsets(EdgeInsets())
-            Section { BookSettingsLink() }
+            Section {
+                ActivityLink()
+                BookSettingsLink()
+            }
             if let error = day.issue {
                 Section {
                     Text(error).foregroundStyle(.red)

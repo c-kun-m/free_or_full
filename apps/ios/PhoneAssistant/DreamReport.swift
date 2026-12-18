@@ -227,7 +227,7 @@ private struct SevenDayUsage: View {
                             RoundedRectangle(cornerRadius: 4).fill(chosen ? Color.teal : Color.teal.opacity(0.3))
                                 .frame(height: max(3, 68 * CGFloat(day.total) / CGFloat(peak)))
                             Text(String(day.date.suffix(5))).font(.caption2).minimumScaleFactor(0.6)
-                        }.frame(maxWidth: .infinity)
+                        }.frame(maxWidth: .infinity).contentShape(Rectangle())
                     }.buttonStyle(.plain)
                     .accessibilityLabel("\(day.date) 使用 \(day.total) 次")
                 }

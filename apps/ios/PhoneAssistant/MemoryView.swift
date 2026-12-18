@@ -263,7 +263,7 @@ private struct MemoryLibrary: View {
                             Text((entry.run_id == nil ? "手动保存" : AnalysisPolicy.names[entry.category] ?? entry.category)
                                 + " · " + String(entry.updated_at.prefix(10)))
                                 .font(.caption).foregroundStyle(.secondary)
-                        }
+                        }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                     }.buttonStyle(.plain)
                 }
             }

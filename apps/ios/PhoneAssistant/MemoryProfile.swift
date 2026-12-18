@@ -251,7 +251,7 @@ struct MemoryBrowser: View {
                         if let tags = entry.profile?.tags, !tags.isEmpty {
                             Text(tags.map { "#" + $0 }.joined(separator: " ")).font(.caption).foregroundStyle(.tint)
                         }
-                    }
+                    }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                 }.buttonStyle(.plain)
             }
             if busy { ProgressView() }
