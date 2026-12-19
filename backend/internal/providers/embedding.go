@@ -34,7 +34,14 @@ func (c *Client) EmbeddingModel() string {
 // EmbedLocal sends one bounded batch to a trusted offline daemon. Never use a
 // cloud fallback. The caller owns the timeout and rechecks note eligibility.
 func (c *Client) EmbedLocal(ctx context.Context, texts []string, stillEligible func() bool) ([][]float64, error) {
-	if c.embedding == "" || len(texts) < 2 || len(texts) > 17 {
+	if len(texts) < 2 {
+		return nil, harness.ErrInvalid
+	}
+	return c.embedBatch(ctx, texts, stillEligible)
+}
+
+func (c *Client) embedBatch(ctx context.Context, texts []string, stillEligible func() bool) ([][]float64, error) {
+	if c.embedding == "" || len(texts) == 0 || len(texts) > 17 {
 		return nil, harness.ErrInvalid
 	}
 	total := 0

@@ -16,10 +16,11 @@ import (
 // SyntheticProbe observes a single benchmark question. It is absent from
 // desktop builds. It never changes the request, response, timeout or model.
 type SyntheticProbe struct {
-	transport  http.RoundTripper
-	chat, rank string
-	mu         sync.Mutex
-	data       TrialData
+	transport   http.RoundTripper
+	chat, rank  string
+	singleQuery bool // Only for a fixed, synthetic in-memory index.
+	mu          sync.Mutex
+	data        TrialData
 }
 
 type TrialData struct {
@@ -102,7 +103,7 @@ func (p *SyntheticProbe) RoundTrip(r *http.Request) (*http.Response, error) {
 	var call TrialCall
 	if rank {
 		call.Count = len(req.Input)
-		if p.rank == "" || req.Model != p.rank || call.Count < 2 || call.Count > 17 || req.Truncate == nil || *req.Truncate || len(req.Messages) != 0 {
+		if p.rank == "" || req.Model != p.rank || call.Count == 0 || call.Count == 1 && !p.singleQuery || call.Count > 17 || req.Truncate == nil || *req.Truncate || len(req.Messages) != 0 {
 			return deny()
 		}
 	} else {
