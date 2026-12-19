@@ -311,6 +311,10 @@ func TestSharedArchive(t *testing.T) {
 	// Adjacent methods may select identical prompts. In the optional
 	// cache control, leave an entire sweep between repeats of a question.
 	separate := os.Getenv("PA_SHARED_SEPARATE") == "yes"
+	only := os.Getenv("PA_SHARED_ANSWER_METHOD")
+	if only != "" && (separate || !a.answers) {
+		t.Fatal("select one generation schedule")
+	}
 	if separate && !a.answers {
 		t.Fatal("separate requires generation")
 	}
@@ -323,6 +327,9 @@ func TestSharedArchive(t *testing.T) {
 	for i, q := range questions {
 		prompt := q.Query + "只答简短结论。记录中找不到答案时只说不知道。"
 		choices, route := a.retrieve(t, prompt)
+		if only != "" && !slices.ContainsFunc(choices, func(s selection) bool { return s.name == only }) {
+			t.Fatal("unsupported answer method")
+		}
 		if separate && i == 0 {
 			sweeps = make([][]pending, len(choices))
 		}
@@ -339,7 +346,7 @@ func TestSharedArchive(t *testing.T) {
 				sweeps[j] = append(sweeps[j], pending{prompt, s, row})
 				continue
 			}
-			if a.answers {
+			if a.answers && (only == "" || s.name == only) {
 				a.generate(t, prompt, s, row)
 			}
 			trialLog(t, row)

@@ -272,9 +272,15 @@ def summarize(rows, answers):
     return result
 
 
-def analyze(events, answers, scope="", separate=False):
+def analyze(events, answers, scope="", separate=False, only=""):
     cases, texts = fixtures(scope)
     methods = SCOPED if scope else METHODS
+    if only and (only not in methods or separate or not answers):
+        raise ValueError("invalid generation method")
+
+    def generate(method):
+        return answers and (not only or only == method)
+
     if len(events) != 1 + len(cases) * len(methods):
         raise ValueError("incomplete trial set")
     info = index_summary(events[0], len(texts))
@@ -292,7 +298,7 @@ def analyze(events, answers, scope="", separate=False):
         group = {}
         for j, row in enumerate(rows[start : start + len(methods)]):
             method = methods[(i + j) % len(methods)]
-            validate_row(row, case, method, answers, texts)
+            validate_row(row, case, method, generate(method), texts)
             group[method] = row
         validate_group(group)
         groups.append(group)
@@ -300,8 +306,10 @@ def analyze(events, answers, scope="", separate=False):
     sensitivity = {}
     for method in methods:
         subset = [g[method] for g in groups]
-        stats[method] = summarize(subset, answers)
-        sensitivity[method] = summarize([x for x in subset if x["id"] not in AMBIGUOUS], answers)
+        stats[method] = summarize(subset, generate(method))
+        sensitivity[method] = summarize(
+            [x for x in subset if x["id"] not in AMBIGUOUS], generate(method)
+        )
     comparisons = Counter()
     themes = {}
     if scope == "new":
@@ -309,7 +317,7 @@ def analyze(events, answers, scope="", separate=False):
             theme_rows = [
                 group for case, group in zip(cases, groups, strict=True) if case["theme"] == theme
             ]
-            themes[theme] = {m: summarize([g[m] for g in theme_rows], answers) for m in methods}
+            themes[theme] = {m: summarize([g[m] for g in theme_rows], generate(m)) for m in methods}
     for g in [] if scope else groups:
         left, right = g["dense"]["evidence"], g["packed"]["evidence"]
         comparisons["same_first"] += int(left[0] == right[0])
@@ -346,6 +354,12 @@ def main():
     )
     p.add_argument("--output", type=Path, required=True)
     p.add_argument(
+        "--only",
+        choices=sorted(set(METHODS) | set(SCOPED)),
+        default="",
+        help="Generate only for this method on a fresh daemon. Retrieval remains paired.",
+    )
+    p.add_argument(
         "--separate",
         action="store_true",
         help="Run different questions between repeated prompts, requires --answers",
@@ -355,6 +369,8 @@ def main():
         p.error("Confirm offline mode and choose an unused JSON path")
     if a.separate and not a.answers:
         p.error("--separate requires --answers")
+    if a.only and (not a.answers or a.separate or a.only not in (SCOPED if a.scope else METHODS)):
+        p.error("--only requires --answers, a matching cohort, and no --separate")
     fixtures(a.scope)
     env = dict(
         PA_SHARED_TRIAL="offline-synthetic-only",
@@ -362,6 +378,7 @@ def main():
         PA_NATIVE_RANK=a.embedding,
         PA_SHARED_SCOPE=a.scope,
         PA_SHARED_SEPARATE="yes" if a.separate else "no",
+        PA_SHARED_ANSWER_METHOD=a.only,
         PA_SHARED_ANSWERS="yes" if a.answers else "no",
     )
     revision = source_revision()
@@ -373,11 +390,12 @@ def main():
         or any(row["test"] != TEST for row in result["events"])
     ):
         raise RuntimeError(f"Incomplete run, exit={result['exit']}, events={len(result['events'])}")
-    report = analyze(result["events"], a.answers, a.scope, a.separate)
+    report = analyze(result["events"], a.answers, a.scope, a.separate, a.only)
     report.update(
         schema=1,
         scope=a.scope,
         separate=a.separate,
+        only=a.only,
         source=revision,
         answers=a.answers,
         model=a.model,

@@ -49,6 +49,19 @@ def example(answers):
 
 
 class ArchiveTests(unittest.TestCase):
+    def test_fresh_daemon_answer_method(self):
+        rows = example(False)
+        for i, x in enumerate(example(True)[1:], 1):
+            if x["variant"] == "hybrid":
+                rows[i] = x
+        report = audit.analyze(rows, True, only="hybrid")
+        self.assertNotIn("strict", report["summary"]["default"])
+        self.assertEqual(report["summary"]["hybrid"]["strict"], 88)
+        with self.assertRaises(ValueError):
+            audit.analyze(deepcopy(rows), True, only="dense")
+        with self.assertRaises(ValueError):
+            audit.analyze(deepcopy(rows), True, only="scoped_hybrid")
+
     def test_cache_control_sweeps(self):
         rows = example(True)
         rows[1]["chat"]["cached_input_tokens"] = 2
