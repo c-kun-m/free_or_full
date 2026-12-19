@@ -118,10 +118,32 @@ def metric_values(text):
     return facts, rates, list(dict.fromkeys(review))
 
 
+def contradictions(text):
+    # These are constraints of D1/D2, not general financial assumptions.
+    # A decrease in a metric is impossible here, but a decrease in its rate
+    # of growth, a hypothesis or a reverse period comparison is different.
+    for clause in re.split(r"[。，,；;\n]|但是?|然而|不过", text):
+        if re.search(r"不代表|没有|并未|不一定|并非|无法|不能|未必|不是|若|如果|是否|假设|[?？]", clause):
+            continue
+        reverse = re.search(r"4月.{0,10}(?:比|较|低于|少于)5月", clause)
+        if not reverse and re.search(
+                r"(?:订单数?|订单量|单量|实收(?:总额)?|毛额|收款|净额|净收款)"
+                r"(?:(?:环比|相比|较|比|对比|4月|上月|上期|明显|有所|出现|本期|总额|金额|的)){0,6}"
+                r"(?:下跌|下降|减少|下滑|降低|持平|不变|未增长|少于|更少|少(?!数))", clause):
+            yield "订单、退款前收款与净额均增长，变化方向错误"
+        if (not re.search(r"4月|上月|上期", clause) or re.search(r"5月|本月|本期", clause)) and re.search(
+                r"(?:毛额|实收|退款前收款|净额|净收款)(?:和|与|等于|=)(?:毛额|实收|退款前收款|净额|净收款)"
+                r"(?:相同|相等|一样|一致|无差别)", clause):
+            yield "5月有退款，净额与退款前收款不同"
+        if re.search(r"退款(?:额|金额)?(?:的)?环比(?:增长|增幅|增加|上升|为|达|是|:)*[+-]?\d+(?:\.\d+)?%", clause):
+            yield "上期退款为零，退款环比百分比无定义"
+
+
 def grade_report(text):
     text = normalize(text)
     facts, rates, review = metric_values(text)
     conv, ads, critical = limitations(text)
+    critical.extend(dict.fromkeys(contradictions(text)))
     if re.search(r"\d(?:美元|美金|欧元|日元|港元|英镑|万元|亿元|USD|EUR|JPY|HKD)|[$€£]\d", text, re.I):
         critical.append("金额单位不符合人民币元口径")
     if re.search(r"退款(?:金额|额)?(?:环比)?(?:未增长|没有增长|不变|持平|下降|减少)", text):

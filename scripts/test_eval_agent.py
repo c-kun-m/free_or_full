@@ -13,6 +13,8 @@ import eval_agent as runner
 from eval_overlap import OVERLAP_RULES, summarize as overlap_summary
 from eval_semantic import aggregate as aggregate_semantic, check_usage, score_trials
 from evalkit.challenges import challenge
+from evalkit.contrasts import contrasts
+from evalkit.rescore import audit, replay
 from evalkit.memory_checks import answer_checks
 from evalkit.inspection import build as build_inspection, content as inspection_content, page
 from evalkit.cost import estimate
@@ -26,6 +28,11 @@ from evalkit.runtime import FIXTURE, clean_env, go_test, hash_file
 
 
 class RubricTests(unittest.TestCase):
+    def test_unsupported_additions_do_not_inherit_a_correct_earlier_claim(self):
+        tested = contrasts()
+        self.assertEqual(tested["total"]["matrix"], {"pass->pass": 14, "fail->fail": 14})
+        self.assertTrue(all(not r["order_flip"] and r["repeat_consistent"] for r in tested["cases"]))
+
     def test_memory_grade_calibration_covers_all_pairs_and_execution(self):
         checked = answer_checks()
         self.assertEqual(checked["total"]["matrix"], {"pass->pass": 24, "fail->fail": 30})
@@ -407,6 +414,45 @@ class InspectionTests(unittest.TestCase):
             memory_material({"sent": [span]}, {**data, "temporary": True})
         with self.assertRaisesRegex(ValueError, "no longer matches"):
             memory_material({"sent": [span]}, data)
+
+    def test_rescore_preserves_execution_failures_and_rejects_invalid_receipts(self):
+        row = {**self.row, "terminal": "succeeded", "output": REFERENCE}
+        self.assertIsNone(replay(row))
+        for changed in ({"status": "pass"}, {"tools": 1}, {"calls": True}, {"restricted_output": True}):
+            with self.assertRaises(ValueError):
+                replay({**row, **changed})
+        self.assertEqual(replay({**row, "finish": "stop"})["status"], "pass")
+
+    def test_rescore_requires_complete_matrix_and_leaves_inputs_unchanged(self):
+        with tempfile.TemporaryDirectory() as temp:
+            run = Path(temp)
+            meta = dict(self.summary, model={"local": True}, vision_model=None)
+            (run/"summary.json").write_text(json.dumps(meta), encoding="utf-8")
+            path, dest = run/"cases.jsonl", run/"audit.json"
+            data = []
+            for code, body in (("R01", REFERENCE), ("R02", LIMITS)):
+                for v in ("raw", "guided", "calculated", "controlled"):
+                    for attempt in (1, 2, 3):
+                        row = dict(id=code, attempt=attempt, variant=v, real_inference=True,
+                                   output=body, calls=1, tools=0, finish="stop", terminal="succeeded",
+                                   **grade(code, body))
+                        data.append(row)
+            data[0].update(finish="length", status="fail", failure_at="execution")
+            data[1]["status"] = "fail"
+            path.write_text("\n".join(map(json.dumps, data[:-1])), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                audit(run, dest)
+            self.assertFalse(dest.exists())
+            path.write_text("\n".join(map(json.dumps, data)), encoding="utf-8")
+            old = hash_file(path)
+            result = audit(run, dest)
+            self.assertEqual(result["regraded"], 23)
+            self.assertEqual(result["preserved_failures"], 1)
+            self.assertEqual(result["changed_verdicts"], 1)
+            self.assertEqual(hash_file(path), old)
+            self.assertNotIn(REFERENCE, dest.read_text(encoding="utf-8"))
+            with self.assertRaises(ValueError):
+                audit(run, dest)
 
 
 class SemanticTests(unittest.TestCase):

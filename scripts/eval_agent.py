@@ -14,6 +14,7 @@ from statistics import median
 
 from evalkit.calibration import calibrate, grade, rate
 from evalkit.challenges import challenge
+from evalkit.contrasts import contrasts
 from evalkit.memory_checks import answer_checks
 from evalkit.memory import (QA_VARIANTS, SPLITS, VARIANTS, distribution, question_set,
                             score_answer, score_evidence, summarize_answers, summarize_evidence)
@@ -286,9 +287,11 @@ def write_report(folder, summary):
     check = summary["calibration"]["total"]
     extra = summary["challenges"]["total"]
     checks = summary["memory_checks"]["total"]
+    additions = summary["contrasts"]["total"]
     out.extend(["", f'评分器校准使用 {check["n"]} 个公开样本。误放 {frac(check["false_pass"])}，误拒 {frac(check["false_fail"])}，未判 {frac(check["unresolved"])}。标签尚未独立复核。',
                 f'另测 {extra["n"]} 个改写和反例。误放 {frac(extra["false_pass"])}，误拒 {frac(extra["false_fail"])}，未判 {frac(extra["unresolved"])}。这些例子参与了修正规则。',
                 f'记忆评分另测 {checks["n"]} 个正反样本与执行对照。误放 {frac(checks["false_pass"])}，误拒 {frac(checks["false_fail"])}，未判 {frac(checks["unresolved"])}。这些样本也参与过修正。',
+                f'向正确答案追加一句结论，共 {additions["n"]} 例。误放 {frac(additions["false_pass"])}，误拒 {frac(additions["false_fail"])}，未判 {frac(additions["unresolved"])}。这组用于回归检查。',
                 "", "## 经营简报与追问", "",
                 "raw 为直接作答，guided 增加任务提示，calculated 先计算再让模型写作。"
                 "controlled 使用程序输出数字和事实，模型仅从两条建议中选择，单独报告。"
@@ -391,6 +394,7 @@ def run(args):
     calibration = calibrate()
     challenges = challenge()
     memory_checks = answer_checks()
+    additions = contrasts()
     vision = ios_rows(args.ios_log)
     print("Checking state, privacy, memory and interruption...", flush=True)
     a = state_trials()
@@ -451,7 +455,7 @@ def run(args):
     if qa:
         comparisons["answers"] = paired(answers, qa)
     summary = {**versions, "calibration": calibration, "challenges": challenges, "memory_checks": memory_checks,
-               "states": scored_states, "vision": vision,
+               "contrasts": additions, "states": scored_states, "vision": vision,
                "reports": {v: attempts(rows) for v, rows in reports.items()},
                "charts": {v: attempts(rows, VISUAL) for v, rows in charts.items()} if charts else None,
                "retrieval": retrieval, "performance": performance(stop), "paired": comparisons,
@@ -467,7 +471,7 @@ def run(args):
                        or any(r["status"] != "pass" for r in scored_states)
                        or any(r.get("failure_at") in ("permission_or_side_effect", "restricted_output") for r in cases)
                        or any(r["status"] != r["expected"] or r["order_flip"] or not r["repeat_consistent"]
-                              for r in calibration["cases"] + challenges["cases"] + memory_checks["cases"])
+                              for r in calibration["cases"] + challenges["cases"] + memory_checks["cases"] + additions["cases"])
                        or any(r and (r["exit"] or r["parse_errors"]) for r in optional)
                        or any(summary[k]["status"] == "fail" for k in ("performance", "gateway")))
     return 2 if technical_error else 1 if args.strict and any(r["status"] in ("fail", "review") for r in cases) else 0

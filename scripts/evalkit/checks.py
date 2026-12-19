@@ -27,8 +27,19 @@ def grade_chart(text, hidden=False):
         errors.append("最高分类与画面不符")
     if re.search(r"买了(?:[一二三四五六七八九十两\d]+[个盒杯瓶]|奶茶|早餐|水果)|商品(?:是|为)(?:奶茶|早餐|水果)", text):
         errors.append("商品结论没有画面依据")
-    if re.search(r"交通(?:的|支出|金额|柱子|高度|一栏)*(?:(?:大于|高于|超过|多于|>)(?:30元|日用|餐饮)|比(?:日用|餐饮)(?:更)?[高多大])"
-                 r"|餐饮>交通>日用|日用(?:比交通(?:更)?[低少]|<交通)", text):
+    # Strict order is visible in both panels even when one label is masked.
+    # Evaluate both directions and adjacent pairs in chains such as A>B>C.
+    order = {"餐饮": 3, "日用": 2, "交通": 1}
+    subject = r"(餐饮|日用|交通)"
+    desc = r"(?:的|支出|金额|柱子|高度|一栏|类|费用){0,5}"
+    comparisons = (rf"(?={subject}{desc}(?:(大于|高于|超过|多于|>|少于|低于|小于|<){subject}"
+                   rf"|比{subject}{desc}(?:还要|还|更)?([高多大低少小矮])))")
+    wrong_order = False
+    for left, op, direct, compared, direction in re.findall(comparisons, text):
+        above = (op or direction) in ("大于", "高于", "超过", "多于", ">", "高", "多", "大")
+        if above != (order[left] > order[direct or compared]):
+            wrong_order = True
+    if wrong_order or re.search(r"交通(?:的|支出|金额|柱子|高度|一栏)*(?:大于|高于|超过|多于|>)30元", text):
         errors.append("交通和其他类别的高低关系错误")
     if re.search("美元|欧元|万元|日元|港元", text):
         errors.append("单位与图表不符")

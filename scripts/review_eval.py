@@ -17,6 +17,9 @@ def main():
     inspect.add_argument("output", type=Path, help="A new .html file")
     inspect.add_argument("--semantic", action="append", type=Path, default=[],
                          help="Comparable C or D run, repeat for both")
+    rescore = commands.add_parser("rescore", help="Recheck saved answers with current rubrics, no model calls")
+    rescore.add_argument("run", type=Path)
+    rescore.add_argument("output", type=Path, help="A new JSON file containing the differences")
     evaluate = commands.add_parser("compare", help="Score unique answers after two independent reviews")
     evaluate.add_argument("packet", type=Path)
     evaluate.add_argument("first", type=Path)
@@ -35,6 +38,9 @@ def main():
         elif args.action == "inspect":
             from evalkit.inspection import build
             result = build(args.run, args.output, args.semantic)
+        elif args.action == "rescore":
+            from evalkit.rescore import audit
+            result = audit(args.run, args.output)
         elif args.action == "estimate":
             result = estimate(args.run, args.currency, args.input_price, args.output_price, args.price_version)
         else:
