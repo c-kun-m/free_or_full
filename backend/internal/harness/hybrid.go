@@ -38,7 +38,7 @@ func (rt *Runtime) hybridLexical(ctx context.Context, owner, query string, histo
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		return memory.RecallLocal(rt.db.DB, owner, q)
+		return memory.RecallLocalContext(ctx, rt.db.DB, owner, q)
 	}
 	// Bound the selector's work on very long questions. Never embed an
 	// unrelated previous response or the entire conversation.
@@ -131,9 +131,9 @@ func (rt *Runtime) memoryGuard(ctx context.Context, owner, query string, history
 		var err error
 		switch {
 		case !local:
-			fresh, err = memory.Recall(rt.db.DB, owner, query)
+			fresh, err = memory.RecallContext(ctx, rt.db.DB, owner, query)
 		case route == "":
-			fresh, err = memory.RecallLocal(rt.db.DB, owner, query)
+			fresh, err = memory.RecallLocalContext(ctx, rt.db.DB, owner, query)
 		default:
 			fresh, err = rt.hybridLexical(ctx, owner, query, history)
 		}

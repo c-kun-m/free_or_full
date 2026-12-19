@@ -3,6 +3,7 @@
 package memory
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -316,18 +317,29 @@ func (s *Store) List(owner, q string) ([]Entry, error) {
 // Recall is safe for external or unknown destinations. Confirming or editing
 // a library-derived note never expands where it may be sent.
 func Recall(db *sql.DB, owner, query string) ([]string, error) {
-	return recall(db, owner, query, false)
+	return RecallContext(context.Background(), db, owner, query)
+}
+
+func RecallContext(ctx context.Context, db *sql.DB, owner, query string) ([]string, error) {
+	return recall(ctx, db, owner, query, false)
 }
 
 func RecallLocal(db *sql.DB, owner, query string) ([]string, error) {
-	return recall(db, owner, query, true)
+	return RecallLocalContext(context.Background(), db, owner, query)
+}
+
+func RecallLocalContext(ctx context.Context, db *sql.DB, owner, query string) ([]string, error) {
+	return recall(ctx, db, owner, query, true)
 }
 
 const eligibleSQL = `m.state='confirmed' AND m.archived=0 AND m.tentative=0
     AND (m.expires=0 OR m.expires>unixepoch('subsec')*1000)
     AND ((m.local_only=0 AND m.private=0) OR ?3) AND NOT (` + activeClaim + `)`
 
-func recall(db *sql.DB, owner, query string, local bool) ([]string, error) {
+func recall(ctx context.Context, db *sql.DB, owner, query string, local bool) ([]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	query = strings.TrimSpace(query)
 	tokens := terms(query, 64)
 	out := []string{}
@@ -342,7 +354,7 @@ func recall(db *sql.DB, owner, query string, local bool) ([]string, error) {
 			return out, nil
 		}
 		tokens = []string{word}
-		rows, err = db.Query(`SELECT m.body FROM memories m WHERE m.owner=?1 AND `+eligibleSQL+`
+		rows, err = db.QueryContext(ctx, `SELECT m.body FROM memories m WHERE m.owner=?1 AND `+eligibleSQL+`
             AND instr(m.body,?2)>0 ORDER BY m.priority DESC,m.updated DESC,m.rowid DESC LIMIT 4`, owner, word, local)
 	} else {
 		keys, _ := json.Marshal(tokens)
@@ -350,12 +362,12 @@ func recall(db *sql.DB, owner, query string, local bool) ([]string, error) {
 		// present in this owner's index. Both probes ignore absent terms and
 		// return only a provably complete top four, up to the same 64 keys
 		// used by the exact query below.
-		complete, e := fullMatches(db, owner, string(keys), local)
+		complete, e := fullMatches(ctx, db, owner, string(keys), local)
 		if e != nil {
 			return nil, e
 		}
 		if len(complete) < 4 && len(tokens) > 1 {
-			complete, e = uncommonMatches(db, owner, string(keys), local)
+			complete, e = uncommonMatches(ctx, db, owner, string(keys), local)
 			if e != nil {
 				return nil, e
 			}
@@ -366,7 +378,7 @@ func recall(db *sql.DB, owner, query string, local bool) ([]string, error) {
 			}
 			return out, nil
 		}
-		rows, err = db.Query(`WITH hits AS (
+		rows, err = db.QueryContext(ctx, `WITH hits AS (
           SELECT id,count(*) AS score FROM memory_terms
           WHERE owner=?1 AND term IN (SELECT value FROM json_each(?2)) GROUP BY id
         )

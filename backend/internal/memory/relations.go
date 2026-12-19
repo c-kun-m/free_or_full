@@ -1,6 +1,7 @@
 package memory
 
 import (
+	"context"
 	"database/sql"
 	"strings"
 )
@@ -130,8 +131,8 @@ func (s *Store) Browse(owner, q, filter string, offset int) ([]Entry, error) {
 // A hit covering every remaining term already has the maximum score.
 // If four of the top ranked eligible rows do, nothing outside this prefix
 // can outrank them. Otherwise run the full postings query, without sampling.
-func fullMatches(db *sql.DB, owner, keys string, local bool) ([]string, error) {
-	rows, err := db.Query(`WITH words AS MATERIALIZED(
+func fullMatches(ctx context.Context, db *sql.DB, owner, keys string, local bool) ([]string, error) {
+	rows, err := db.QueryContext(ctx, `WITH words AS MATERIALIZED(
         SELECT value FROM json_each(?2) w WHERE EXISTS(
             SELECT 1 FROM memory_terms t WHERE t.owner=?1 AND t.term=w.value
         )

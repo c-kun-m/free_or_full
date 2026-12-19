@@ -303,15 +303,15 @@ func (rt *Runtime) start(r storage.Record, image []byte) {
 			}
 			if err == nil && r.UseMemory && !r.Temporary {
 				var facts []string
-				recall := memory.Recall
+				recall := memory.RecallContext
 				local := rt.Demo() || strings.HasPrefix(r.ModelID, "ollama/")
 				if local {
-					recall = memory.RecallLocal
+					recall = memory.RecallLocalContext
 				}
 				if r.EmbeddingModel != "" {
 					facts, recallRoute, err = rt.recallHybrid(ctx, r.Device, r.Prompt, in.History)
 				} else {
-					facts, err = recall(rt.db.DB, r.Device, r.Prompt)
+					facts, err = recall(ctx, rt.db.DB, r.Device, r.Prompt)
 				}
 				if err == nil && len(facts) > 0 && !rt.Demo() {
 					in.MemoryAllowed = rt.memoryGuard(ctx, r.Device, r.Prompt, in.History, local, recallRoute, facts)

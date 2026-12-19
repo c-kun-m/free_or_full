@@ -104,7 +104,7 @@ func TestAcceleratedRankingMatchesCompleteIndex(t *testing.T) {
 					t.Fatal(err)
 				}
 				rows.Close()
-				got, err := recall(db, owner, q, local)
+				got, err := recall(t.Context(), db, owner, q, local)
 				if err != nil || !slices.Equal(expect, got) {
 					t.Fatalf("query=%q local=%t owner=%s want=%v got=%v err=%v", q, local, owner, expect, got, err)
 				}
