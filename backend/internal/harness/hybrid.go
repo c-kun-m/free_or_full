@@ -52,8 +52,56 @@ func (rt *Runtime) hybridLexical(ctx context.Context, owner, query string, histo
 			break
 		}
 	}
-	_, selected, err := tiedEvidence(query, previous, items, lookup)
-	return selected, err
+	ranked, _, err := rankedEvidence(query, previous, items, lookup)
+	if err != nil {
+		return nil, err
+	}
+	// The words shared by two notes often identify a subject. They do not
+	// tell us that one claim subsumes another ("opens" vs "closes"). Keep
+	// distinct claims until a semantic ranking is actually available.
+	words := concepts(query)
+	var out []string
+	for _, item := range ranked {
+		if otherPeriod(query, item) {
+			continue
+		}
+		snippet := compactEvidence(item, words)
+		if !slices.Contains(out, snippet) {
+			out = append(out, snippet)
+		}
+	}
+	return out, nil
+}
+
+// Only rule out an explicitly different relative period. Keep a note
+// mentioning both periods, as well as comparisons requested by the user.
+func otherPeriod(query, item string) bool {
+	for _, periods := range [][3][]string{
+		{{"昨天", "昨日"}, {"今天", "今日"}, {"明天", "明日"}},
+		{{"上周", "上星期"}, {"这周", "本周", "这星期"}, {"下周", "下星期"}},
+		{{"上月", "上个月"}, {"本月", "这月", "这个月"}, {"下月", "下个月"}},
+		{{"去年"}, {"今年"}, {"明年"}},
+		{{"以前"}, {"现在"}, nil},
+	} {
+		mask := func(text string) int {
+			m := 0
+			for i, variants := range periods {
+				for _, word := range variants {
+					if strings.Contains(text, word) {
+						m |= 1 << i
+						break
+					}
+				}
+			}
+			return m
+		}
+		if q := mask(query); q != 0 {
+			if m := mask(item); m != 0 && m&q == 0 {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // A provider may spend time waiting for /api/show. Recheck consent at
@@ -118,7 +166,7 @@ func (rt *Runtime) recallWithBudget(ctx context.Context, owner, query string, hi
 		if item.Priority != pool[0].Priority {
 			return base, "lexical", nil
 		}
-		if !staleForQuestion(query, item.Text) && !memory.Sensitive(item.Text) && !slices.Contains(candidates, item.Text) {
+		if !otherPeriod(query, item.Text) && !memory.Sensitive(item.Text) && !slices.Contains(candidates, item.Text) {
 			candidates = append(candidates, item.Text)
 		}
 	}

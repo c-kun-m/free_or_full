@@ -17,6 +17,43 @@ import (
 
 const testEmbedding = "ollama/local-embedding"
 
+func TestLexicalFallbackDoesNotTreatSubjectOverlapAsRedundancy(t *testing.T) {
+	rt, store, p, _ := crowded(t)
+	saved := []string{"北岭图书室上午八点开门。", "北岭图书室晚六点停止接待。"}
+	for _, s := range saved {
+		if _, err := store.Save("a", "", memory.Edit{Text: s}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, route, err := rt.recallHybrid(t.Context(), "a", "北岭图书室开放到几点？", nil)
+	if err != nil || route != "lexical" || len(out) != 2 || !slices.Contains(out, saved[0]) || !slices.Contains(out, saved[1]) || p.calls.Load() != 0 {
+		t.Fatal("lost an independent fact or called the reranker for two notes", out, route, err)
+	}
+}
+
+func TestRelativePeriodFilterPreservesComparisons(t *testing.T) {
+	for _, c := range []struct {
+		query, item string
+		skip        bool
+	}{
+		{"本月开支", "下个月要去买书", true},
+		{"这月开支", "本月车费", false},
+		{"上星期去了哪里", "下周去散步", true},
+		{"这周要做什么", "本周三上课", false},
+		{"明日行程", "今天听讲座", true},
+		{"今天行程", "今天和明天都去听课", false},
+		{"比较上一年和今年", "今年开通会员", false},
+		{"比较上月和这个月", "上个月去看海", false},
+		{"现在的地点", "以前在南边", true},
+		{"今年的活动", "周四上课", false},
+		{"平常的活动", "今天没有课程", false},
+	} {
+		if otherPeriod(c.query, c.item) != c.skip {
+			t.Errorf("unexpected period filter: %q %q", c.query, c.item)
+		}
+	}
+}
+
 func TestRankedNotesOnlyTrimsClearlySeparatedSingleFacts(t *testing.T) {
 	items := []string{"primary", "secondary", "other"}
 	score := func(x float64) []float64 { return []float64{x, math.Sqrt(1 - x*x)} }

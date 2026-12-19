@@ -26,13 +26,13 @@ class LocalFeatureTests(unittest.TestCase):
 
     def test_question_sets_are_fixed_and_disjoint(self):
         question_sets = []
-        for group, count, absent in [('development',16,3),('holdout',24,6)]:
+        for group, count, absent in [('development',16,3),('holdout',24,6),('confirmation',24,6)]:
             cases = runner.cases_for(group)
             self.assertEqual(len(cases),count)
             self.assertEqual(sum(case['fact'] is None for case in cases),absent)
             question_sets.append({case['query'] for case in cases})
             self.assertEqual(len(question_sets[-1]),count)
-        self.assertFalse(question_sets[0] & question_sets[1])
+        self.assertEqual(len(set.union(*question_sets)),64)
         with patch.object(runner,'hash_file',return_value='changed'), self.assertRaises(ValueError):
             runner.cases_for('holdout')
 

@@ -18,11 +18,14 @@ from local_model_fixture import local_bridge
 VISION = ('I02', 'I01', 'V01', 'V02')
 MEMORY = Path(__file__).resolve().parents[1] / 'backend/internal/gateway/testdata/local-memory.json'
 HOLDOUT = MEMORY.with_name('local-holdout.json')
+CONFIRMATION = MEMORY.with_name('local-confirmation.json')
 SETS = {
     'development': (MEMORY, 'TestLocalFeatureMemory', 16, 'H',
                     '98a36fc8e3051e777e128bd44d5b70482aec31f4d1eb5cc6053d468f3fc4157e'),
     'holdout': (HOLDOUT, 'TestLocalFeatureHoldout', 24, 'T',
                 '0e891ce08f546657b29bbbd52916311bca7f76dd2db5b5c8495f97054e84db14'),
+    'confirmation': (CONFIRMATION, 'TestLocalFeatureConfirmation', 24, 'U',
+                     'bf674e4585424c36bfd6b76208747dd45a4b2d868a99860a942de62adec50c6a'),
 }
 
 
@@ -285,7 +288,7 @@ def check_batches(rows, batches):
 
 
 def evaluate_memory(args):
-    group = 'holdout' if args.holdout else 'development'
+    group = args.cohort
     cases = cases_for(group)
     _, test, _, _, digest = SETS[group]
     expected = [(case['id'], variant) for i, case in enumerate(cases)
@@ -314,12 +317,17 @@ def main():
     p.add_argument('--projector', type=Path)
     p.add_argument('--model', type=Path)
     p.add_argument('--embedding-model', type=Path)
-    p.add_argument('--holdout', action='store_true', help='Use the 24 frozen, separate memory cases')
+    cohort = p.add_mutually_exclusive_group()
+    cohort.add_argument('--holdout', dest='cohort', action='store_const', const='holdout',
+                        help='Use the first 24 separate memory cases')
+    cohort.add_argument('--confirmation', dest='cohort', action='store_const', const='confirmation',
+                        help='Use the second 24 separate memory cases')
+    p.set_defaults(cohort='development')
     p.add_argument('--threads', type=int, default=4)
     p.add_argument('--output', type=Path, required=True)
     args = p.parse_args()
     if (bool(args.vision_model) != bool(args.projector) or bool(args.model) != bool(args.embedding_model)
-            or not (args.vision_model or args.model) or args.holdout and not args.model):
+            or not (args.vision_model or args.model) or (args.cohort!='development' and not args.model)):
         p.error('Supply the vision/projector pair, text/embedding pair or both')
     if args.output.exists() or args.output.suffix != '.json':
         p.error('Choose an unused JSON path')

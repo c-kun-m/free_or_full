@@ -173,6 +173,10 @@ func TestLocalFeatureHoldout(t *testing.T) {
 	runMemoryTrials(t, "local-holdout.json", "0e891ce08f546657b29bbbd52916311bca7f76dd2db5b5c8495f97054e84db14", 24)
 }
 
+func TestLocalFeatureConfirmation(t *testing.T) {
+	runMemoryTrials(t, "local-confirmation.json", "bf674e4585424c36bfd6b76208747dd45a4b2d868a99860a942de62adec50c6a", 24)
+}
+
 func runMemoryTrials(t *testing.T, file, digest string, n int) {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join("testdata", file))
