@@ -45,6 +45,9 @@ private struct ConnectedSettings: View {
     var body: some View {
         Form {
             chat
+            if !demo && (!model.visionModels.isEmpty || model.embeddingModel != nil) {
+                localExperiments
+            }
             if let issue = settings.issue {
                 Section {
                     Text(issue).foregroundStyle(.red)
@@ -99,6 +102,29 @@ private struct ConnectedSettings: View {
             Button("取消", role: .cancel) {}
         } message: { name in
             Text("电脑会向 " + name + " 发送你主动提交的文字和同一模型在本次会话中最近至多 6 轮记录。API 可能单独收费。")
+        }
+    }
+
+    private var localExperiments: some View {
+        Section {
+            if !model.visionModels.isEmpty {
+                Label("看图提问", systemImage: "photo")
+                if model.visionTarget != nil {
+                    Text("从聊天页选一张图。点发送才会交给电脑，首次加载可能较慢。")
+                        .font(.footnote)
+                } else {
+                    Text("请选择标有「可看图」的本地对话模型。").font(.footnote)
+                }
+            }
+            if let name = model.embeddingModel {
+                LabeledContent("记忆重排", value: name)
+                Text(model.hybridTarget == nil ? "选择本地对话模型后可用。" : "在聊天页点「普通消息」，选择混合检索。每次提问都需要单独允许。")
+                    .font(.footnote)
+            }
+        } header: {
+            Text("电脑上的实验功能")
+        } footer: {
+            Text("由配对电脑配置，发送时再检查模型能力。请只使用可信的离线模型服务。")
         }
     }
 

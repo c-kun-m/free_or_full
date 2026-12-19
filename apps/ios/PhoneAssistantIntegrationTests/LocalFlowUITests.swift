@@ -12,6 +12,27 @@ final class LocalFlowUITests: XCTestCase {
     }
 
     @MainActor
+    private func pickSyntheticPhoto(_ app: XCUIApplication) {
+        let picker = app.buttons["chooseQuestionImage"]
+        XCTAssertTrue(picker.waitForExistence(timeout: 6))
+        let send = app.buttons["sendImageQuestion"]
+        picker.tap()
+        // The picker exposes thumbnails as images. The collection cells
+        // still visible to XCTest belong to the underlying SwiftUI Form.
+        let item = app.images.matching(identifier: "PXGGridLayout-Info").firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 12))
+        let box = item.frame
+        XCTAssertTrue(app.frame.contains(box) && box.width > 60 && box.height > 60)
+        // The system hosts the grid in a separate view service. XCTest
+        // reports a frame for the thumbnail but no accessibility hit point.
+        app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: box.midX - app.frame.minX, dy: box.midY - app.frame.minY)).tap()
+        XCTAssertTrue(send.waitForExistence(timeout: 10))
+        let enabled = NSPredicate(format: "enabled == true")
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: enabled, evaluatedWith: send)], timeout: 12), .completed)
+    }
+
+    @MainActor
     func testPhotoConfirmationAndSingleUseMemory() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -28,20 +49,7 @@ final class LocalFlowUITests: XCTestCase {
         XCTAssertTrue(start.waitForExistence(timeout: 5))
         start.tap()
         XCTAssertTrue(picker.waitForExistence(timeout: 5))
-        picker.tap()
-        // The picker exposes thumbnails as images. The collection cells
-        // still visible to XCTest belong to the underlying SwiftUI Form.
-        let item = app.images.matching(identifier: "PXGGridLayout-Info").firstMatch
-        XCTAssertTrue(item.waitForExistence(timeout: 12))
-        let box = item.frame
-        XCTAssertTrue(app.frame.contains(box) && box.width > 60 && box.height > 60)
-        // The system hosts the grid in a separate view service. XCTest
-        // reports a frame for the thumbnail but no accessibility hit point.
-        app.coordinate(withNormalizedOffset: .zero)
-            .withOffset(CGVector(dx: box.midX - app.frame.minX, dy: box.midY - app.frame.minY)).tap()
-        XCTAssertTrue(send.waitForExistence(timeout: 10))
-        let enabled = NSPredicate(format: "enabled == true")
-        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: enabled, evaluatedWith: send)], timeout: 12), .completed)
+        pickSyntheticPhoto(app)
         capture(app, "photo confirmation")
         let check = app.buttons["checkChart"]
         if !check.isHittable { app.swipeUp() }
@@ -85,5 +93,19 @@ final class LocalFlowUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["已用本地模型重排记忆"].exists)
         XCTAssertTrue(context.label.contains("普通消息"))
         capture(app, "hybrid answer")
+
+        field.tap()
+        field.typeText("合成图片打断")
+        start.tap()
+        pickSyntheticPhoto(app)
+        send.tap()
+        XCTAssertTrue(app.staticTexts["waitingForVision"].waitForExistence(timeout: 6))
+        let stop = app.buttons["打断回答"]
+        XCTAssertTrue(stop.waitForExistence(timeout: 3))
+        capture(app, "waiting for photo")
+        stop.tap()
+        XCTAssertTrue(app.staticTexts["已停止回答"].waitForExistence(timeout: 6))
+        XCTAssertFalse(app.staticTexts["waitingForVision"].exists)
+        XCTAssertFalse(app.staticTexts["测试图，已收到。"].exists)
     }
 }

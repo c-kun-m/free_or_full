@@ -58,7 +58,7 @@ def main():
     if args.result and (args.result.exists() or args.result.suffix != '.xcresult'):
         parser.error('Select an unused .xcresult path')
     inputs = IOS / 'PhoneAssistantIntegrationTests'
-    models = SimulatorModels()
+    models = SimulatorModels(simulate_cold_start=True)
     with tempfile.TemporaryDirectory(prefix='photo-test-') as work, local_bridge(models.respond), disposable_iphone() as device:
         temp = Path(work)
         # Only this new, empty simulator receives the synthetic asset. Never
@@ -85,9 +85,8 @@ def main():
             if args.result:
                 cmd.extend(['-resultBundlePath',str(args.result.resolve())])
             subprocess.run(cmd,cwd=temp,check=True,timeout=480)
-            if (models.images,models.rankings,models.answers)!=(1,1,1):
-                raise ValueError('unexpected number of local model requests')
-            print('iOS local UI verified one photo, one ranking batch, one answer and consent reset')
+            models.verified_counts()
+            print('iOS local UI verified one answered photo, one interrupted before text, one ranking and consent reset')
 
 
 if __name__ == '__main__':

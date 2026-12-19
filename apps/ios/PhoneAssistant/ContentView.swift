@@ -72,7 +72,13 @@ struct ContentView: View {
                             VStack(alignment: .leading, spacing: 10) {
                                 Label(turn.model_id ?? "助手", systemImage: "sparkles").font(.caption).foregroundStyle(.secondary)
                                 if !turn.output.isEmpty { Text(turn.output).textSelection(.enabled) }
-                                if turn.isRunning { ProgressView("正在回答…") }
+                                if turn.isRunning, turn.has_image == true, turn.output.isEmpty {
+                                    HStack(spacing: 12) {
+                                        ProgressView()
+                                        Text("电脑已收到图片，等待模型输出。可以随时打断。")
+                                            .font(.callout).accessibilityIdentifier("waitingForVision")
+                                    }
+                                } else if turn.isRunning { ProgressView("正在回答…") }
                                 else if turn.status != "succeeded" { Text(turn.statusLabel).font(.caption).foregroundStyle(.secondary) }
                                 if let error = turn.error { Text(error).font(.caption).foregroundStyle(.red) }
                                 if !turn.task_ids.isEmpty {

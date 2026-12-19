@@ -36,7 +36,7 @@ struct ChatContextMenu: View {
             }
             Button("取消", role: .cancel) {}
         } message: { chosen in
-            Text("候选较多时，把当前问题和最多 16 条摘录交给电脑上的 \(chosen) 排序，排除私密和仅本地记忆。对话模型 \(model.chatModel ?? "") 最多收到 4 条已确认的相关摘录，可能包含仅本地记忆。超时会回到关键词检索。")
+            Text("候选较多时，把当前问题和最多 16 条摘录交给电脑上的 \(chosen) 排序，排除私密和仅本地记忆。对话模型 \(model.chatModel ?? "") 最多收到 4 条已确认的相关摘录，可能包含私密或仅本地记忆。超时会回到关键词检索。")
         }
         .alert("本次使用记忆？", isPresented: $consent) {
             Button("允许一次") { model.nextContext = .recall }

@@ -100,7 +100,7 @@ struct ImageQuestion: View {
                         .lineLimit(2...6).accessibilityIdentifier("imageQuestionText")
                     if question.unicodeScalars.count > 2000 { Text("问题最多 2000 个字符。").foregroundStyle(.red) }
                 } header: { Text("你的问题") }
-                Text("提问不附带历史或记忆。小管家不保存图片，也不把本次问答用于记忆整理。涉及支付时请核对原始凭据。")
+                Text("提问不附带历史或记忆。小管家不保存图片，也不把本次问答用于记忆整理。电脑的模型服务可能缓存输入，请使用可信的离线服务。")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             .navigationTitle("看图提问")

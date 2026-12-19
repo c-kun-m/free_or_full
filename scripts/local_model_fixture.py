@@ -77,8 +77,10 @@ def local_bridge(respond):
 
 
 class SimulatorModels:
-    def __init__(self):
+    def __init__(self, *, simulate_cold_start=False):
         self.images = self.rankings = self.answers = 0
+        self.simulate_cold_start = simulate_cold_start
+        self.interrupt_images = 0
 
     def respond(self, path, body):
         model = body.get('model')
@@ -114,6 +116,10 @@ class SimulatorModels:
                     or prompt not in ('合成图片描述', '合成图片打断')):
                 raise ValueError('unexpected photo input')
             self.images += 1
+            if prompt.endswith('打断'):
+                self.interrupt_images += 1
+                if self.simulate_cold_start:
+                    time.sleep(8)
             yield {'message': {'role': 'assistant', 'content': '测试图'}, 'done': False}
             time.sleep(1.5 if prompt.endswith('打断') else 0.08)
             text = '，已收到。'
@@ -125,6 +131,6 @@ class SimulatorModels:
         yield {'message': {'role': 'assistant', 'content': text}, 'done': True}
 
     def verified_counts(self):
-        if (self.images, self.rankings, self.answers) != (2, 1, 1):
+        if (self.images, self.interrupt_images, self.rankings, self.answers) != (2, 1, 1, 1):
             raise ValueError('unexpected simulator model request counts')
         return {'imageUploads': self.images, 'embeddingBatches': self.rankings, 'memoryAnswers': self.answers}
