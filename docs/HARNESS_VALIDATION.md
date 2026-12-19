@@ -130,10 +130,12 @@ Mac 需要 Xcode、iOS 模拟器、Python 3 和 XcodeGen。在仓库根目录执
 ~~~sh
 bash scripts/check-ios.sh
 go -C backend build -trimpath -o ../.local/assistant ./cmd/assistant
-python3 scripts/check-ios-loopback.py --binary ./.local/assistant
+python3 scripts/check-ios-loopback.py --binary ./.local/assistant --report .local/loopback-01.json
 ~~~
 
-第二个测试脚本可用 `--device` 指定模拟器 UDID。它把源码复制到临时目录，启动仅监听 `127.0.0.1` 随机端口的临时 Go 服务。使用一次性测试配对资料，不写入个人钥匙串。演示模式验证证书指纹、配对、定时整理、草稿追溯和确认、限额、暂停、单次召回、打断、重连和删除。资料库模式仅用假凭据及内置摘录器，验证策略、符号链接隔离和检索配额。两个服务结束后自动清理临时目录。
+第二个测试脚本可用 `--device` 指定模拟器 UDID。它把源码复制到临时目录，启动仅监听 `127.0.0.1` 随机端口的临时 Go 服务。使用一次性测试配对资料，不写入个人钥匙串。演示模式验证证书指纹、配对、定时整理、草稿追溯和确认、限额、暂停、单次召回、打断、重连和删除。资料库模式仅用假凭据及内置摘录器，验证策略、符号链接隔离和检索配额。另有两个独立测试服务，分别验证支付核对后的选择性同步及首段文字、打断与重连。结束后删除临时安装及服务数据。可通过 `PA_IOS_SIMULATOR` 给两个脚本指定同一模拟器。`--report` 只写新文件。最新结果见 [0.6 跨端联调](V06_VALIDATION.md)。
+
+### 早期客户端的历史基线
 
 Apple 芯片 Mac、macOS 15.6、Xcode 26.3、iPhone 17 模拟器、iOS 26.2。通过 18 项单元测试、1 项界面测试和 2 项端到端联调测试。Release 版 `.app` 在新建的模拟器中安装启动并重新解压、验签、安装。模拟器包仅适用于 Apple 芯片 Mac 的 iOS 18 及以上模拟器。解压后将 `PhoneAssistant.app` 拖进已启动的模拟器，或使用 `xcrun simctl install booted PhoneAssistant.app`。
 

@@ -2,6 +2,7 @@
 """Run the real iOS transport against a disposable, loopback-only Go demo."""
 import argparse
 import contextlib
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -16,20 +17,64 @@ ROOT = Path(__file__).resolve().parents[1]
 IOS = ROOT / 'apps' / 'ios'
 
 
-def first_iphone():
+def first_iphone(requested=None):
     raw = subprocess.check_output(['xcrun', 'simctl', 'list', 'devices', 'available', '-j'])
     for runtime, items in json.loads(raw)['devices'].items():
         for device in items:
-            if '.iOS-' in runtime and device['isAvailable'] and device['name'].startswith('iPhone'):
+            if ('.iOS-' in runtime and device['isAvailable']
+                    and device.get('deviceTypeIdentifier', '').split('.')[-1].startswith('iPhone-')
+                    and (not requested or device['udid'] == requested)):
                 return device['udid']
-    raise RuntimeError('No iPhone simulator available')
+    raise RuntimeError('No matching iPhone simulator available')
+
+
+def summarize_loopback(log):
+    """Allowlist test names and measured values only. Never archive raw logs or pairings."""
+    cases = ('testLibraryRestrictionSurvivesConfirmationAndQuota',
+             'testOnlyReviewedPaymentSignalsReachThePairedBook',
+             'testPinnedPairingDreamingRecallAndInterruption',
+             'testVisibleTextTimingAndInterruptAfterFirstContent')
+    passed = re.findall(r"^Test Case '-\[PhoneAssistantTests\.CompanionLoopbackTests (\w+)\]' passed ",
+                        log, re.MULTILINE)
+    lines = log.splitlines()
+    if sorted(passed) != sorted(cases) or lines.count('** TEST SUCCEEDED **') != 1:
+        raise ValueError('Loopback test run incomplete')
+    timings = {}
+    for key in ('accept', 'cancel', 'firstText', 'finalText'):
+        prefix = 'iOS loopback ' + key + ' '
+        samples = [line[len(prefix):] for line in lines if line.startswith(prefix)]
+        pattern = r'n=100 P50=(\d{1,6}\.\d{3})ms P95=(\d{1,6}\.\d{3})ms max=(\d{1,6}\.\d{3})ms'
+        if key.endswith('Text'):
+            pattern += r' partial=([1-9]\d?|100)'
+        row = re.fullmatch(pattern, samples[0]) if len(samples) == 1 else None
+        if not row:
+            raise ValueError('Missing or invalid timing for ' + key)
+        p50, p95, maximum = map(float, row.groups()[:3])
+        if not 0 < p50 <= p95 <= maximum:
+            raise ValueError('Unordered timing for ' + key)
+        timings[key] = dict(n=100, p50=p50, p95=p95, max=maximum)
+        if key.endswith('Text'):
+            timings[key]['partial'] = int(row[4])
+    if any(timings['firstText'][k] > timings['finalText'][k] for k in ('p50', 'p95', 'max')) or (
+            timings['firstText']['partial'] != timings['finalText']['partial']):
+        raise ValueError('Inconsistent text samples')
+    payment = dict(accepted=5, unreviewedOnHost=0, confirmed=2, totalFen=3750,
+                   duplicateCandidates=2, refunds=1, replayedWithoutExtraWrites=True)
+    stop = dict(stoppedAfterFirstText=10, reconnectChecked=10)
+    for prefix, expected in (('payment ', payment), ('stoppedAfterFirstText=', stop)):
+        rows = [line for line in lines if line.startswith('iOS loopback ' + prefix)]
+        want = ' '.join(f'{k}={str(v).lower()}' for k, v in expected.items())
+        if rows != ['iOS loopback ' + ('payment ' if expected is payment else '') + want]:
+            raise ValueError('Incomplete payment or stop checks')
+    return dict(schema=1, environment='ios-simulator-go-loopback', reply='offline-demo',
+                passed=list(cases), timingMs=timings, syntheticPayment=payment, interruption=stop)
 
 
 @contextlib.contextmanager
-def companion(binary, temp, *, library=False):
-    # No live key is inherited by either test server. The second instance
+def companion(binary, temp, *, library=False, name=None):
+    # No live key is inherited by any test server. The library instance
     # exposes the price sheet but tests select only the built-in extractor.
-    name = 'library' if library else 'demo'
+    name = name or ('library' if library else 'demo')
     flags = ['--demo']
     if library:
         docs = temp / 'public'
@@ -72,15 +117,20 @@ def companion(binary, temp, *, library=False):
                 server.wait()
 
 
-def payment_flow(temp, device, result):
+def isolated_bundle(temp, prefix):
     # Disposable bundle ID and separate entry point. No fixture files or
     # preloaded payments are copied into a production build or a user's app.
-    probe = 'com.phoneassistant.paymentprobe.t' + uuid.uuid4().hex
+    probe = f'com.phoneassistant.{prefix}.t' + uuid.uuid4().hex
     spec = temp / 'project.yml'
     config = spec.read_text(encoding='utf-8')
     if config.count('com.phoneassistant.mobile') != 1:
         raise ValueError('Unexpected simulator bundle configuration')
     spec.write_text(config.replace('com.phoneassistant.mobile', probe), encoding='utf-8')
+    return probe
+
+
+def payment_flow(temp, device, result):
+    probe = isolated_bundle(temp, 'paymentprobe')
     fixtures = IOS / 'PhoneAssistantIntegrationTests'
     shutil.copy2(fixtures / 'PaymentProbeApp.swift', temp / 'PhoneAssistant' / 'PhoneAssistantApp.swift')
     shutil.copy2(fixtures / 'PaymentFlowUITests.swift', temp / 'PhoneAssistantUITests')
@@ -101,15 +151,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--binary', type=Path, default=ROOT / '.local' / 'assistant')
     parser.add_argument('--device', help='iPhone simulator UDID')
+    parser.add_argument('--report', type=Path, help='Save checked loopback metrics in a new JSON file')
     parser.add_argument('--payment-flow', action='store_true', help='Run the isolated payment UI test without Go')
     parser.add_argument('--payment-result', type=Path, help='Save the payment test in a new .xcresult bundle')
     args = parser.parse_args()
     if args.payment_result and (not args.payment_flow or args.payment_result.exists()
                                 or args.payment_result.suffix != '.xcresult'):
         parser.error('Select an unused .xcresult path with --payment-flow')
-    device = args.device or first_iphone()
-    if not re.fullmatch(r'[A-Fa-f0-9-]{36}', device):
-        parser.error('Invalid simulator UDID')
+    if args.report and (args.payment_flow or args.report.exists() or args.report.suffix != '.json'):
+        parser.error('Select an unused .json path for the Go loopback report')
+    device = first_iphone(args.device or os.environ.get('PA_IOS_SIMULATOR'))
     with tempfile.TemporaryDirectory(prefix='phone-assistant-test-') as scratch:
         temp = Path(scratch)
         # The real project and the app target never receive the one-time fixture.
@@ -124,19 +175,41 @@ def main():
             payment_flow(temp, device, args.payment_result)
             return
         tests = temp / 'PhoneAssistantTests'
+        probe = isolated_bundle(temp, 'loopback')
         shutil.copy2(IOS / 'PhoneAssistantIntegrationTests' / 'CompanionLoopbackTests.swift', tests)
         binary = args.binary.resolve(strict=True)
-        with companion(binary, temp) as config, companion(binary, temp, library=True) as local:
+        # Independent pairings keep the timing cohort outside the policy and
+        # interruption tests' request counters and the ledger initially empty.
+        with contextlib.ExitStack() as stack:
+            config = stack.enter_context(companion(binary, temp))
+            local = stack.enter_context(companion(binary, temp, library=True))
+            payment_host = stack.enter_context(companion(binary, temp, name='payment'))
+            delivery_host = stack.enter_context(companion(binary, temp, name='delivery'))
             (tests / 'Loopback.json').write_text(json.dumps(config))
             (tests / 'LocalResearch.json').write_text(json.dumps(local))
+            (tests / 'PaymentSync.json').write_text(json.dumps(payment_host))
+            (tests / 'Delivery.json').write_text(json.dumps(delivery_host))
             subprocess.run(['xcodegen', 'generate'], cwd=temp, check=True)
-            subprocess.run([
-                'xcodebuild', 'test', '-project', 'PhoneAssistant.xcodeproj',
-                '-scheme', 'PhoneAssistant', '-destination', f'platform=iOS Simulator,id={device}',
-                '-derivedDataPath', str(temp / 'build'), '-parallel-testing-enabled', 'NO',
-                '-only-testing:PhoneAssistantTests/CompanionLoopbackTests',
-                'CODE_SIGNING_ALLOWED=NO'
-            ], cwd=temp, check=True, timeout=480)
+            try:
+                run = subprocess.run([
+                    'xcodebuild', 'test', '-project', 'PhoneAssistant.xcodeproj',
+                    '-scheme', 'PhoneAssistant', '-destination', f'platform=iOS Simulator,id={device}',
+                    '-derivedDataPath', str(temp / 'build'), '-parallel-testing-enabled', 'NO',
+                    '-only-testing:PhoneAssistantTests/CompanionLoopbackTests',
+                    'CODE_SIGNING_ALLOWED=NO'
+                ], cwd=temp, timeout=480, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                    text=True, errors='replace')
+                print(run.stdout, end='')
+                run.check_returncode()
+                if args.report:
+                    report = summarize_loopback(run.stdout)
+                    report['binarySha256'] = hashlib.sha256(binary.read_bytes()).hexdigest()
+                    args.report.parent.mkdir(parents=True, exist_ok=True)
+                    with args.report.open('x', encoding='utf-8') as out:
+                        json.dump(report, out, indent=2)
+                        out.write('\n')
+            finally:
+                subprocess.run(['xcrun', 'simctl', 'uninstall', device, probe], check=False)
 
 
 if __name__ == '__main__':

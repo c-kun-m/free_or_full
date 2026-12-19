@@ -7,11 +7,13 @@ import runpy
 import stat
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 
 HERE = Path(__file__).resolve().parent
 LAUNCH = runpy.run_path(str(HERE / 'try-simulator.py'))
 PACK = runpy.run_path(str(HERE / 'package-preview.py'))
+LOOP = runpy.run_path(str(HERE / 'check-ios-loopback.py'))
 
 
 def phone(name, state='Booted', model='iPhone-17'):
@@ -39,6 +41,46 @@ def bundle(extra=None, arch=b'\xcf\xfa\xed\xfe\x0c\x00\x00\x01', platform='iPhon
 
 
 class PreviewTests(unittest.TestCase):
+    def test_loopback_uses_the_requested_iphone_even_if_renamed(self):
+        devices = {'com.apple.CoreSimulator.SimRuntime.iOS-26-2': [
+            phone('a'), phone('b', 'Shutdown'), phone('c', model='iPad-Pro')],
+            'com.apple.CoreSimulator.SimRuntime.watchOS-26': [phone('wrong')]}
+        with patch('subprocess.check_output', return_value=json.dumps({'devices': devices})):
+            self.assertEqual(LOOP['first_iphone']('b'), 'b')
+            for rejected in ('c', 'wrong', 'unknown'):
+                with self.assertRaises(RuntimeError):
+                    LOOP['first_iphone'](rejected)
+
+    def test_loopback_report_requires_complete_results_and_excludes_other_log_fields(self):
+        cases = ('testOnlyReviewedPaymentSignalsReachThePairedBook',
+                 'testLibraryRestrictionSurvivesConfirmationAndQuota',
+                 'testPinnedPairingDreamingRecallAndInterruption',
+                 'testVisibleTextTimingAndInterruptAfterFirstContent')
+        rows = [f"Test Case '-[PhoneAssistantTests.CompanionLoopbackTests {case}]' passed (0.7 seconds)."
+                for case in cases]
+        for key in ('accept', 'cancel', 'firstText', 'finalText'):
+            rows.append(f'iOS loopback {key} n=100 P50=1.000ms P95=2.000ms max=3.000ms'
+                        + (' partial=99' if key.endswith('Text') else ''))
+        rows += ['iOS loopback payment accepted=5 unreviewedOnHost=0 confirmed=2 totalFen=3750 '
+                 'duplicateCandidates=2 refunds=1 replayedWithoutExtraWrites=true',
+                 'iOS loopback stoppedAfterFirstText=10 reconnectChecked=10',
+                 '** TEST SUCCEEDED **']
+        parse = LOOP['summarize_loopback']
+        log = '\n'.join(rows)
+        report = parse(log + '\nFingerprint secret-marker\n/Users/private-path')
+        self.assertEqual(report['timingMs']['firstText']['partial'], 99)
+        self.assertEqual(report['syntheticPayment']['totalFen'], 3750)
+        self.assertNotIn('secret-marker', json.dumps(report))
+        self.assertNotIn('private-path', json.dumps(report))
+        for item in rows:
+            for broken in (log.replace(item, ''), log + '\n' + item):
+                with self.assertRaises(ValueError):
+                    parse(broken)
+        for a, b in (('P95=2', 'P95=9'), ('partial=99', 'partial=101'), ('partial=99', 'partial=51'),
+                     ('n=100', 'n=10'), ('confirmed=2', 'confirmed=3'), ('max=3', 'max=secret')):
+            with self.assertRaises(ValueError):
+                parse(log.replace(a, b, 1))
+
     def test_choose_one_running_supported_iphone(self):
         devices = {'com.apple.CoreSimulator.SimRuntime.iOS-26-2': [
             phone('a'), phone('b', 'Shutdown'), phone('c', model='iPad-Pro')],
@@ -59,6 +101,7 @@ class PreviewTests(unittest.TestCase):
         check(bundle())
         for invalid in [bundle(arch=b'Intel'), bundle(platform='iPhoneOS'), bundle('../outside'),
                         bundle('PhoneAssistant.app/Loopback.json'), bundle('PhoneAssistant.app/LocalResearch.json'),
+                        bundle('PhoneAssistant.app/PaymentSync.json'), bundle('PhoneAssistant.app/Delivery.json'),
                         bundle('PhoneAssistant.app/Fake.xctest/test'), bundle('Other.app/Info.plist')]:
             with self.assertRaises(ValueError):
                 check(invalid)

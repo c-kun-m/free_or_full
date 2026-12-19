@@ -32,12 +32,14 @@ jobs:
         run: |
           mkdir -p .local
           go -C backend build -trimpath -o ../.local/assistant ./cmd/assistant
-          python3 scripts/check-ios-loopback.py
+          python3 scripts/check-ios-loopback.py --report apps/ios/build/loopback.json
       - name: Save test results
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: ios-test-results
-          path: apps/ios/build/*.xcresult
+          path: |
+            apps/ios/build/*.xcresult
+            apps/ios/build/loopback.json
           if-no-files-found: ignore
           retention-days: 7

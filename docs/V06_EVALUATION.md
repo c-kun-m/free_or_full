@@ -21,6 +21,7 @@ python -B scripts/eval_overlap.py --output .local/check-overlap
 - `eval_agent.py` 正常跑完返回 0，即使有题答错。开启 `--strict` 后，出现已评分的失败或待复核返回 1。运行故障、缺失执行证据、权限泄露、评分器回归或测量校验失败返回 2。检查各个分组的实际分母，不能用进程退出码推断模型成绩。
 - `S01` 验证重试、改账、删除。`S02` 验证停上游、落盘确认和迟到事件。`S03` 验证抢占最后一次预算、未知结果、撤权和迟到输出。`S04` 检查临时会话、设备隔离和私密记忆。通过这些测试只能说明对应组件或运行时行为正确。
 - 需要引入 O01 时，在 Mac 执行 `bash scripts/check-ios.sh > ios-tests.log 2>&1`，检查命令成功，再给评测追加 `--ios-log ios-tests.log`。保留原始日志在本机，只将测试状态和文件摘要带入结果。支付动作 UI 用 `python3 -B scripts/check-ios-loopback.py --payment-flow` 单独验证。
+- 在 Mac 编译同版本 Go 服务后执行 `python3 -B scripts/check-ios-loopback.py --binary ./.local/assistant --report .local/loopback-01.json`。可用 `--device` 或 `PA_IOS_SIMULATOR` 指定可用的 iPhone 模拟器。每轮使用新的报告路径，四项测试、各组耗时、支付和打断计数均完整才生成 JSON。脚本仅安装临时包并在结束时移除。生成报告仅保留预定义字段。比较多轮时对每轮的 100 个计时排序，P50 和 P95 取第 50 和 95 个数，再计算各轮中位数。[三轮基线](V06_MAC_LOOPBACK.json)另附共用的主机和模拟器版本。
 
 ## 加入真实的本地推理
 

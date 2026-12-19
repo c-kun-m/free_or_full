@@ -1,0 +1,119 @@
+{
+  "schema": 1,
+  "environment": "ios-simulator-go-loopback",
+  "reply": "offline-demo",
+  "passed": [
+    "testLibraryRestrictionSurvivesConfirmationAndQuota",
+    "testOnlyReviewedPaymentSignalsReachThePairedBook",
+    "testPinnedPairingDreamingRecallAndInterruption",
+    "testVisibleTextTimingAndInterruptAfterFirstContent"
+  ],
+  "syntheticPayment": {
+    "accepted": 5,
+    "unreviewedOnHost": 0,
+    "confirmed": 2,
+    "totalFen": 3750,
+    "duplicateCandidates": 2,
+    "refunds": 1,
+    "replayedWithoutExtraWrites": true
+  },
+  "interruption": {
+    "stoppedAfterFirstText": 10,
+    "reconnectChecked": 10
+  },
+  "binarySha256": "55f87f9f8d233d2690c049528265c262c76939bce35c34101b20be11d59b3fe2",
+  "hostCommit": "c97f3ccf7146",
+  "runtime": {
+    "hardware": "Apple Silicon",
+    "macOS": "15.6",
+    "xcode": "26.3",
+    "iOS": "26.2",
+    "simulator": "iPhone 17"
+  },
+  "rounds": [
+    {
+      "accept": {
+        "n": 100,
+        "p50": 1.534,
+        "p95": 2.067,
+        "max": 6.424
+      },
+      "cancel": {
+        "n": 100,
+        "p50": 1.272,
+        "p95": 1.59,
+        "max": 2.208
+      },
+      "firstText": {
+        "n": 100,
+        "p50": 48.438,
+        "p95": 53.789,
+        "max": 63.552,
+        "partial": 100
+      },
+      "finalText": {
+        "n": 100,
+        "p50": 114.572,
+        "p95": 121.565,
+        "max": 139.417,
+        "partial": 100
+      }
+    },
+    {
+      "accept": {
+        "n": 100,
+        "p50": 1.428,
+        "p95": 2.752,
+        "max": 7.427
+      },
+      "cancel": {
+        "n": 100,
+        "p50": 1.259,
+        "p95": 1.883,
+        "max": 2.349
+      },
+      "firstText": {
+        "n": 100,
+        "p50": 47.513,
+        "p95": 53.748,
+        "max": 61.662,
+        "partial": 100
+      },
+      "finalText": {
+        "n": 100,
+        "p50": 113.835,
+        "p95": 120.127,
+        "max": 135.068,
+        "partial": 100
+      }
+    },
+    {
+      "accept": {
+        "n": 100,
+        "p50": 1.547,
+        "p95": 2.624,
+        "max": 5.788
+      },
+      "cancel": {
+        "n": 100,
+        "p50": 1.283,
+        "p95": 2.2,
+        "max": 2.933
+      },
+      "firstText": {
+        "n": 100,
+        "p50": 48.66,
+        "p95": 55.552,
+        "max": 60.566,
+        "partial": 100
+      },
+      "finalText": {
+        "n": 100,
+        "p50": 113.753,
+        "p95": 122.277,
+        "max": 133.409,
+        "partial": 100
+      }
+    }
+  ]
+}

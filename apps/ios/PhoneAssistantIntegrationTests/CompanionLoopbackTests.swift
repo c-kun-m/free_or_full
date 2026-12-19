@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import XCTest
 @testable import PhoneAssistant
@@ -386,6 +387,167 @@ final class CompanionLoopbackTests: XCTestCase {
         print("iOS loopback verified local privacy, lost expense response, correction, retry and tombstone")
     }
 
+    // Only the first hop (Shortcuts providing notification fields) is
+    // synthetic. All accounting, sync and retry decisions use the app code.
+    func testOnlyReviewedPaymentSignalsReachThePairedBook() async throws {
+        let fixture = try readFixture("PaymentSync")
+        let cache = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let model = AssistantModel(cacheURL: cache, saveCredentials: { _ in })
+        defer { model.pause(); try? FileManager.default.removeItem(at: cache) }
+        guard await model.pair(address: fixture.address, fingerprint: fixture.fingerprint, code: fixture.code)
+        else { return XCTFail(model.error ?? "Pairing failed") }
+        try await waitUntil { model.isConnected && model.supportsBook }
+        let binding = try XCTUnwrap(model.bookBinding)
+        let book = DayBook(url: nil)
+        let remote = CompanionBook(api: try XCTUnwrap(model.api))
+        let sync = BookReplicator(book: book, remote: remote)
+        try await book.enableMirror(binding: binding)
+        let delivery = UUID().uuidString
+        let marker = "SYNTHETIC_INBOX_ONLY"
+        let intent = ReceivePaymentIntent()
+        intent.source = .wechat
+        intent.notificationTitle = "微信支付"
+        intent.deliveryID = delivery
+        intent.body = "实付 25.00 元，商户：" + marker
+        let off = await intent.receive(book: book, available: true)
+        XCTAssertEqual(off, .disabled)
+        try await book.setPaymentSource(.wechat, enabled: true)
+        try await book.setPaymentSource(.bank, enabled: true)
+        let locked = await intent.receive(book: book, available: false)
+        XCTAssertEqual(locked, .unavailable)
+        let first = await intent.receive(book: book, available: true)
+        XCTAssertEqual(first, .accepted)
+        let replay = await intent.receive(book: book, available: true)
+        XCTAssertEqual(replay, .replay)
+        let bank = ReceivePaymentIntent()
+        bank.source = .bank
+        bank.body = "微信支付 扣款成功 12.50 元"
+        let bankPaid = await bank.receive(book: book, available: true)
+        XCTAssertEqual(bankPaid, .accepted)
+        bank.body = "退款到账 5 元"
+        let refund = await bank.receive(book: book, available: true)
+        XCTAssertEqual(refund, .accepted)
+        for _ in 0..<2 {
+            bank.body = "已扣款 6 元"
+            let sameAmount = await bank.receive(book: book, available: true)
+            XCTAssertEqual(sameAmount, .accepted)
+        }
+        bank.body = "验证码 123456，已扣款 8 元"
+        let blocked = await bank.receive(book: book, available: true)
+        XCTAssertEqual(blocked, .ignored)
+        let waiting = try await book.paymentInbox()
+        XCTAssertEqual(waiting.items.count, 5)
+        let lease = try await book.session(binding)
+        let pending = try await book.pendingBatch(XCTUnwrap(lease))
+        XCTAssertTrue(pending.operations.isEmpty)
+        try await sync.exchange(for: binding)
+        let before = try await remote.pull(after: 0)
+        XCTAssertTrue(before.changes.isEmpty)
+        let review = try XCTUnwrap(waiting.batchDraft)
+        XCTAssertEqual(review.entries.map(\.fen).sorted(), [1250, 2500])
+        try await DayModel(book: book).save(review.entries, from: review)
+        let batch = try await book.pendingBatch(XCTUnwrap(lease))
+        XCTAssertEqual(batch.operations.count, 2)
+        let wire = String(decoding: try JSONEncoder().encode(batch), as: UTF8.self)
+        for privateValue in [delivery, marker, "微信支付", "已扣款", "退款到账", "验证码"] {
+            XCTAssertFalse(wire.contains(privateValue))
+        }
+        XCTAssertTrue(batch.operations.allSatisfy { $0.entry?.title == "微信消费" })
+        // Lose a complete HTTPS acknowledgement. Reconcile after reconnect,
+        // then retry both the incoming App Intent and the original HTTP batch.
+        let written = try await remote.push(batch)
+        XCTAssertEqual(written.receipts.count, 2)
+        await model.reconnect()
+        try await waitUntil { model.isConnected }
+        try await sync.exchange(for: binding)
+        let duplicate = await intent.receive(book: book, available: true)
+        XCTAssertEqual(duplicate, .replay)
+        let again = try await remote.push(batch)
+        XCTAssertEqual(again.receipts, written.receipts)
+        try await sync.exchange(for: binding)
+        let final = try await remote.pull(after: 0)
+        XCTAssertEqual(final.changes.count, 2)
+        XCTAssertEqual(final.changes.compactMap(\.entry?.fen).sorted(), [1250, 2500])
+        XCTAssertTrue(final.changes.allSatisfy { $0.entry?.source == "import" && $0.version == 1 })
+        let status = try await book.mirrorStatus()
+        XCTAssertEqual(status.pending, 0)
+        XCTAssertEqual(status.conflicts, 0)
+        let left = try await book.paymentInbox()
+        XCTAssertEqual(left.items.count, 3)
+        XCTAssertEqual(left.items.filter(\.possibleDuplicate).count, 2)
+        XCTAssertEqual(left.items.filter { $0.match.direction == .refund }.count, 1)
+        try await book.clearPayments()
+        try await sync.exchange(for: binding)
+        let afterClear = try await remote.pull(after: 0)
+        XCTAssertEqual(afterClear, final)
+        print("iOS loopback payment accepted=5 unreviewedOnHost=0 confirmed=2 totalFen=3750 duplicateCandidates=2 refunds=1 replayedWithoutExtraWrites=true")
+    }
+
+    func testVisibleTextTimingAndInterruptAfterFirstContent() async throws {
+        let fixture = try readFixture("Delivery")
+        let cache = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let model = AssistantModel(cacheURL: cache, saveCredentials: { _ in })
+        defer { model.pause(); try? FileManager.default.removeItem(at: cache) }
+        guard await model.pair(address: fixture.address, fingerprint: fixture.fingerprint, code: fixture.code)
+        else { return XCTFail(model.error ?? "Pairing failed") }
+        try await waitUntil { model.isConnected }
+        var times: [(first: Double, complete: Double)] = []
+        var partials = 0
+        for index in 0...100 {
+            let prompt = "行程\(index) 带水杯"
+            model.draft = prompt
+            var first: UInt64?
+            var ended: UInt64?
+            var partial = false
+            // Capture when the view model publishes the actual text. Polling
+            // only waits for completion and is not part of either clock.
+            let token = model.$chats.sink { turns in
+                guard let turn = turns.first(where: { $0.prompt == prompt }),
+                      !turn.output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+                let now = DispatchTime.now().uptimeNanoseconds
+                if first == nil { first = now; partial = turn.isRunning }
+                if !turn.isRunning && ended == nil { ended = now }
+            }
+            defer { token.cancel() }
+            let start = DispatchTime.now().uptimeNanoseconds
+            await model.send()
+            try await waitUntil { ended != nil }
+            let turn = try XCTUnwrap(model.chats.first { $0.prompt == prompt })
+            XCTAssertEqual(turn.status, "succeeded")
+            XCTAssertEqual(turn.output, "模拟回复：" + prompt + " ")
+            let visible = try XCTUnwrap(first)
+            let finished = try XCTUnwrap(ended)
+            guard start <= visible, visible <= finished else { return XCTFail("invalid timeline") }
+            if index > 0 {
+                times.append((Double(visible - start) / 1e6, Double(finished - start) / 1e6))
+                if partial { partials += 1 }
+            }
+        }
+        XCTAssertGreaterThan(partials, 0)
+        for (label, values) in [("firstText", times.map(\.first)), ("finalText", times.map(\.complete))] {
+            let sorted = values.sorted()
+            print(String(format: "iOS loopback %@ n=100 P50=%.3fms P95=%.3fms max=%.3fms partial=%d",
+                         label, sorted[49], sorted[94], sorted[99], partials))
+        }
+        var stoppedIDs = Set<String>()
+        for _ in 0..<10 {
+            model.draft = "hold"
+            await model.send(narrate: true)
+            try await waitUntil { model.narration?.text.isEmpty == false }
+            let turn = try XCTUnwrap(model.chats.first { $0.isRunning })
+            XCTAssertTrue(stoppedIDs.insert(turn.id).inserted)
+            await model.interruptReply()
+            XCTAssertNil(model.narration)
+            try await waitUntil { model.chats.first { $0.id == turn.id }?.status == "cancelled" }
+        }
+        await model.reconnect()
+        try await waitUntil { model.isConnected }
+        let reloaded = model.chats.filter { stoppedIDs.contains($0.id) }
+        XCTAssertEqual(reloaded.count, 10)
+        XCTAssertTrue(reloaded.allSatisfy { $0.status == "cancelled" && $0.output == "模拟回复：" })
+        print("iOS loopback stoppedAfterFirstText=10 reconnectChecked=10")
+    }
+
     private func sampleChatLatency(_ api: any CompanionTransport) async throws {
         var acceptance: [Double] = []
         var cancellation: [Double] = []
@@ -414,7 +576,7 @@ final class CompanionLoopbackTests: XCTestCase {
         }
         for (label, values) in [("accept", acceptance), ("cancel", cancellation)] {
             let sorted = values.sorted()
-            print(String(format: "iOS loopback %@ n=100 P50=%.3fms P95=%.3fms P99=%.3fms", label, sorted[49], sorted[94], sorted[98]))
+            print(String(format: "iOS loopback %@ n=100 P50=%.3fms P95=%.3fms max=%.3fms", label, sorted[49], sorted[94], sorted[99]))
         }
     }
 }
