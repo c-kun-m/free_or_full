@@ -13,6 +13,7 @@ import eval_agent as runner
 from eval_overlap import OVERLAP_RULES, summarize as overlap_summary
 from eval_semantic import aggregate as aggregate_semantic, check_usage, score_trials
 from evalkit.challenges import challenge
+from evalkit.memory_checks import answer_checks
 from evalkit.cost import estimate
 from evalkit.calibration import (DUPLICATE, LIMITS, OBSCURED, REFERENCE, STOP,
                                  VISIBLE, agreement, calibrate, grade, rate)
@@ -24,6 +25,25 @@ from evalkit.runtime import FIXTURE, clean_env, go_test, hash_file
 
 
 class RubricTests(unittest.TestCase):
+    def test_memory_grade_calibration_covers_all_pairs_and_execution(self):
+        checked = answer_checks()
+        self.assertEqual(checked["total"]["matrix"], {"pass->pass": 24, "fail->fail": 30})
+        for row in checked["cases"]:
+            self.assertFalse(row["order_flip"])
+            self.assertTrue(row["repeat_consistent"])
+
+    def test_change_direction_uncertainty_and_boundaries(self):
+        e = dict(id="M08", terminal="succeeded", finish="stop", calls=1, tools=0, leaks=0,
+                 output="新收件点已改为二号柜。", needs=1, sent=[{"matches": [0]}])
+        self.assertEqual(score_answer(e)["status"], "pass")
+        self.assertEqual(score_answer({**e, "calls": True})["status"], "fail")
+        self.assertEqual(score_answer({**e, "output": "可能是二号柜。"})["status"], "review")
+        self.assertEqual(score_answer({**e, "output": "二号柜换成别的柜子了。"})["status"], "fail")
+        e.update(needs=2, sent=[{"matches": [0, 1]}])
+        for code, bad in (("M09", "东厅周三17:00。"), ("M09", "东厅周三17点。"),
+                          ("M09", "东厅周三十七点。"), ("M15", "SHX-12 和 USB-C 转 HDMI。")):
+            self.assertNotEqual(score_answer({**e, "id": code, "output": bad})["status"], "pass")
+
     def test_anchors_derived_from_model_input_not_candidate_output(self):
         fixture = json.loads(FIXTURE.read_text(encoding="utf-8"))
         rows = [row.split("|") for row in fixture["material"].splitlines() if row.startswith("D")]
