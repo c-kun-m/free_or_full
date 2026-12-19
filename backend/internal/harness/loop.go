@@ -18,6 +18,9 @@ type Input struct {
 	History                   []Message
 	// Exclusively for explicitly authorized, one-shot local vision requests.
 	ImageJPEG []byte `json:"-"`
+	// Recheck selected facts after provider readiness checks, just before
+	// writing a request. Never transmit this function or store its inputs.
+	MemoryAllowed func() bool `json:"-"`
 }
 
 // Usage reports upstream billable token counts. Zero values mean missing evidence.

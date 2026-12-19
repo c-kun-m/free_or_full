@@ -32,7 +32,7 @@ func (rt *Runtime) recallHybrid(ctx context.Context, owner, query string, histor
 	return rt.recallWithBudget(ctx, owner, query, history, embeddingBudget)
 }
 
-func (rt *Runtime) recallWithBudget(ctx context.Context, owner, query string, history []Message, budget time.Duration) ([]string, string, error) {
+func (rt *Runtime) hybridLexical(ctx context.Context, owner, query string, history []Message) ([]string, error) {
 	lookup := func(q string) ([]string, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -41,9 +41,9 @@ func (rt *Runtime) recallWithBudget(ctx context.Context, owner, query string, hi
 	}
 	// Bound the selector's work on very long questions. Never embed an
 	// unrelated previous response or the entire conversation.
-	if utf8.RuneCountInString(query) > 512 {
-		raw, err := lookup(query)
-		return raw, "lexical", err
+	items, err := lookup(query)
+	if err != nil || utf8.RuneCountInString(query) > 512 {
+		return items, err
 	}
 	previous := ""
 	for i := len(history) - 1; i >= 0; i-- {
@@ -52,16 +52,46 @@ func (rt *Runtime) recallWithBudget(ctx context.Context, owner, query string, hi
 			break
 		}
 	}
-	lexical := func() ([]string, error) {
-		items, err := lookup(query)
-		if err != nil {
-			return nil, err
+	_, selected, err := tiedEvidence(query, previous, items, lookup)
+	return selected, err
+}
+
+// A provider may spend time waiting for /api/show. Recheck consent at
+// dispatch without sending another batch or calling a model a second time.
+func (rt *Runtime) memoryGuard(ctx context.Context, owner, query string, history []Message, local bool, route string, facts []string) func() bool {
+	return func() bool {
+		if ctx.Err() != nil {
+			return false
 		}
-		_, selected, err := tiedEvidence(query, previous, items, lookup)
-		return selected, err
+		if route == "reranked" && local {
+			current, err := memory.RankingPool(ctx, rt.db.DB, owner, query)
+			if err != nil {
+				return false
+			}
+			for _, text := range facts {
+				if !slices.ContainsFunc(current, func(item memory.RankNote) bool { return item.Text == text }) {
+					return false
+				}
+			}
+			return ctx.Err() == nil
+		}
+		var fresh []string
+		var err error
+		switch {
+		case !local:
+			fresh, err = memory.Recall(rt.db.DB, owner, query)
+		case route == "":
+			fresh, err = memory.RecallLocal(rt.db.DB, owner, query)
+		default:
+			fresh, err = rt.hybridLexical(ctx, owner, query, history)
+		}
+		return err == nil && ctx.Err() == nil && slices.Equal(facts, fresh)
 	}
-	base, err := lexical()
-	if err != nil || len(base) != 4 || ctx.Err() != nil {
+}
+
+func (rt *Runtime) recallWithBudget(ctx context.Context, owner, query string, history []Message, budget time.Duration) ([]string, string, error) {
+	base, err := rt.hybridLexical(ctx, owner, query, history)
+	if err != nil || len(base) != 4 || ctx.Err() != nil || utf8.RuneCountInString(query) > 512 || memory.Sensitive(query) {
 		return base, "lexical", err
 	}
 	// A comparison or multi-part question may need all four facts.
@@ -73,7 +103,7 @@ func (rt *Runtime) recallWithBudget(ctx context.Context, owner, query string, hi
 		return base, "lexical", nil
 	}
 	recheck := func() ([]string, string, error) {
-		fresh, err := lexical()
+		fresh, err := rt.hybridLexical(ctx, owner, query, history)
 		return fresh, "fallback", err
 	}
 	limited, cancel := context.WithTimeout(ctx, budget)

@@ -10,7 +10,41 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"phoneassistant/internal/harness"
 )
+
+func TestCheckConsentAfterReadinessBeforeDispatch(t *testing.T) {
+	var confirmed, changed atomic.Bool
+	var disclosures atomic.Int32
+	c := fixture(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/show" {
+			metadata, _ := io.ReadAll(r.Body)
+			if strings.Contains(string(metadata), "not-for-model") {
+				t.Error("notes leaked during readiness probe")
+			}
+			changed.Store(true)
+			io.WriteString(w, `{"model_info":{"general.architecture":"test"},"capabilities":["completion"]}`)
+			return
+		}
+		disclosures.Add(1)
+	})
+	for _, model := range []string{"ollama/tiny:1b", "openai/gpt-test", "gemini/gemini-test", "deepseek/deepseek-flash"} {
+		confirmed.Store(false)
+		changed.Store(false)
+		in := harness.Input{Model: model, Prompt: "not-for-model", MemoryAllowed: func() bool {
+			if strings.HasPrefix(model, "ollama/") && !changed.Load() {
+				t.Error("checked before model readiness")
+			}
+			confirmed.Store(true)
+			return false
+		}}
+		_, err := c.Generate(t.Context(), in, func(string) error { return nil })
+		if err == nil || !confirmed.Load() || disclosures.Load() != 0 {
+			t.Fatal("stale data crossed provider boundary", model)
+		}
+	}
+}
 
 func TestEmbeddingLocalOnlyBoundedAndValidated(t *testing.T) {
 	var shows, calls atomic.Int32

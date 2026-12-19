@@ -113,6 +113,10 @@ var upstream = &harness.Fault{Code: 502, Message: "模型连接或响应异常�
 var incomplete = &harness.Fault{Code: 502, Message: "模型未完整返回回答，已停止且未自动重试"}
 
 func (c *Client) post(ctx context.Context, endpoint string, body any) (io.ReadCloser, error) {
+	return c.postChecked(ctx, endpoint, body, nil)
+}
+
+func (c *Client) postChecked(ctx context.Context, endpoint string, body any, allowed func() bool) (io.ReadCloser, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -135,6 +139,9 @@ func (c *Client) post(ctx context.Context, endpoint string, body any) (io.ReadCl
 	case endpoint == local+"show", endpoint == local+"chat", endpoint == local+"embed":
 	default:
 		return nil, upstream
+	}
+	if allowed != nil && !allowed() {
+		return nil, &harness.Fault{Code: 409, Message: "所选记忆已变化或暂时不可用，已停止发送。请重新提问。"}
 	}
 	res, err := c.http.Do(req)
 	if err != nil {
@@ -234,7 +241,7 @@ func (c *Client) Generate(ctx context.Context, in harness.Input, emit func(strin
 	default:
 		return empty, harness.ErrInvalid
 	}
-	res, err := c.post(ctx, endpoint, body)
+	res, err := c.postChecked(ctx, endpoint, body, in.MemoryAllowed)
 	if err != nil {
 		return empty, err
 	}

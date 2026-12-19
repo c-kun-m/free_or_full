@@ -50,10 +50,10 @@ func (c *Client) EmbedLocal(ctx context.Context, texts []string, stillEligible f
 	if err := c.checkLocal(ctx, c.embedding, "embedding"); err != nil {
 		return nil, err
 	}
-	if stillEligible == nil || !stillEligible() {
+	if stillEligible == nil {
 		return nil, harness.ErrConflict
 	}
-	body, err := c.post(ctx, local+"embed", map[string]any{"model": c.embedding, "input": texts, "truncate": false})
+	body, err := c.postChecked(ctx, local+"embed", map[string]any{"model": c.embedding, "input": texts, "truncate": false}, stillEligible)
 	if err != nil {
 		return nil, err
 	}

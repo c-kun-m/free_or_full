@@ -91,6 +91,7 @@ func TestHybridOneBatchAndStrictOptIn(t *testing.T) {
 		func(c *storage.Command) { c.UseMemory = false },
 		func(c *storage.Command) { c.ModelID = "openai/test" },
 		func(c *storage.Command) { c.EmbeddingModel = "ollama/missing" },
+		func(c *storage.Command) { c.Prompt = "茶园 Bearer synthetic-example" },
 	} {
 		bad := cmd
 		change(&bad)
@@ -135,6 +136,78 @@ func TestHybridOneBatchAndStrictOptIn(t *testing.T) {
 	}
 	if p.calls.Load() != 1 {
 		t.Fatal("unexpected number of embedding batches", p.calls.Load())
+	}
+}
+
+func TestHybridGuardChecksAgainAfterRanking(t *testing.T) {
+	for _, mutation := range []string{"private=1", "local_only=1", "expires=1", "archived=1", "tentative=1", "body='茶园 新地点'"} {
+		t.Run(mutation, func(t *testing.T) {
+			rt, store, p, notes := crowded(t)
+			p.rank = func(_ context.Context, batch []string, valid func() bool) ([][]float64, error) {
+				if !valid() {
+					return nil, ErrConflict
+				}
+				return rankNotes(batch), nil
+			}
+			facts, route, err := rt.recallHybrid(t.Context(), "a", "茶园", nil)
+			if err != nil || route != "reranked" || len(facts) < 1 {
+				t.Fatal(route, err)
+			}
+			allowed := rt.memoryGuard(t.Context(), "a", "茶园", nil, true, route, facts)
+			if !allowed() {
+				t.Fatal("valid notes withheld")
+			}
+			if _, err = store.DB.Exec("UPDATE memories SET "+mutation+" WHERE id=?", notes[0].ID); err != nil {
+				t.Fatal(err)
+			}
+			if allowed() || p.calls.Load() != 1 {
+				t.Fatal("withdrawn fact dispatched or second batch ran")
+			}
+		})
+	}
+}
+
+func TestMemoryGuardForUnrankedAndFallback(t *testing.T) {
+	rt, store, _, notes := crowded(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var checks []func() bool
+	for _, route := range []string{"", "lexical", "fallback"} {
+		for _, local := range []bool{true, false} {
+			if route != "" && !local {
+				continue
+			}
+			var facts []string
+			var err error
+			switch {
+			case route != "":
+				facts, err = rt.hybridLexical(ctx, "a", "茶园", nil)
+			case local:
+				facts, err = memory.RecallLocal(store.DB, "a", "茶园")
+			default:
+				facts, err = memory.Recall(store.DB, "a", "茶园")
+			}
+			if err != nil || len(facts) == 0 {
+				t.Fatal("missing eligible notes", err)
+			}
+			allowed := rt.memoryGuard(ctx, "a", "茶园", nil, local, route, facts)
+			if !allowed() {
+				t.Fatal("rejected valid result", route, local)
+			}
+			checks = append(checks, allowed)
+		}
+	}
+	if _, err := store.Remove("a", notes[len(notes)-1].ID, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, allowed := range checks {
+		if allowed() {
+			t.Fatal("withdrawn fact reached the model")
+		}
+	}
+	cancel()
+	if rt.memoryGuard(ctx, "a", "no-match", nil, true, "lexical", nil)() {
+		t.Fatal("cancelled operation still authorized")
 	}
 }
 
