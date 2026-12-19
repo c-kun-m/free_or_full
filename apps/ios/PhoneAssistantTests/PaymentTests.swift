@@ -334,8 +334,13 @@ final class PaymentTests: XCTestCase {
         }
         for item in [refund, paid, paid] { _ = try await book.receivePayment(item) }
         let snapshot = try await book.paymentInbox()
+        XCTAssertEqual(snapshot.items(matching: .all), snapshot.items)
+        XCTAssertEqual(snapshot.items(matching: .ready).count, 11)
+        XCTAssertEqual(snapshot.items(matching: .refund).count, 1)
+        XCTAssertEqual(snapshot.items(matching: .duplicate).count, 2)
         let batch = try XCTUnwrap(snapshot.batchDraft)
         XCTAssertEqual(batch.entries.count, 10)
+        XCTAssertEqual(batch.entries.map(\.id), snapshot.items(matching: .ready).prefix(10).map(\.id))
         XCTAssertFalse(batch.entries.contains { $0.fen == 2500 })
         let skipped = try XCTUnwrap(batch.entries.first)
         try await DayModel(book: book).save(Array(batch.entries.dropFirst()), from: batch)
@@ -346,6 +351,18 @@ final class PaymentTests: XCTestCase {
         XCTAssertEqual(after.items.filter(\.possibleDuplicate).count, 2)
         let status = try await book.mirrorStatus()
         XCTAssertEqual(status.pending, 9)
+    }
+
+    func testTwoRefundsRemainRefundsRegardlessOfDuplicateHints() async throws {
+        let book = DayBook(url: nil)
+        try await book.setPaymentSource(.wechat, enabled: true)
+        for item in [refund, paid, refund] { _ = try await book.receivePayment(item) }
+        let snapshot = try await book.paymentInbox()
+        XCTAssertTrue(snapshot.items(matching: .duplicate).isEmpty)
+        XCTAssertEqual(snapshot.items(matching: .refund).count, 2)
+        XCTAssertTrue(snapshot.items(matching: .refund).allSatisfy(\.possibleDuplicate))
+        XCTAssertEqual(snapshot.items(matching: .ready).count, 1)
+        XCTAssertNil(snapshot.batchDraft)
     }
 
     func testBatchBecomesStaleOnSecondSourceAndRollsBackEarlierRows() async throws {

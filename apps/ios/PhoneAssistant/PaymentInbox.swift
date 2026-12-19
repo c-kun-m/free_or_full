@@ -91,11 +91,31 @@ struct PaymentItem: Sendable, Identifiable, Equatable {
 }
 
 struct PaymentInbox: Sendable {
+    enum Filter: String, CaseIterable, Sendable {
+        case all = "全部"
+        case ready = "普通扣款"
+        case duplicate = "疑似重复"
+        case refund = "退款"
+
+        func includes(_ item: PaymentItem) -> Bool {
+            switch self {
+            case .all: true
+            case .ready: item.match.direction == .debit && !item.possibleDuplicate
+            case .duplicate: item.match.direction == .debit && item.possibleDuplicate
+            case .refund: item.match.direction == .refund
+            }
+        }
+    }
+
     var stats: [PaymentSource: PaymentStats] = [:]
     var items: [PaymentItem] = []
 
+    func items(matching filter: Filter) -> [PaymentItem] {
+        filter == .all ? items : items.filter(filter.includes)
+    }
+
     var batchDraft: ExpenseDraft? {
-        let entries = Array(items.lazy.filter { !$0.possibleDuplicate }.compactMap(\.expense).prefix(10))
+        let entries = Array(items.lazy.filter(Filter.ready.includes).compactMap(\.expense).prefix(10))
         guard entries.count > 1 else { return nil }
         return ExpenseDraft(entries: entries,
             receiptNotice: "这些线索未经验证，时间可能与付款时间不同。请逐项核对。跳过的线索仍留在收件箱，退款和疑似重复项已排除。",

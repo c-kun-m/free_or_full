@@ -36,9 +36,36 @@ private struct PaymentInboxView: View {
     @State private var error: String?
     @State private var reset = false
     @State private var discard: PaymentItem?
+    @State private var filter = PaymentInbox.Filter.all
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        List {
+        ScrollViewReader { proxy in
+            contents.toolbar {
+                if !inbox.items.isEmpty {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("来源") {
+                            withAnimation { proxy.scrollTo("paymentSources", anchor: .top) }
+                        }
+                        .accessibilityLabel("查看来源与接收情况")
+                        .accessibilityIdentifier("jumpToPaymentSources")
+                    }
+                }
+            }
+        }
+    }
+
+    private var filters: some View {
+        Picker("线索类型", selection: $filter) {
+            ForEach(PaymentInbox.Filter.allCases, id: \.self) { option in
+                Text(option.rawValue).tag(option)
+            }
+        }
+    }
+
+    private var contents: some View {
+        let visible = inbox.items(matching: filter)
+        return List {
             if let error {
                 Section {
                     Text(error).foregroundStyle(.red)
@@ -49,17 +76,25 @@ private struct PaymentInboxView: View {
                 if inbox.items.isEmpty {
                     Label("暂无待核对线索", systemImage: "tray").foregroundStyle(.secondary)
                         .accessibilityIdentifier("paymentEmpty")
+                } else {
+                    if typeSize.isAccessibilitySize { filters.pickerStyle(.menu) }
+                    else { filters.pickerStyle(.segmented) }
+                    if visible.isEmpty {
+                        Text("暂无此类线索").foregroundStyle(.secondary)
+                    }
                 }
-                if let batch = inbox.batchDraft {
+                if filter == .all || filter == .ready, let batch = inbox.batchDraft {
                     Button("集中核对 \(batch.entries.count) 笔支出", systemImage: "checklist") {
                         day.sheet = batch
                     }
                     .accessibilityIdentifier("reviewPaymentBatch")
                     .disabled(busy)
                 }
-                ForEach(inbox.items) { item in row(item) }
+                ForEach(visible) { item in row(item) }
             } header: {
-                Text("待核对 · \(inbox.items.count)")
+                Text(filter == .all ? "待核对 · \(inbox.items.count)" :
+                        "待核对 · \(visible.count) / \(inbox.items.count)")
+                    .accessibilityIdentifier("paymentFilteredCount")
             } footer: {
                 Text("只在你核对并保存支出后计入统计。退款留作核对，不会自动冲销。最多保留 \(DayBook.paymentLimit) 条待核对线索。")
             }
@@ -103,6 +138,7 @@ private struct PaymentInboxView: View {
             } footer: {
                 Text("还需在快捷指令中设置自动化。计数只反映本机能处理的投递次数。停用来源保留已有线索。")
             }
+            .id("paymentSources")
             Section {
                 Button("停用并清空交易线索", role: .destructive) { reset = true }
                     .disabled(busy)
@@ -162,6 +198,7 @@ private struct PaymentInboxView: View {
             let snapshot = try await day.book.paymentInbox()
             guard !Task.isCancelled else { return }
             inbox = snapshot
+            if snapshot.items.isEmpty { filter = .all }
             error = nil
         } catch { self.error = error.localizedDescription }
     }

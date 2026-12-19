@@ -27,6 +27,18 @@ final class PaymentFlowUITests: XCTestCase {
         guard batch.waitForExistence(timeout: 6) else { return XCTFail("Expected two reviewable debits") }
         XCTAssertTrue(batch.label.contains("2"))
         capture(app, "payment inbox")
+        let segments = app.segmentedControls
+        let count = app.staticTexts["paymentFilteredCount"]
+        for (name, text) in [("退款", "1 / 5"), ("疑似重复", "2 / 5"), ("普通扣款", "2 / 5")] {
+            let choice = segments.buttons[name]
+            guard choice.waitForExistence(timeout: 5) else { return XCTFail("No filter \(name)") }
+            choice.tap()
+            XCTAssertTrue(count.label.contains(text), count.label)
+            XCTAssertEqual(batch.exists, name == "普通扣款")
+            if name == "退款" { XCTAssertFalse(app.buttons["reviewPayment"].firstMatch.exists) }
+            if name == "疑似重复" { capture(app, "payment duplicate filter") }
+        }
+        segments.buttons["全部"].tap()
         batch.tap()
         let save = app.buttons["saveExpenses"]
         guard save.waitForExistence(timeout: 6) else { return XCTFail("Cannot open review sheet") }
@@ -58,9 +70,12 @@ final class PaymentFlowUITests: XCTestCase {
         guard nav.waitForExistence(timeout: 5) else { return XCTFail("No inbox after saving") }
         let missing = app.staticTexts["missingPaymentBody-wechat"]
         let header = app.staticTexts["paymentHeaderMismatch"]
-        for _ in 0..<3 where !header.isHittable { app.swipeUp() }
+        let sources = app.buttons["jumpToPaymentSources"]
+        guard sources.waitForExistence(timeout: 6) else { return XCTFail("No delivery settings shortcut") }
+        sources.tap()
         XCTAssertTrue(missing.waitForExistence(timeout: 5))
         XCTAssertTrue(header.waitForExistence(timeout: 5))
+        XCTAssertTrue(header.isHittable)
         XCTAssertTrue(missing.label.contains("正文为空 1 次"))
         XCTAssertTrue(header.label.contains("支付标题未匹配 1 次"))
         capture(app, "payment field checks")
