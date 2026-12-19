@@ -197,6 +197,13 @@ def execution_failed(row):
             or not row['first_ms'] or not row['output'].strip())
 
 
+def total_if_complete(rows, field):
+    """An interrupted upstream may omit its receipt. Never infer zero cost."""
+    if any(row[field] is None for row in rows):
+        return None
+    return sum(row[field] for row in rows)
+
+
 def describe(rows):
     counts = Counter(row['status'] for row in rows)
     def timing(values):
@@ -208,15 +215,16 @@ def describe(rows):
                 executions_failed=sum(execution_failed(r) for r in rows),
                 first_ms=timing([r['first_ms'] for r in rows if r['first_ms']]),
                 complete_ms=timing([r['complete_ms'] for r in rows]),
-                input_tokens=sum(r['input_tokens'] for r in rows),
-                output_tokens=sum(r['output_tokens'] for r in rows))
+                input_tokens=total_if_complete(rows, 'input_tokens'),
+                output_tokens=total_if_complete(rows, 'output_tokens'))
 
 
 def vision_report(rows, cold):
     if [(r['id'], r['attempt']) for r in rows] != [(c, k) for k in range(1,4) for c in VISION]:
         raise ValueError('misordered image trials')
     for row in rows:
-        if row['variant'] != 'image-chat' or not row['jpeg_bytes'] or row['route']:
+        if row['variant'] != 'image-chat' or row['route'] or (
+                not row['jpeg_bytes'] and not (row.get('failure_at') == 'execution' and row.get('not_dispatched'))):
             raise ValueError('not a standalone image chat')
         if row.get('failure_at') != 'execution':
             row.update(score_image(row['id'], row['output']))
@@ -275,10 +283,10 @@ def paired_summary(rows, batches):
         x,y = a['status']=='pass',b['status']=='pass'
         pairs[['neither', 'hybrid_only', 'default_only', 'both'][2*x+y]] += 1
     return dict(**stats, strict_pairs=dict(pairs), embedding_calls=len(batches),
-                embedding_tokens=sum(b['input_tokens'] for b in batches))
+                embedding_tokens=total_if_complete(batches, 'input_tokens'))
 
 
-def check_batches(rows, batches):
+def check_batches(rows, batches, *, allow_unreported=False):
     seen = set()
     for entry in batches:
         index = entry.get('before_answer')
@@ -286,7 +294,8 @@ def check_batches(rows, batches):
         if (type(index) is not int or not 0 <= index < len(rows) or index in seen
                 or rows[index]['variant'] != 'hybrid' or rows[index]['route'] not in ('reranked','fallback')
                 or type(entry.get('count')) is not int or not 2 <= entry['count'] <= 17
-                or type(entry.get('input_tokens')) is not int or entry['input_tokens'] < 1
+                or not ((type(entry.get('input_tokens')) is int and entry['input_tokens'] >= 1)
+                        or (allow_unreported and 'input_tokens' in entry and entry['input_tokens'] is None))
                 or type(duration) not in (int,float) or not math.isfinite(duration) or duration <= 0):
             raise ValueError('invalid or unscoped embedding cost')
         seen.add(index)
@@ -297,24 +306,30 @@ def check_batches(rows, batches):
 def evaluate_memory(args):
     group = args.cohort
     cases = cases_for(group)
-    _, test, _, _, digest = SETS[group]
-    expected = [(case['id'], variant) for i, case in enumerate(cases)
-                for variant in (('default', 'hybrid') if i%2 == 0 else ('hybrid', 'default'))]
+    _, test, _, _, _ = SETS[group]
     with local_server(args.llama_server, args.model, args.threads) as (chat, cold), \
             local_server(args.llama_server, args.embedding_model, args.threads, embedding=True) as (embed, cold_ranker):
         models = MeasuredModels(chat, embed)
         rows = execute(test, models, 2*len(cases))
+    return memory_report(group, rows, models.batches, cold, cold_ranker)
+
+
+def memory_report(group, rows, batches, cold, cold_ranker, *, native=False):
+    cases = cases_for(group)
+    digest = SETS[group][-1]
+    expected = [(case['id'], variant) for i, case in enumerate(cases)
+                for variant in (('default', 'hybrid') if i%2 == 0 else ('hybrid', 'default'))]
     if [(r['id'], r['variant']) for r in rows] != expected:
         raise ValueError('misordered memory trials')
-    check_batches(rows, models.batches)
+    check_batches(rows, batches, allow_unreported=native)
     for i,row in enumerate(rows):
         routes = ('reranked', 'lexical', 'fallback') if row['variant']=='hybrid' else ('',)
         if row['route'] not in routes or row['jpeg_bytes']:
             raise ValueError('wrong retrieval mode')
         row.update(score_memory(cases[i//2], row))
     return {'startup_ms': cold, 'ranker_startup_ms': cold_ranker,
-            'batches': models.batches, 'fixture_sha256': digest, 'rows': rows,
-            'group': group, 'summary': paired_summary(rows, models.batches)}
+            'batches': batches, 'fixture_sha256': digest, 'rows': rows,
+            'group': group, 'summary': paired_summary(rows, batches)}
 
 
 def main():

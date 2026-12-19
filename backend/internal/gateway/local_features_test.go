@@ -25,24 +25,45 @@ import (
 	"phoneassistant/internal/storage"
 )
 
-// A temporary localhost bridge must reserve the port before invoking these
-// tests. No shell-provided API keys, real device data or personal models.
-func localEvaluation(t *testing.T) (*client, string, string) {
+type trialDevice struct {
+	*client
+	probe *providers.SyntheticProbe
+}
+
+// The GGUF evaluator first reserves the port with its isolated bridge.
+// The native evaluator instead requires an explicit, separate opt-in to
+// an already configured trusted offline daemon. No keys or personal data.
+func localEvaluation(t *testing.T, image bool) (*trialDevice, string, string) {
 	t.Helper()
 	nonce := os.Getenv("PA_LOCAL_FIXTURE")
-	if !regexp.MustCompile("^[0-9a-f]{16}$").MatchString(nonce) {
-		t.Skip("run via scripts/eval_local_features.py")
+	native := os.Getenv("PA_NATIVE_TRIAL") == "offline-synthetic-only"
+	name, rank := "test-"+nonce, "rank-"+nonce
+	if native {
+		name, rank = os.Getenv("PA_NATIVE_CHAT"), os.Getenv("PA_NATIVE_RANK")
+		if nonce != "" || name == "" || strings.Contains(name, ",") || image != (rank == "") {
+			t.Fatal("invalid native trial configuration")
+		}
+	} else if !regexp.MustCompile("^[0-9a-f]{16}$").MatchString(nonce) {
+		t.Skip("run via scripts/eval_local_features.py or scripts/eval_ollama.py")
 	}
-	name := "test-" + nonce
 	p, err := providers.New("", "", name, "", func(string) string { return "" })
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = p.ConfigureVision(name); err != nil {
+	if image {
+		err = p.ConfigureVision(name)
+	} else {
+		err = p.ConfigureEmbedding(rank)
+	}
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err = p.ConfigureEmbedding("rank-" + nonce); err != nil {
-		t.Fatal(err)
+	var probe *providers.SyntheticProbe
+	if native {
+		probe, err = p.ObserveSyntheticTrial()
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 	db, err := storage.Open(filepath.Join(t.TempDir(), "ephemeral.sqlite"))
 	if err != nil {
@@ -60,10 +81,10 @@ func localEvaluation(t *testing.T) (*client, string, string) {
 	api.RegisterAnalysis(jobs)
 	c := &client{t: t, api: api}
 	c.pair(code)
-	return c, "ollama/" + name, p.EmbeddingModel()
+	return &trialDevice{c, probe}, "ollama/" + name, p.EmbeddingModel()
 }
 
-func (c *client) measureAnswer(path string, body any, id, variant string, attempt int) {
+func (c *trialDevice) measureAnswer(path string, body any, id, variant string, attempt int) {
 	t := c.t
 	t.Helper()
 	start := time.Now()
@@ -97,6 +118,9 @@ func (c *client) measureAnswer(path string, body any, id, variant string, attemp
 	}
 	row := map[string]any{"id": id, "variant": variant, "attempt": attempt, "terminal": rec.Status, "output": rec.Output,
 		"first_ms": float64(first.Microseconds()) / 1000, "complete_ms": float64(elapsed.Microseconds()) / 1000, "route": rec.RecallRoute}
+	if c.probe != nil {
+		row["native"] = c.probe.Result()
+	}
 	raw, err := json.Marshal(row)
 	if err != nil {
 		t.Fatal(err)
@@ -154,7 +178,7 @@ func TestLocalFeatureVision(t *testing.T) {
 	for attempt := 1; attempt <= 3; attempt++ {
 		for _, id := range []string{"I02", "I01", "V01", "V02"} {
 			t.Run(fmt.Sprintf("%s_%d", id, attempt), func(t *testing.T) {
-				c, name, _ := localEvaluation(t)
+				c, name, _ := localEvaluation(t, true)
 				data, prompt := localImageFixture(t, id)
 				c.measureAnswer("/v2/image-chats", harness.ImageRequest{RequestID: "question", Prompt: prompt, ModelID: name, JPEG: data},
 					id, "image-chat", attempt)
@@ -197,7 +221,7 @@ func runMemoryTrials(t *testing.T, file, digest string, n int) {
 		}
 		for _, variant := range variants {
 			t.Run(item.ID+"_"+variant, func(t *testing.T) {
-				c, name, ranker := localEvaluation(t)
+				c, name, ranker := localEvaluation(t, false)
 				for _, note := range item.Notes {
 					c.call("POST", "/v2/memories", map[string]string{"text": note}, 200, nil)
 				}
