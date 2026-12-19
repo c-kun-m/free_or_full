@@ -14,10 +14,11 @@ from evalkit.runtime import BACKEND, clean_env, source_revision
 TEST = 'TestGatewaySoak'
 
 
-def check(rows, cycles, interval, replace_every=0):
+def check(rows, cycles, interval, replace_every=0, signals=False):
     if (type(cycles) is not int or type(interval) is not int or not 8 <= cycles <= 36000 or cycles % 8
             or not 1000 <= interval <= 60000 or cycles * interval > 36_000_000 or not isinstance(rows, list)
-            or type(replace_every) is not int or not 0<=replace_every<=cycles or replace_every%8):
+            or type(replace_every) is not int or not 0<=replace_every<=cycles or replace_every%8
+            or type(signals) is not bool):
         raise ValueError('invalid workload')
     replacements = []
     seen, previous_events, previous_elapsed = 0, 0, -1
@@ -39,6 +40,11 @@ def check(rows, cycles, interval, replace_every=0):
                         EarlyStops=groups, Retries=groups*7, Reconnects=groups, Replays=groups)
         if set(totals) != expected.keys() | {'Events'} or any(totals.get(k) != n for k,n in expected.items()):
             raise ValueError('inconsistent lifecycle counts')
+        if signals:
+            if type(row.get('signals_sent')) is not int or row['signals_sent'] != groups*4:
+                raise ValueError('invalid stop signal count')
+        elif 'signals_sent' in row:
+            raise ValueError('unexpected stop signal count')
         # A 45ms answer may complete before its partial timer on a busy machine.
         if not 16*(steps//8) <= totals['Events']-previous_events <= 21*(steps//8):
             raise ValueError('unexpected event count')
@@ -74,6 +80,8 @@ def check(rows, cycles, interval, replace_every=0):
     if replace_every:
         result['replacements'] = dict(count=len(replacements), median_ms=statistics.median(replacements),
                                       maximum_ms=max(replacements))
+    if signals:
+        result['signals_sent'] = rows[-1]['signals_sent']
     return result
 
 
@@ -84,11 +92,15 @@ def run(args):
                 platform=sys.platform, start_unix=int(time.time()), upstream='controlled', sockets=3)
     if args.replace_every:
         info.update(replace_every=args.replace_every)
+    if args.signals:
+        info.update(signals=True)
     (folder/'run.json').write_text(json.dumps(info, indent=2), encoding='utf8')
     env = clean_env()
     env.update(PA_SOAK_CYCLES=str(args.cycles), PA_SOAK_INTERVAL_MS=str(args.interval_ms))
     if args.replace_every:
         env['PA_SOAK_REPLACE_EVERY']=str(args.replace_every)
+    if args.signals:
+        env['PA_SOAK_SIGNALS']='1'
     cmd = ['go', 'test', '-tags', 'evalperf', '-count=1', '-json',
            '-timeout', str(args.cycles*args.interval_ms//1000+240)+'s', '-run', '^'+TEST+'$', './internal/gateway']
     rows, passed = [], False
@@ -113,7 +125,7 @@ def run(args):
         finally:
             if proc.poll() is None:
                 proc.terminate()
-    result = check(rows,args.cycles,args.interval_ms,args.replace_every)
+    result = check(rows,args.cycles,args.interval_ms,args.replace_every,args.signals)
     (folder/'summary.json').write_text(json.dumps(dict(**info,**result, passed=True),indent=2)+'\n',encoding='utf8')
     print('passed',json.dumps(result),flush=True)
 
@@ -122,6 +134,8 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--cycles',type=int,default=16,help='Positive multiple of 8')
     parser.add_argument('--interval-ms',type=int,default=1000)
+    parser.add_argument('--signals', action='store_true',
+                        help='Send an extra interrupt hint on one authenticated socket before each HTTPS stop')
     parser.add_argument('--replace-every',type=int,default=0,
                         help='Discard the test SQLite connection during image generation every N cycles, multiple of 8')
     parser.add_argument('--output',type=Path,required=True)

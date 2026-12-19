@@ -60,6 +60,7 @@ func New(ctx context.Context, db *storage.Store, rt *harness.Runtime) (*API, str
 			name = "Go · 模拟环境"
 		}
 		info := map[string]any{"configured": true, "framework": "native", "demo": rt.Demo(), "chat_models": rt.ChatModels(), "memory": true, "stop_by_request": true, "expense_sync": true, "device_revoke": true, "device_id": owner}
+		info["stop_signal"] = true
 		if names := rt.VisionModels(); len(names) > 0 {
 			info["vision_models"] = names
 		}
@@ -174,23 +175,15 @@ func problem(w http.ResponseWriter, err error) {
 // untrusted pool. Only a verified request can transfer that slot to a
 // per-device pool. Streaming updates must never prevent a stop request.
 func (a *API) allow(r *http.Request, owner string) bool {
-	a.limits.Lock()
-	defer a.limits.Unlock()
-	now := time.Now()
-	if !now.Before(a.reset) {
-		a.counts = make(map[string]int)
-		a.reset = now.Add(time.Minute)
-	}
 	ip, _, _ := net.SplitHostPort(r.RemoteAddr)
 	key := "ip:" + ip
+	credit := ""
 	limit := 240
 	if r.URL.Path == "/v1/pairings/claim" {
 		key = "pair:" + ip
 		limit = 5
 	} else if owner != "" {
-		if a.counts[key] > 0 {
-			a.counts[key]--
-		}
+		credit = key
 		key = "device:" + owner
 		switch r.Pattern {
 		case revokeRoute:
@@ -206,6 +199,20 @@ func (a *API) allow(r *http.Request, owner string) bool {
 			"POST /v2/background/pause", "POST /v2/runs/{id}/commands", "POST /v2/goals/{id}/commands":
 			key, limit = "stop:"+owner, 120
 		}
+	}
+	return a.takeLimit(key, limit, credit)
+}
+
+func (a *API) takeLimit(key string, limit int, credit string) bool {
+	a.limits.Lock()
+	defer a.limits.Unlock()
+	now := time.Now()
+	if !now.Before(a.reset) {
+		a.counts = make(map[string]int)
+		a.reset = now.Add(time.Minute)
+	}
+	if credit != "" && a.counts[credit] > 0 {
+		a.counts[credit]--
 	}
 	if a.counts[key] >= limit {
 		return false
@@ -323,7 +330,17 @@ func (a *API) events(w http.ResponseWriter, r *http.Request, owner string) error
 		return nil
 	} // Accept already wrote the failure.
 	defer conn.CloseNow()
-	ctx := conn.CloseRead(a.guard(owner).ctx)
+	parent := a.guard(owner).ctx
+	var ctx context.Context
+	if values := r.URL.Query()["interrupt"]; len(values) == 1 && values[0] == "1" {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(parent)
+		defer cancel()
+		conn.SetReadLimit(105) // "stop " followed by at most 100 ASCII bytes.
+		go a.listenForInterrupts(ctx, cancel, conn, owner)
+	} else {
+		ctx = conn.CloseRead(parent)
+	}
 	for {
 		if ctx.Err() != nil {
 			return nil
@@ -353,6 +370,24 @@ func (a *API) events(w http.ResponseWriter, r *http.Request, owner string) error
 		case <-ctx.Done():
 			return nil
 		case <-signal:
+		}
+	}
+}
+
+// This is a one-way hint on an already authenticated event subscription.
+// Never send a reply on this channel. Only the normal HTTPS request has the
+// authority to record an early stop or return a durable receipt. WSS hints
+// have a separate per-device quota so they cannot exhaust the HTTP stop path.
+func (a *API) listenForInterrupts(ctx context.Context, cancel context.CancelFunc, conn *websocket.Conn, owner string) {
+	defer cancel()
+	for {
+		kind, payload, err := conn.Read(ctx)
+		if err != nil || ctx.Err() != nil || kind != websocket.MessageText || !a.takeLimit("signal:"+owner, 120, "") {
+			return
+		}
+		request, ok := strings.CutPrefix(string(payload), "stop ")
+		if !ok || a.rt.SignalChatStop(owner, request) != nil {
+			return
 		}
 	}
 }

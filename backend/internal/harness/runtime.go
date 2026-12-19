@@ -428,17 +428,27 @@ func (rt *Runtime) update(ref storage.Record, change func(*storage.Record)) erro
 	return nil
 }
 
-// StopChat serializes with Submit. If a stop outruns its POST (or the phone
-// lost the response), a durable device-scoped marker prevents delayed execution.
-// Only IDs for unseen requests need a marker. Accepted turns are idempotent.
-func (rt *Runtime) StopChat(owner, request string) (*storage.Record, error) {
+// SignalChatStop only interrupts an active generation belonging to this
+// authenticated device and request. A nil error says nothing about whether
+// that generation existed. This never acknowledges or reserves a request ID.
+func (rt *Runtime) SignalChatStop(owner, request string) error {
 	if !requestID.MatchString(request) {
-		return nil, ErrInvalid
+		return ErrInvalid
 	}
 	if value, ok := rt.chatStops.Load(owner); ok {
 		if signal := value.(chatStop); signal.request == request {
 			signal.cancel()
 		}
+	}
+	return nil
+}
+
+// StopChat serializes with Submit. If a stop outruns its POST (or the phone
+// lost the response), a durable device-scoped marker prevents delayed execution.
+// Only IDs for unseen requests need a marker. Accepted turns are idempotent.
+func (rt *Runtime) StopChat(owner, request string) (*storage.Record, error) {
+	if err := rt.SignalChatStop(owner, request); err != nil {
+		return nil, err
 	}
 	rt.mu.Lock()
 	defer rt.mu.Unlock()

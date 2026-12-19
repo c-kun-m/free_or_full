@@ -53,6 +53,18 @@ class SoakReportTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check(rows,56,12000,16)
 
+    def test_signals_sent_in_every_window(self):
+        rows=deepcopy(self.rows)
+        for row in rows:
+            row['signals_sent']=row['counts']['Iter']//2
+        self.assertEqual(check(rows,56,12000,signals=True)['signals_sent'],28)
+        with self.assertRaises(ValueError):
+            check(rows,56,12000)
+        for value in [True, None, 0, 11, 12.0, 13]:
+            rows[1]['signals_sent']=value
+            with self.assertRaises(ValueError):
+                check(rows,56,12000,signals=True)
+
     def test_inconsistent_counts(self):
         for key in self.rows[0]['counts']:
             rows = deepcopy(self.rows)

@@ -86,6 +86,8 @@ type soakClient struct {
 	image          []byte
 	stats          soakStats
 	afterImageText func(int)
+	interrupts     bool
+	sent           int
 }
 
 type soakStats struct {
@@ -127,6 +129,9 @@ func (c *soakClient) connect(ctx context.Context, i int, after int64) {
 		c.stats.Reconnects++
 	}
 	url := "wss" + strings.TrimPrefix(c.server.URL, "https") + "/v1/events?after=" + strconv.FormatInt(after, 10)
+	if c.interrupts && i == 0 {
+		url += "&interrupt=1"
+	}
 	ws, _, err := websocket.Dial(ctx, url, &websocket.DialOptions{HTTPClient: c.server.Client(),
 		HTTPHeader: http.Header{"Authorization": []string{"Bearer " + c.token}}})
 	if err != nil {
@@ -171,7 +176,16 @@ func (c *soakClient) cycle(index int) float64 {
 		cmd.EmbeddingModel = soakRanker
 	}
 	c.stats.Iter++
+	interrupt := func() {
+		if c.interrupts {
+			if err := c.sockets[0].Write(ctx, websocket.MessageText, []byte("stop "+cmd.RequestID)); err != nil {
+				c.t.Fatal("stop signal write failed", err)
+			}
+			c.sent++
+		}
+	}
 	stop := func() {
+		interrupt()
 		var ack struct {
 			Accepted  bool
 			RequestID string `json:"request_id"`
@@ -216,6 +230,7 @@ func (c *soakClient) cycle(index int) float64 {
 				if slot == 7 && c.afterImageText != nil {
 					c.afterImageText(index + 1)
 				}
+				interrupt()
 				c.request(ctx, "POST", "/v1/chats/"+rec.ID+"/cancel", nil, 200, nil)
 			}
 			continue
@@ -290,6 +305,7 @@ func TestGatewaySoak(t *testing.T) {
 	defer server.Close()
 	defer stop()
 	c := soakClient{t: t, server: server, image: testJPEG(t, 512)}
+	c.interrupts = os.Getenv("PA_SOAK_SIGNALS") == "1"
 	replacements := []float64{}
 	if value := os.Getenv("PA_SOAK_REPLACE_EVERY"); value != "" {
 		every, err := strconv.Atoi(value)
@@ -358,6 +374,9 @@ func TestGatewaySoak(t *testing.T) {
 				"n": len(samples), "p95_ms": samples[(len(samples)*95-1)/100], "max_ms": samples[len(samples)-1]}
 			if c.afterImageText != nil {
 				sample["replacements_ms"] = replacements
+			}
+			if c.interrupts {
+				sample["signals_sent"] = c.sent
 			}
 			report, _ := json.Marshal(sample)
 			t.Logf("PA_EVAL %s", report)
