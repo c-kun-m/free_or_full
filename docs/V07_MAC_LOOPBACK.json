@@ -1,0 +1,189 @@
+{
+  "schema": 1,
+  "environment": "ios-simulator-go-loopback",
+  "reply": "offline-demo",
+  "passed": [
+    "testLibraryRestrictionSurvivesConfirmationAndQuota",
+    "testOnlyReviewedPaymentSignalsReachThePairedBook",
+    "testPinnedPairingDreamingRecallAndInterruption",
+    "testVisibleTextTimingAndInterruptAfterFirstContent",
+    "testLocalPhotoStopAndHybridMemory",
+    "testOnlyVisibleChartValuesAreCompared"
+  ],
+  "syntheticPayment": {
+    "accepted": 5,
+    "unreviewedOnHost": 0,
+    "confirmed": 2,
+    "totalFen": 3750,
+    "duplicateCandidates": 2,
+    "refunds": 1,
+    "replayedWithoutExtraWrites": true
+  },
+  "interruption": {
+    "stoppedAfterFirstText": 10,
+    "reconnectChecked": 10
+  },
+  "syntheticLocalModels": {
+    "imageUploads": 2,
+    "embeddingBatches": 1,
+    "memoryAnswers": 1
+  },
+  "hostCommit": "747d7272d25b",
+  "binarySha256": "7607ae1eb8a614ac757f2ca254f7b69ccc976232b0012229797a201071822ebb",
+  "runtime": {
+    "hardware": "Apple Silicon",
+    "macOS": "15.6",
+    "xcode": "26.3",
+    "iOS": "26.2",
+    "simulator": "iPhone 17"
+  },
+  "rounds": [
+    {
+      "accept": {
+        "n": 100,
+        "p50": 1.516,
+        "p95": 2.823,
+        "max": 7.913
+      },
+      "cancel": {
+        "n": 100,
+        "p50": 1.277,
+        "p95": 2.122,
+        "max": 2.345
+      },
+      "firstText": {
+        "n": 100,
+        "p50": 48.351,
+        "p95": 52.514,
+        "max": 65.838,
+        "partial": 100
+      },
+      "finalText": {
+        "n": 100,
+        "p50": 114.58,
+        "p95": 118.878,
+        "max": 132.98,
+        "partial": 100
+      }
+    },
+    {
+      "accept": {
+        "n": 100,
+        "p50": 1.423,
+        "p95": 2.723,
+        "max": 8.806
+      },
+      "cancel": {
+        "n": 100,
+        "p50": 1.213,
+        "p95": 2.14,
+        "max": 2.762
+      },
+      "firstText": {
+        "n": 100,
+        "p50": 46.642,
+        "p95": 53.091,
+        "max": 58.649,
+        "partial": 100
+      },
+      "finalText": {
+        "n": 100,
+        "p50": 113.829,
+        "p95": 118.375,
+        "max": 123.288,
+        "partial": 100
+      }
+    },
+    {
+      "accept": {
+        "n": 100,
+        "p50": 1.474,
+        "p95": 3.147,
+        "max": 4.202
+      },
+      "cancel": {
+        "n": 100,
+        "p50": 1.238,
+        "p95": 2.579,
+        "max": 5.819
+      },
+      "firstText": {
+        "n": 100,
+        "p50": 47.377,
+        "p95": 53.842,
+        "max": 58.71,
+        "partial": 100
+      },
+      "finalText": {
+        "n": 100,
+        "p50": 113.605,
+        "p95": 118.789,
+        "max": 123.913,
+        "partial": 100
+      }
+    }
+  ],
+  "medianRoundP95Ms": {
+    "accept": 2.823,
+    "cancel": 2.14,
+    "firstText": 53.091,
+    "finalText": 118.789
+  },
+  "followup": {
+    "hostCommit": "adb85e9cb2d0",
+    "binarySha256": "14055458370248c6d9afbd267b474314ff5c019888a6cc19f235a2755ef8cd82",
+    "timingMs": {
+      "accept": {
+        "n": 100,
+        "p50": 1.464,
+        "p95": 3.32,
+        "max": 4.077
+      },
+      "cancel": {
+        "n": 100,
+        "p50": 1.209,
+        "p95": 2.722,
+        "max": 5.929
+      },
+      "firstText": {
+        "n": 100,
+        "p50": 46.8,
+        "p95": 52.798,
+        "max": 55.514,
+        "partial": 100
+      },
+      "finalText": {
+        "n": 100,
+        "p50": 113.579,
+        "p95": 118.267,
+        "max": 121.998,
+        "partial": 100
+      }
+    },
+    "passed": [
+      "testLibraryRestrictionSurvivesConfirmationAndQuota",
+      "testOnlyReviewedPaymentSignalsReachThePairedBook",
+      "testPinnedPairingDreamingRecallAndInterruption",
+      "testVisibleTextTimingAndInterruptAfterFirstContent",
+      "testLocalPhotoStopAndHybridMemory",
+      "testOnlyVisibleChartValuesAreCompared"
+    ]
+  },
+  "isolatedFixture": {
+    "priorBindConflicts": 2,
+    "failedBeforeHostStart": true,
+    "retryOnDarwinSeconds": 65
+  },
+  "sourceManifest": {
+    "count": 102,
+    "sha256": "e4b7d3f07777283e637f9b885528f165f9da287601721fb450af681d25620801"
+  },
+  "simulatorRelease": {
+    "version": "0.7.0",
+    "build": 7,
+    "arch": "arm64",
+    "sha256": "ba8ff8d31b45a030e7f5db6c596b0285567237e3f6be9597f81f56800542e225",
+    "installedAndLaunched": true,
+    "verifiedSignature": true
+  }
+}
