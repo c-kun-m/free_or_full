@@ -23,8 +23,21 @@ protocol CompanionTransport: Sendable {
     func get<T: Decodable & Sendable>(_ path: String, as: T.Type) async throws -> T
     func post<T: Decodable & Sendable, B: Encodable & Sendable>(_ path: String, body: B, as: T.Type) async throws -> T
     func put<T: Decodable & Sendable, B: Encodable & Sendable>(_ path: String, body: B, as: T.Type) async throws -> T
-    func events(after: Int) async -> URLSessionWebSocketTask
+    func events(after: Int, interrupt: Bool) async -> URLSessionWebSocketTask
     func close() async
+}
+
+enum ChatInterrupt {
+    // Same small ASCII alphabet and length as the companion request ID.
+    static func frame(_ id: String) -> String? {
+        guard (1...100).contains(id.utf8.count), id.utf8.allSatisfy({
+            switch $0 {
+            case 45, 48...57, 65...90, 95, 97...122: true
+            default: false
+            }
+        }) else { return nil }
+        return "stop " + id
+    }
 }
 
 final class PinnedTrust: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
@@ -134,11 +147,12 @@ actor CompanionAPI: CompanionTransport {
         request.httpBody = try encoder.encode(body)
         return try await decode(request, as: T.self)
     }
-    func events(after: Int) -> URLSessionWebSocketTask {
+    func events(after: Int, interrupt: Bool) -> URLSessionWebSocketTask {
         var components = URLComponents(url: base, resolvingAgainstBaseURL: false)!
         components.scheme = "wss"
         components.path = "/v1/events"
         components.queryItems = [URLQueryItem(name: "after", value: String(after))]
+        if interrupt { components.queryItems?.append(URLQueryItem(name: "interrupt", value: "1")) }
         var request = URLRequest(url: components.url!)
         request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
         let socket = session.webSocketTask(with: request)

@@ -59,6 +59,7 @@ final class AssistantModel: ObservableObject {
     @Published private(set) var pendingStop = false
     @Published private var narrationRequest: String?
     private var supportsRequestStop = false
+    private var supportsStopSignal = false
     private var stopInFlight: String?
     var narration: SpeechUpdate? {
         guard let id = narrationRequest, let turn = chats.first(where: {
@@ -72,6 +73,7 @@ final class AssistantModel: ObservableObject {
     private(set) var api: (any CompanionTransport)?
     private var eventLoop: Task<Void, Never>?
     private var socket: URLSessionWebSocketTask?
+    private var socketAcceptsStop = false
     private var cursor = 0
     private var epoch = 0
     private(set) var connectionGeneration = 0
@@ -206,6 +208,7 @@ final class AssistantModel: ObservableObject {
         isPaired = false
         deviceID = nil
         supportsRequestStop = false
+        supportsStopSignal = false
         supportsBook = false
         supportsRevocation = false
         bookBinding = nil
@@ -272,6 +275,7 @@ final class AssistantModel: ObservableObject {
         agentConfigured = false
         sendingRequest = nil
         supportsRequestStop = false
+        supportsStopSignal = false
         supportsBook = false
         supportsRevocation = false
         deviceID = nil
@@ -334,6 +338,7 @@ final class AssistantModel: ObservableObject {
         }
         isDemo = info.assistant.demo == true
         supportsRequestStop = info.assistant.stop_by_request == true
+        supportsStopSignal = supportsRequestStop && info.assistant.stop_signal == true
         supportsBook = info.assistant.expense_sync == true
         supportsRevocation = info.assistant.device_revoke == true
         deviceID = info.assistant.device_id
@@ -375,9 +380,11 @@ final class AssistantModel: ObservableObject {
                 do {
                     try await self.synchronize()
                     guard self.epoch == expected, !Task.isCancelled else { return }
-                    let stream = await api.events(after: self.cursor)
+                    let interrupt = self.supportsStopSignal
+                    let stream = await api.events(after: self.cursor, interrupt: interrupt)
                     guard self.epoch == expected, !Task.isCancelled else { stream.cancel(with: .goingAway, reason: nil); return }
                     self.socket = stream
+                    self.socketAcceptsStop = interrupt
                     delay = 1
                     while !Task.isCancelled {
                         let frame = try await stream.receive()
@@ -408,6 +415,8 @@ final class AssistantModel: ObservableObject {
                     // Do not let an old connection close a newly paired socket.
                     guard self.epoch == expected, !Task.isCancelled else { return }
                     self.socket?.cancel(with: .goingAway, reason: nil)
+                    self.socket = nil
+                    self.socketAcceptsStop = false
                     self.silence()
                     self.releaseMemoryConsent()
                     self.isConnected = false
@@ -433,6 +442,7 @@ final class AssistantModel: ObservableObject {
         epoch += 1
         eventLoop?.cancel(); eventLoop = nil
         socket?.cancel(with: .goingAway, reason: nil); socket = nil
+        socketAcceptsStop = false
         isConnected = false
         connection = "连接已暂停"
     }
@@ -581,8 +591,16 @@ final class AssistantModel: ObservableObject {
         pendingUncertain = false
         sendingRequest = nil
     }
+    private func signalInterrupt(_ id: String) {
+        // Never wait for a socket write or treat it as confirmation. HTTPS
+        // still handles a late POST, a lost event stream and durable receipt.
+        guard supportsStopSignal, socketAcceptsStop, let socket, socket.state == .running,
+              let frame = ChatInterrupt.frame(id) else { return }
+        socket.send(.string(frame)) { _ in }
+    }
     private func cancelTurn(_ turn: ChatTurnRecord, using transport: any CompanionTransport, generation: Int) async {
         guard connectionGeneration == generation else { return }
+        signalInterrupt(turn.request_id)
         do {
             let stopped = try await transport.post("v1/chats/" + turn.id + "/cancel", body: [String: String](), as: ChatTurnRecord.self)
             guard generation == connectionGeneration, stopped.id == turn.id else { return }
@@ -597,6 +615,7 @@ final class AssistantModel: ObservableObject {
         stopInFlight = id
         defer { if expected == connectionGeneration && stopInFlight == id { stopInFlight = nil } }
         silence()
+        signalInterrupt(id)
         pendingStop = true
         try? persist()
         do {

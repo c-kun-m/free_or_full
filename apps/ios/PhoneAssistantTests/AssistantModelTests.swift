@@ -81,7 +81,7 @@ private actor TestTransport: CompanionTransport {
             status: "succeeded", error: nil, task_ids: [], created_at: "2026-11-13T00:00:00Z", version: 2)
         return try JSONDecoder().decode(T.self, from: JSONEncoder().encode(result))
     }
-    func events(after: Int) -> URLSessionWebSocketTask { URLSession.shared.webSocketTask(with: URL(string: "wss://localhost")!) }
+    func events(after: Int, interrupt: Bool) -> URLSessionWebSocketTask { URLSession.shared.webSocketTask(with: URL(string: "wss://localhost")!) }
     func close() { closed += 1 }
 }
 
@@ -97,6 +97,14 @@ final class AssistantModelTests: XCTestCase {
         try await model.connect(config, startEvents: false)
         try await model.synchronize()
         return (model, file)
+    }
+    func testStopSignalAcceptsOnlyBoundedRequestIDs() {
+        for valid in ["z", "aZ09_-", UUID().uuidString, String(repeating: "Q", count: 100)] {
+            XCTAssertEqual(ChatInterrupt.frame(valid), "stop " + valid)
+        }
+        for invalid in ["", "x\n", "a b", "x/y", "中文", "a.", "a\u{0}", String(repeating: "0", count: 101)] {
+            XCTAssertNil(ChatInterrupt.frame(invalid))
+        }
     }
     func testImageRequiresExplicitLocalModelAndNeverPersistsPayload() async throws {
         let transport = TestTransport()

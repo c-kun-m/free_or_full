@@ -110,6 +110,7 @@ struct ServiceInfo: Decodable, Sendable {
         let embedding_model: String?
         let memory: Bool?
         let stop_by_request: Bool?
+        let stop_signal: Bool?
         let expense_sync: Bool?
         let device_revoke: Bool?
         let device_id: String?

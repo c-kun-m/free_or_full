@@ -48,7 +48,7 @@ private actor SettingsTransport: CompanionTransport {
         policy.version += 1
         return try JSONDecoder().decode(T.self, from: JSONEncoder().encode(policy))
     }
-    func events(after: Int) -> URLSessionWebSocketTask { URLSession.shared.webSocketTask(with: URL(string: "wss://localhost")!) }
+    func events(after: Int, interrupt: Bool) -> URLSessionWebSocketTask { URLSession.shared.webSocketTask(with: URL(string: "wss://localhost")!) }
     func close() {}
 }
 

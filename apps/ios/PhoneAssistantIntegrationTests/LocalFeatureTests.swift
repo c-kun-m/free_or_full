@@ -2,6 +2,40 @@ import UIKit
 import XCTest
 @testable import PhoneAssistant
 
+// Hold the ordinary HTTP cancellation on the phone. If the event socket
+// works, the model will observe the cancelled turn before this POST leaves.
+private actor DeferredCancellation: CompanionTransport {
+    private let api: CompanionAPI
+    private var acknowledgedEvent = false
+    private var forwarded = 0
+    init(_ config: ConnectionConfig) throws { api = try CompanionAPI(config: config) }
+    func releaseAfterEvent() -> Bool {
+        acknowledgedEvent = true
+        return forwarded == 0
+    }
+    func sent() -> Int { forwarded }
+    func get<T: Decodable & Sendable>(_ path: String, as type: T.Type) async throws -> T {
+        try await api.get(path, as: type)
+    }
+    func put<T: Decodable & Sendable, B: Encodable & Sendable>(_ path: String, body: B, as type: T.Type) async throws -> T {
+        try await api.put(path, body: body, as: type)
+    }
+    func post<T: Decodable & Sendable, B: Encodable & Sendable>(_ path: String, body: B, as type: T.Type) async throws -> T {
+        if path.hasSuffix("/cancel") || path == "v2/chat-stops" {
+            let deadline = ContinuousClock.now + .seconds(3)
+            while !acknowledgedEvent && ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            forwarded += 1
+        }
+        return try await api.post(path, body: body, as: type)
+    }
+    func events(after: Int, interrupt: Bool) async -> URLSessionWebSocketTask {
+        await api.events(after: after, interrupt: interrupt)
+    }
+    func close() async { await api.close() }
+}
+
 // Installed in the temporary integration bundle only with --local-features.
 @MainActor
 final class LocalFeatureTests: XCTestCase {
@@ -43,7 +77,7 @@ final class LocalFeatureTests: XCTestCase {
               let port = UInt16(fixture.address.dropFirst("https://127.0.0.1:".count)), port > 0
         else { return XCTFail("Expected local fixture") }
         let cache = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let model = AssistantModel(cacheURL: cache, saveCredentials: { _ in })
+        let model = AssistantModel(cacheURL: cache, makeAPI: { try DeferredCancellation($0) }, saveCredentials: { _ in })
         defer { model.pause(); try? FileManager.default.removeItem(at: cache) }
         guard await model.pair(address: fixture.address, fingerprint: fixture.fingerprint, code: fixture.code)
         else { return XCTFail(model.error ?? "Pairing failed") }
@@ -70,10 +104,19 @@ final class LocalFeatureTests: XCTestCase {
         try await waitUntil { model.narration?.text == "测试图" }
         let second = try XCTUnwrap(model.visibleChats.last)
         XCTAssertNotEqual(second.conversation_id, first.conversation_id)
-        await model.interruptReply()
-        XCTAssertNil(model.narration)
+        let api = try XCTUnwrap(model.api as? DeferredCancellation)
+        let stopping = Task { await model.interruptReply() }
         try await waitUntil { model.visibleChats.last?.status == "cancelled" }
-        let api = try XCTUnwrap(model.api)
+        XCTAssertNil(model.narration)
+        let beforeHTTP = await api.releaseAfterEvent()
+        XCTAssertTrue(beforeHTTP)
+        let terminal = try XCTUnwrap(model.visibleChats.last)
+        XCTAssertEqual(terminal.id, second.id)
+        await stopping.value
+        let count = await api.sent()
+        XCTAssertEqual(count, 1)
+        XCTAssertNil(model.error)
+        XCTAssertEqual(model.visibleChats.last?.version, terminal.version)
         for item in ["最早去南门", "备用去西门", "有红茶", "可以散步", "可以停车", "午后休息"] {
             _ = try await api.post("v2/memories", body: Note(text: "茶园 " + item), as: MemoryEntry.self)
         }
