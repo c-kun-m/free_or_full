@@ -31,8 +31,28 @@ STATE_CASES = {
 
 
 def hash_file(path: Path) -> str:
+    digest = hashlib.sha256()
     with path.open("rb") as f:
-        return hashlib.file_digest(f, "sha256").hexdigest()
+        while chunk := f.read(1024*1024):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def source_revision(root: Path = ROOT) -> str:
+    """Do not mistake an enclosing Git project for this extracted release."""
+    try:
+        if (root / ".git").exists():
+            git = subprocess.run(["git", "rev-parse", "--verify", "HEAD"], cwd=root, capture_output=True,
+                                 text=True, env=clean_env(), timeout=10)
+            value = git.stdout.strip() if git.returncode == 0 else ""
+        else:
+            lines = (root / "REVISION.txt").read_text(encoding="utf-8").splitlines()
+            if len(lines) != 2 or not re.fullmatch(r"Phone Assistant \d+\.\d+\.\d+", lines[0]):
+                return "unknown"
+            value = lines[1]
+    except (OSError, UnicodeError, subprocess.TimeoutExpired):
+        return "unknown"
+    return value if re.fullmatch(r"(?:[a-f0-9]{40}|[a-f0-9]{64})", value) else "unknown"
 
 
 def clean_env() -> dict[str, str]:

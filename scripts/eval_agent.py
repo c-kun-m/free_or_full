@@ -19,7 +19,7 @@ from evalkit.memory_checks import answer_checks
 from evalkit.memory import (QA_VARIANTS, SPLITS, VARIANTS, distribution, question_set,
                             score_answer, score_evidence, summarize_answers, summarize_evidence)
 from evalkit.runtime import (FIXTURE, ROOT, STATE_CASES, clean_env, go_test, hash_file,
-                             local_server, state_trials)
+                             local_server, source_revision, state_trials)
 
 REPORT_VARIANTS = {"raw": "TestEvaluationLocalReports", "guided": "TestEvaluationGuidedReports",
                    "calculated": "TestEvaluationCalculatedReports", "controlled": "TestEvaluationControlledReports"}
@@ -383,7 +383,7 @@ def run(args):
     now = dt.datetime.now(dt.timezone.utc)
     folder = args.output or (ROOT / ".local/eval" / now.strftime("%Y%m%dT%H%M%S%fZ"))
     folder.mkdir(parents=True, exist_ok=False)
-    versions = {"commit": version(["git", "rev-parse", "HEAD"]), "go": version(["go", "version"]),
+    versions = {"commit": source_revision(), "go": version(["go", "version"]),
                 "python": platform.python_version(), "os": platform.system(), "arch": platform.machine(),
                 "utc": now.isoformat(), "schema": 2, "paid_requests": 0, "timezone": "UTC",
                 "fixtures": {p.name: hash_file(p) for p in sorted(FIXTURE.parent.iterdir())

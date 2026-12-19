@@ -4,7 +4,7 @@ from itertools import product
 import json
 from pathlib import Path
 
-from evalkit.runtime import go_test, hash_file, local_server
+from evalkit.runtime import go_test, hash_file, local_server, source_revision
 from evalkit.memory import VARIANTS, score_answer, summarize_answers
 
 
@@ -73,6 +73,7 @@ def main():
         parser.error("provide both model and server and 1 to 16 threads")
     if args.output.exists():
         parser.error("output directory already exists")
+    revision = source_revision()
     result = go_test(["TestEvaluationRecallOverlap"], ["harness"], perf=True)
     if result["exit"] or result["parse_errors"]:
         raise SystemExit("Overlap test failed, see go test -tags evalperf -run TestEvaluationRecallOverlap -v")
@@ -80,7 +81,7 @@ def main():
     args.output.mkdir(parents=True, exist_ok=False)
     for name, records in (("trials.json", result["events"]), ("summary.json", rows)):
         (args.output/name).write_text(json.dumps(records, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    lines = ["# 多条记忆提到同一个对象时，答案还在吗", "",
+    lines = ["# 多条记忆提到同一个对象时，答案还在吗", "", f"运行版本 {revision}", "",
              "八个合成话题，每次只增加同一对象的另一条信息。优先级 3 是把已知正确的旧事实指定为高优先级的对照。"
              "每行有八次检索。进入前四条和最终保留分别统计。这一部分不调用模型。", "",
              "| 旧条优先级 | 更新记录数 | 方案 | 进入前四 | 保留答案 | 字符数 | 筛选丢失 |",
@@ -89,7 +90,7 @@ def main():
         lines.append(f'| {r["priority"]} | {r["newer"]} | {r["variant"]} | {r["found"]} | '
                      f'{r["included"]} | {r["chars"]} | {", ".join(r["lost_at_selection"]) or "—"} |')
     if args.model:
-        spec = {"model_sha256": hash_file(args.model), "server_sha256": hash_file(args.llama_server),
+        spec = {"commit": revision, "model_sha256": hash_file(args.model), "server_sha256": hash_file(args.llama_server),
                 "threads": args.threads, "paid_requests": 0}
         with local_server(args.llama_server, args.model, args.threads, metrics=spec) as (session, startup):
             spec["startup_ms"] = startup

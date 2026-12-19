@@ -8,10 +8,9 @@ import math
 from pathlib import Path
 from statistics import median
 
-from eval_agent import version
 from eval_overlap import OVERLAP_RULES
 from evalkit.memory import (ANSWER_RULES, distribution, question_set, score_answer, summarize_answers)
-from evalkit.runtime import FIXTURE, go_test, hash_file, local_server
+from evalkit.runtime import FIXTURE, go_test, hash_file, local_server, source_revision
 
 
 TESTS = {"C": "TestEvaluationSemantic", "D": "TestEvaluationRouted"}
@@ -129,7 +128,7 @@ def main():
     server = args.llama_server
     language = {"file_sha256": hash_file(args.model), "bytes": args.model.stat().st_size}
     dense = {"file_sha256": hash_file(args.embedding_model), "bytes": args.embedding_model.stat().st_size}
-    spec = {"commit": version(["git", "rev-parse", "HEAD"]), "server_sha256": hash_file(server),
+    spec = {"commit": source_revision(), "server_sha256": hash_file(server),
             "utc": dt.datetime.now(dt.timezone.utc).isoformat(), "paid_requests": 0, "threads": args.threads,
             "language": language, "embedding": dense, "variant": variant,
             "fixtures": {f.name: hash_file(f) for f in FIXTURE.parent.glob("memory*.json")}}

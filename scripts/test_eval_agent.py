@@ -24,10 +24,25 @@ from evalkit.memory import ANSWER_RULES, coverage, question_set, score_answer, s
 from evalkit.report import GROWTH, TARGET
 from evalkit.review import CHART_QUESTION, TRANSCRIPTS, compare, make_packet, memory_material
 from evalkit.resources import child_usage
-from evalkit.runtime import FIXTURE, clean_env, go_test, hash_file
+from evalkit.runtime import FIXTURE, clean_env, go_test, hash_file, source_revision
 
 
 class RubricTests(unittest.TestCase):
+    def test_release_metadata_does_not_inherit_an_enclosing_repository(self):
+        with tempfile.TemporaryDirectory() as name, patch("evalkit.runtime.subprocess.run") as git:
+            root = Path(name)
+            release = root / "REVISION.txt"
+            self.assertEqual(source_revision(root), "unknown")
+            release.write_text("Phone Assistant 0.6.0\n"+"a"*40+"\n", encoding="utf-8")
+            self.assertEqual(source_revision(root), "a"*40)
+            release.write_text("Phone Assistant 0.6.0\ninvalid\n", encoding="utf-8")
+            self.assertEqual(source_revision(root), "unknown")
+            git.assert_not_called()
+            (root/".git").touch()
+            git.return_value = subprocess.CompletedProcess([], 0, "b"*40+"\n")
+            self.assertEqual(source_revision(root), "b"*40)
+            git.assert_called_once()
+
     def test_unsupported_additions_do_not_inherit_a_correct_earlier_claim(self):
         tested = contrasts()
         self.assertEqual(tested["total"]["matrix"], {"pass->pass": 14, "fail->fail": 14})
