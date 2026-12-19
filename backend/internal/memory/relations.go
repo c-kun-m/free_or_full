@@ -130,8 +130,9 @@ func (s *Store) Browse(owner, q, filter string, offset int) ([]Entry, error) {
 // includes many prefixes and question particles in natural-language queries.
 // A hit covering every remaining term already has the maximum score.
 // If four of the top ranked eligible rows do, nothing outside this prefix
-// can outrank them. Otherwise run the full postings query, without sampling.
-func fullMatches(ctx context.Context, db *sql.DB, owner, keys string, local bool) ([]string, error) {
+// can outrank them. A NULL sentinel (bodies are NOT NULL) certifies that
+// there is no posting for this owner, so no second or third query is needed.
+func fullMatches(ctx context.Context, db *sql.DB, owner, keys string, local bool) ([]string, bool, error) {
 	rows, err := db.QueryContext(ctx, `WITH words AS MATERIALIZED(
         SELECT value FROM json_each(?2) w WHERE EXISTS(
             SELECT 1 FROM memory_terms t WHERE t.owner=?1 AND t.term=w.value
@@ -140,24 +141,29 @@ func fullMatches(ctx context.Context, db *sql.DB, owner, keys string, local bool
         SELECT id FROM memories WHERE owner=?1 AND state='confirmed' AND archived=0
         ORDER BY priority DESC,updated DESC,rowid DESC LIMIT 12
     )
-    SELECT m.body FROM recent r CROSS JOIN memories m ON m.id=r.id
+    SELECT body FROM (
+    SELECT m.body,m.priority,m.updated,m.rowid AS tie FROM recent r CROSS JOIN memories m ON m.id=r.id
     WHERE EXISTS(SELECT 1 FROM words) AND m.owner=?1 AND `+eligibleSQL+` AND NOT EXISTS(
         SELECT 1 FROM words word WHERE NOT EXISTS(
             SELECT 1 FROM memory_terms t WHERE t.owner=?1 AND t.term=word.value AND t.id=m.id
         )
     )
-    ORDER BY m.priority DESC,m.updated DESC,m.rowid DESC LIMIT 4`, owner, keys, local)
+    UNION ALL SELECT NULL,NULL,NULL,NULL WHERE NOT EXISTS(SELECT 1 FROM words)
+    ) ORDER BY priority DESC,updated DESC,tie DESC LIMIT 4`, owner, keys, local)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer rows.Close()
 	facts := []string{}
 	for rows.Next() {
-		var body string
+		var body sql.NullString
 		if err = rows.Scan(&body); err != nil {
-			return nil, err
+			return nil, false, err
 		}
-		facts = append(facts, body)
+		if !body.Valid {
+			return nil, true, nil
+		}
+		facts = append(facts, body.String)
 	}
-	return facts, rows.Err()
+	return facts, len(facts) == 4, rows.Err()
 }

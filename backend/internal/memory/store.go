@@ -362,17 +362,17 @@ func recall(ctx context.Context, db *sql.DB, owner, query string, local bool) ([
 		// present in this owner's index. Both probes ignore absent terms and
 		// return only a provably complete top four, up to the same 64 keys
 		// used by the exact query below.
-		complete, e := fullMatches(ctx, db, owner, string(keys), local)
+		complete, done, e := fullMatches(ctx, db, owner, string(keys), local)
 		if e != nil {
 			return nil, e
 		}
-		if len(complete) < 4 && len(tokens) > 1 {
+		if !done && len(tokens) > 1 {
 			complete, e = uncommonMatches(ctx, db, owner, string(keys), local)
 			if e != nil {
 				return nil, e
 			}
 		}
-		if len(complete) == 4 {
+		if done || len(complete) == 4 {
 			for _, text := range complete {
 				out = append(out, excerpt(text, query, tokens))
 			}

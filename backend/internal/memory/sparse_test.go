@@ -25,6 +25,12 @@ func TestUncommonMatchesProvesRecentTiesOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, local := range []bool{false, true} {
+		if rows, done, err := fullMatches(t.Context(), db, "second", `["coffee","toast"]`, local); err != nil || !done || len(rows) != 0 {
+			t.Fatal("absent postings must finish at the first query", rows, done, err)
+		}
+		if _, done, err := fullMatches(t.Context(), db, "phone", `["coffee","toast"]`, local); err != nil || done {
+			t.Fatal("missing recent hits do not imply no hits", done, err)
+		}
 		want := []string{"coffee toast", "coffee 40", "coffee 799", "coffee 798"}
 		if local {
 			want[2], want[3] = "coffee 800", "coffee 799"
