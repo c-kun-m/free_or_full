@@ -114,4 +114,35 @@ go -C backend test -run "^$" -bench "^Benchmark(Memory|LargeArchive|SingleOwnerA
 
 需要额外核对取消确认时，可在相同准备条件下跑 `node --test scripts/test-bench-v1.mjs`，再运行 `node scripts/check-v1.mjs --bench-paired .local/paired`。输出目录须为新目录。10 轮交替服务顺序，每个服务每轮 2 次独立启动，每次 50 条 WSS、50 次串行请求。各轮保留原始计时，最后计算每轮 P95 的中位数、配对差、达标轮数以及每种实现 1,000 次合并样本的 P99。判定用未舍入的原始值。缺样、顺序错误或服务故障不会得到完成汇总。
 
-运行时的 `first_ms` 衡量到本机测试适配器首次收到文本的时间。受限模式收到的是结构化选择或读数。它不包含手机录音、网络往返、语音合成与播放器。`--perf` 的模拟上游只验证打断顺序和持续时间。语义评测将候选准备、在线检索和首次文本分开，`all_cold_ms` 包含每题重做候选向量，`all_online_ms` 排除候选准备。两种数值均不代表已经存在持久化向量库。
+主评测的 `first_ms` 衡量到本机测试适配器首次收到文本的时间。受限模式收到的是结构化选择或读数。它不包含手机录音、网络往返、语音合成与播放器。`--perf` 的模拟上游只验证打断顺序和持续时间。语义评测将候选准备、在线检索和首次文本分开，`all_cold_ms` 包含每题重做候选向量，`all_online_ms` 排除候选准备。两种数值均不代表已经存在持久化向量库。
+
+## 单独验证客户端什么时候能读到文字
+
+提交后收到的首个状态只包含进度。iPhone 依据事件里的版本号决定是否拉取最新聊天记录。下面两个实验都按这个流程测量，从发出提交请求开始，到第一次按版本取回并解码非空正文为止。两者都使用电脑本机 HTTPS 和 WSS，不能说明无线网络、手机显示或朗读的耗时。单独运行一组后再开始下一组。
+
+### 可控上游
+
+只需要 Python 和 Go。先跑 `-short` 检查读写、取消和迟到输出，再按全量口径计时。
+
+```sh
+go -C backend test -count=1 -short -tags evalperf -run "^TestEvaluationTextDelivery$" ./internal/gateway
+python -B scripts/eval_delivery.py --output .local/delivery
+python -B scripts/eval_delivery.py --replay .local/delivery/delivery.json --output .local/delivery-rechecked
+```
+
+[受控上游](../backend/internal/gateway/delivery_test.go)回复一条即时短答、每隔 25 毫秒发一段的连续回答和一条等待用户打断的回答。每种情况 3 轮，各轮独立临时库，先预热一次再计 100 次。客户端读到可见文字后立即打断第三组，上游故意再发一次内容。检查事件顺序、输出和数据库终态一致。总计 900 次。若缺样、重复或时序不一致，[汇总程序](../scripts/eval_delivery.py)会拒绝结果。回放只读旧文件，重新计算分组与分位数。
+
+### 本地真实模型
+
+先安装仓库的 Node 依赖并执行 `pnpm build`。下面使用 Windows x64。其他系统可将命令中的可执行文件换成对应本机版本。要独立复现旧版本，在 `a352cdc` 上按同样的参数构建并另存为 `.local/assistant-before.exe`。只测当前版本时去掉 `--before`。
+
+```sh
+go -C backend build -trimpath -o ../.local/assistant-current.exe ./cmd/assistant
+python -B scripts/eval_stream.py --llama-server .local/bench-model/llama-server.exe --model .local/bench-model/local.gguf --threads 4 --assistant .local/assistant-current.exe --before .local/assistant-before.exe --output .local/stream
+```
+
+[运行器](../scripts/eval_stream.py)启动同一个本机模型服务，四轮交替两个可执行文件的先后顺序。每轮分别创建新的临时配对、数据库和聊天室，每个版本顺序发送三道合成题。每次请求限 128 个生成 token，关闭提示缓存。没有预热剔除。第一次启动模型本身的耗时记在 `results.json`，各次问答计时不含进程启动和配对。
+
+[协议转换](../scripts/bench-local-stream.mjs)仅在评测期间占用本机 `127.0.0.1:11434`。如果已有程序占用，实验会退出。无需对日常运行的 Ollama 发请求。Go 经过本地模型接口，测试程序只接受三个固定合成问题，将它们送到临时 llama.cpp 端口，再把结果译回 Go 能读取的格式。临时会话凭据通过管道传递。不要单独给 `check-v1.mjs` 传内部评测标志。
+
+`results.json` 留存可执行文件和模型摘要、全部问题与回答、实际 token、读取次数和提交版本数。这里的 `upstream_ms` 计到协议转换程序读到有效文字，`delivery_ms` 是其后到客户端读出的等待。总和为 `first_ms`。逐条验证客户端收到的全文与上游一致。程序不判语义正误，不把这些数据加到任务通过率里。
