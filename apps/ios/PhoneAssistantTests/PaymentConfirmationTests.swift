@@ -3,6 +3,65 @@ import XCTest
 
 @MainActor
 final class PaymentConfirmationTests: XCTestCase {
+    func testCentAndTokenBoundaries() {
+        let money: [(String, Int64)] = [("0.01", 1), ("0.3", 30), ("2", 200),
+                                        ("701.06", 70106), ("1234.00", 123400),
+                                        ("99999999.99", Yuan.maximum)]
+        let bad = ["0", "0.00", ".1", "1.", "1.1.0", "1.005", "+1", "-5", "1e2", "1/2", "1×2",
+                   "2_001", "1,,234", "1,\t,000", "1, 2", "1,2,31", "1;2", "1 2", "3千", "1万",
+                   "1\u{200b}2", "1\u{2067}2", "1\u{202e}3", "1\u{00a0}5", "123456789", "100000000.00"]
+        var valid = 0, invalid = 0, wrong = 0
+        for channel in PaymentSource.allCases {
+            func parse(_ text: String) -> PaymentMatch? {
+                let signal = PaymentSignal(source: channel, title: channel == .wechat ? "微信支付" : "消费通知",
+                                           body: text)
+                guard case .candidate(let match) = PaymentFilter.parse(signal) else { return nil }
+                return match
+            }
+            for verb in ["实付款", "已支付", "消费", "扣款成功", "退款到账"] {
+                for (number, cents) in money {
+                    for value in ["人民币 \(number) 元", "￥\(number)", "CNY \(number)", "\(number)元"] {
+                        valid += 1
+                        let want = PaymentMatch(direction: verb == "退款到账" ? .refund : .debit,
+                                                fen: cents, isWeChat: channel == .wechat)
+                        if parse("\(verb)：\(value)，账户余额 103 元") != want { wrong += 1 }
+                    }
+                }
+                for value in bad {
+                    for content in ["¥\(value)", "人民币 \(value) 元", "\(value)元"] {
+                        invalid += 1
+                        if parse("\(verb)：\(content)") != nil { wrong += 1 }
+                    }
+                }
+            }
+        }
+        print("PA_PAYMENT boundaries=\(valid + invalid) positive=\(valid) wrong=\(wrong)")
+        XCTAssertEqual(wrong, 0)
+    }
+
+    func testParseCostOnNormalAndBoundedInputs() {
+        let inputs = [
+            PaymentSignal(source: .wechat, title: "微信支付", body: "实付人民币 8.92 元，订单总额 9 元"),
+            PaymentSignal(source: .bank, body: "您尾号 5013 卡扣款成功，交易金额 9.14 元"),
+            PaymentSignal(source: .bank, body: String(repeating: "支付成功 人民币, ", count: 72)),
+            PaymentSignal(source: .bank, body: "扣款" + String(repeating: " ", count: 2000) + "X"),
+            PaymentSignal(source: .bank, body: "已支付 10 元" + String(repeating: "X", count: 2048))
+        ]
+        var timings = Array(repeating: [UInt64](), count: inputs.count)
+        var matched = 0
+        for i in 0..<100 {
+            for j in inputs.indices {
+                let start = DispatchTime.now().uptimeNanoseconds
+                let result = PaymentFilter.parse(inputs[j])
+                if i > 0 { timings[j].append(DispatchTime.now().uptimeNanoseconds - start) }
+                if case .candidate = result { matched += 1 }
+            }
+        }
+        XCTAssertEqual(matched, 200)
+        let p95 = timings.map { $0.sorted()[94] / 1000 }
+        print("PA_PAYMENT parser_p95_us_each_99=\(p95)")
+    }
+
     // Frozen after the first 95 examples, before running this second group.
     // These samples are fictional. They say nothing about push delivery rates.
     func testIndependentPhrases() {

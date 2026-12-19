@@ -51,14 +51,17 @@ enum PaymentFilter {
     private static let completed = #"已成功支付|已付款|已支付|支付成功|付款成功|扣款成功|成功扣款|已扣款|消费成功"#
     // A thousands separator needs both an explicit renminbi prefix and
     // a yuan suffix. Match *all* groups before normalizing any commas.
-    private static let grouped = #"人民币\s*¥?\s*([1-9][0-9]{0,2}(?:,[0-9]{3}){1,2}(?:\.[0-9]{1,2})?)\s*元"#
-    private static let prefixed = #"(?:(?:人民币|CNY)\s*¥?|¥)\s*([0-9]{1,8}(?:\.[0-9]{1,2})?)\s*元?"#
-    private static let suffixed = #"([0-9]{1,8}(?:\.[0-9]{1,2})?)\s*元"#
-    // Commit to the unit. Do not let "¥10元起" backtrack into a ¥10 debit.
-    private static let tail = #"(?!\s*(?:[0-9A-Z.%+/_-]|,\s*[0-9]|[零一二三四五六七八九两]\s*[角毛分]|万|亿|整点|起|折|券|减|立减|以上|以下|即可|可享|可获|享|返|赠|送))"#
+    private static let grouped = #"人民币\s*+(?:¥\s*+)?([1-9][0-9]{0,2}(?:,[0-9]{3}){1,2}(?:\.[0-9]{1,2})?)\s*+元"#
+    private static let prefixed = #"(?:(?:人民币|CNY)\s*+(?:¥\s*+)?|¥\s*+)([0-9]{1,8}(?:\.[0-9]{1,2})?)(?:[\t\p{Zs}]*+元)?"#
+    private static let suffixed = #"([0-9]{1,8}(?:\.[0-9]{1,2})?)\s*+元"#
+    // Require a complete field. A partial price, range, exchange rate,
+    // malformed decimal or coupon amount is not a debit.
+    private static let tail = #"[\t\p{Zs}]*+(?=$|[\r\n。!()]|[,;](?!\s*+[,;.0-9])|可用余额|账户余额|当前余额|余额|商户[:名]|交易时间)"#
     private static func expression(_ extra: String) -> NSRegularExpression {
         let verbs = "(\(debit)|\(refund)\(extra))"
-        return try! NSRegularExpression(pattern: verbs + #"\s*[:为]?\s*"# +
+        // Whitespace belongs to a single field. Splitting a long blank
+        // run across two optional matches causes quadratic backtracking.
+        return try! NSRegularExpression(pattern: verbs + #"\s*+(?:[:为]\s*+)?"# +
             "(?>\(grouped)|\(prefixed)|\(suffixed))" + tail)
     }
     private static let ordinary = expression("")
@@ -68,17 +71,23 @@ enum PaymentFilter {
         "验证码", "校验码", "动态码", "动态口令", "密码", "安全码", "请勿泄露", "OTP", "PASSWORD",
         "累计消费", "共消费", "本月消费", "本周消费", "总支出", "支付汇总", "消费统计", "消费汇总",
         "累计支出", "本月支出", "本周支出", "总消费", "消费总额", "合计消费", "合计支出",
-        "未完成", "未能", "未成功", "不会", "拒绝", "尝试", "可能", "需扣款", "如需", "将自动", "确认扣款", "是否消费",
+        "未完成", "未执行", "未能", "未成功", "不会", "拒绝", "尝试", "可能", "需扣款", "将自动", "确认扣款", "是否消费",
         "每消费", "单笔消费满", "下笔消费", "请确认", "请核实", "预约扣款", "尚未", "即刻扣款", "将扣款",
         "是否已", "拟扣款", "撤回", "即刻消费", "下次消费",
         "VERIFICATION", "HTTP:", "HTTPS:", "WWW.", "链接", "点击领取", "立减金", "返现", "满减", "领券",
         "支付满", "消费满", "优惠活动", "抽奖", "积分兑换", "最高可", "未支付", "未付款", "待支付", "待付款",
         "待扣款", "未扣款", "付款中", "处理中", "预计", "即将", "将于", "失败", "取消", "撤销", "冲正",
         "预授权", "冻结", "请支付", "请付款", "待确认", "申请退款", "退款中", "退款申请", "收款", "收钱",
-        "转账", "红包", "提现", "充值", "还款", "入账通知", "存入", "收入", "USD", "美元", "$", "港币",
-        "港元", "HKD", "欧元", "EUR", "€", "日元", "日圆", "JPY", "英镑", "GBP", "外币",
-        "AUD", "CAD", "KRW", "SGD", "TWD", "澳门元", "澳元", "加元", "韩元", "新台币", "新加坡元"
+        "转账", "红包", "提现", "充值", "还款", "入账通知", "存入", "收入", "美元", "$", "港币",
+        "港元", "欧元", "€", "日元", "日圆", "英镑", "外币", "澳门元", "澳元", "澳大利亚元",
+        "加元", "韩元", "新台币", "新加坡元", "泰铢", "瑞士法郎", "卢布", "新西兰元"
     ]
+    private static let foreign = try! NSRegularExpression(
+        pattern: #"(?<![A-Z])(?:USD|HKD|EUR|JPY|GBP|AUD|CAD|KRW|SGD|TWD|THB|CHF|NZD|MOP|RUB)(?![A-Z])"#)
+    // Qualify the *action*. "如需帮助" at the end of a real notice is
+    // different from "如需消费". Summaries cannot identify a single debit.
+    private static let notAPayment = try! NSRegularExpression(
+        pattern: #"(?:没(?:有)?|未|暂不|无法|拒绝|正在(?:申请)?|应|免|请勿|可|建议|准备|计划|将(?:要|会)?|拟|待|需(?:要)?|如需|每笔?|累计|合计|总计|共计?|(?:本|上|下|今|昨)(?:日|天|周|月|年)度?(?:累计|合计|共)?)(?:支付|付款|扣款|支出|消费|实付|退款)"#)
     private static let wechatHeaders: Set<String> = ["微信支付", "微信支付凭证", "微信支付通知", "微信支付助手"]
 
     static func parse(_ input: PaymentSignal) -> PaymentParse {
@@ -102,7 +111,13 @@ enum PaymentFilter {
     }
 
     private static func classify(_ text: String, source: PaymentSource) -> PaymentParse {
-        guard !forbidden.contains(where: text.contains) else { return .ignored }
+        let compact = text.filter { !$0.isWhitespace }
+        guard !text.unicodeScalars.contains(where: { $0.properties.generalCategory == .format }),
+              !forbidden.contains(where: compact.contains),
+              foreign.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) == nil,
+              notAPayment.firstMatch(in: compact, range: NSRange(compact.startIndex..., in: compact)) == nil else {
+            return .ignored
+        }
         let hasRefund = text.contains("退款")
         guard !hasRefund || text.range(of: refund, options: .regularExpression) != nil else { return .ignored }
         guard hasRefund || text.range(of: debit, options: .regularExpression) != nil else { return .ignored }
