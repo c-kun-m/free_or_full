@@ -12,6 +12,7 @@ import statistics
 import time
 
 from evalkit.calibration import grade, rate
+from evalkit.chart_audit import audit_chart, compare_chart_rules
 from evalkit.runtime import go_test, hash_file, local_server, source_revision
 from local_model_fixture import local_bridge
 
@@ -211,10 +212,7 @@ def describe(rows):
                 output_tokens=sum(r['output_tokens'] for r in rows))
 
 
-def evaluate_vision(args):
-    with local_server(args.llama_server, args.vision_model, args.threads, projector=args.projector) as (session, cold):
-        models = MeasuredModels(session)
-        rows = execute('TestLocalFeatureVision', models, 12)
+def vision_report(rows, cold):
     if [(r['id'], r['attempt']) for r in rows] != [(c, k) for k in range(1,4) for c in VISION]:
         raise ValueError('misordered image trials')
     for row in rows:
@@ -222,7 +220,16 @@ def evaluate_vision(args):
             raise ValueError('not a standalone image chat')
         if row.get('failure_at') != 'execution':
             row.update(score_image(row['id'], row['output']))
-    return {'startup_ms': cold, 'rows': rows, 'summary': describe(rows)}
+            if row['id'] in ('I01','I02'):
+                row['second_read'] = audit_chart(row['id'], row['output'])
+    return {'startup_ms': cold, 'rows': rows, 'summary': describe(rows), 'chart_checks': compare_chart_rules()}
+
+
+def evaluate_vision(args):
+    with local_server(args.llama_server, args.vision_model, args.threads, projector=args.projector) as (session, cold):
+        models = MeasuredModels(session)
+        rows = execute('TestLocalFeatureVision', models, 12)
+    return vision_report(rows, cold)
 
 
 def score_memory(case, row):
