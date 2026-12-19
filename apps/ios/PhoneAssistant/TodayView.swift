@@ -45,7 +45,13 @@ struct TodayView: View {
             }.listRowInsets(EdgeInsets())
             Section {
                 ActivityLink()
+                PaymentInboxLink()
                 BookSettingsLink()
+                NavigationLink {
+                    ReminderCheckView()
+                } label: {
+                    Label("手表提醒测试", systemImage: "applewatch")
+                }.accessibilityIdentifier("reminderCheck")
             }
             if let error = day.issue {
                 Section {

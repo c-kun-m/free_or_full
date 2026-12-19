@@ -68,7 +68,8 @@ final class SpeechFileWriter: @unchecked Sendable {
 @MainActor
 enum SpokenSound {
     private static var dir: URL { URL.libraryDirectory.appending(path: "Sounds", directoryHint: .isDirectory) }
-    private static func url(_ ticket: UUID) -> URL { dir.appending(path: "pa-speech-" + ticket.uuidString + ".caf") }
+    nonisolated static func filename(_ ticket: UUID) -> String { "pa-speech-" + ticket.uuidString + ".caf" }
+    private static func url(_ ticket: UUID) -> URL { dir.appending(path: filename(ticket)) }
 
     static func render(_ item: AgendaItem) async throws -> String {
         guard item.spoken && !item.hideDetail && item.valid, let voice = AVSpeechSynthesisVoice(language: "zh-CN") else {

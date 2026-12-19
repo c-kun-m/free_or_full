@@ -49,7 +49,7 @@ struct ExpenseEditor: View {
                         LabeledContent("原金额", value: Yuan.display(prior.fen))
                     }
                     if let warning = draft.receiptNotice {
-                        Label(warning, systemImage: "doc.text.viewfinder")
+                        Label(warning, systemImage: draft.paymentID == nil ? "doc.text.viewfinder" : "tray")
                             .font(.subheadline).foregroundStyle(.orange)
                             .accessibilityIdentifier("receiptNotice")
                     }
@@ -65,7 +65,7 @@ struct ExpenseEditor: View {
                         }
                     }
                 }
-                if !draft.editing && items.count < 10 {
+                if !draft.editing && draft.paymentID == nil && items.count < 10 {
                     Button("再记一笔", systemImage: "plus.circle") { items.append(EditableExpense(Expense())) }
                 } else if draft.editing {
                     if !history.isEmpty {

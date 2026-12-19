@@ -75,6 +75,16 @@ final class BookConnection {
         CREATE INDEX IF NOT EXISTS book_outbox_row ON book_outbox(id,base);
         CREATE TABLE IF NOT EXISTS day_deleted(
             kind TEXT NOT NULL,id TEXT NOT NULL,PRIMARY KEY(kind,id));
+        CREATE TABLE IF NOT EXISTS payment_sources(
+            source TEXT PRIMARY KEY,enabled INTEGER NOT NULL,received INTEGER NOT NULL DEFAULT 0,
+            accepted INTEGER NOT NULL DEFAULT 0,replayed INTEGER NOT NULL DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS payment_inbox(
+            id TEXT PRIMARY KEY,source TEXT NOT NULL,flow TEXT NOT NULL,amount INTEGER NOT NULL CHECK(amount>0),
+            wechat INTEGER NOT NULL,stamp INTEGER NOT NULL,received INTEGER NOT NULL,has_notice INTEGER NOT NULL,
+            delivery TEXT UNIQUE);
+        CREATE INDEX IF NOT EXISTS payment_match ON payment_inbox(flow,amount,stamp);
+        CREATE TABLE IF NOT EXISTS payment_used(delivery TEXT PRIMARY KEY,closed INTEGER NOT NULL);
+        CREATE INDEX IF NOT EXISTS payment_expiry ON payment_used(closed);
         """
         guard sqlite3_exec(handle, schema, nil, nil, nil) == SQLITE_OK else { throw BookError.unavailable }
         if let url {
@@ -164,11 +174,17 @@ actor DayBook {
 
     // Zero means a new entry. A lost response can repeat exactly the same
     // operation, but an old editor cannot overwrite or resurrect a record.
-    @discardableResult func save<T: DayEntry>(_ entries: [T]) throws -> [T] {
+    @discardableResult func save<T: DayEntry>(_ entries: [T], accepting paymentID: UUID? = nil) throws -> [T] {
         guard (1...500).contains(entries.count), entries.allSatisfy({ $0.valid && (0..<Int.max).contains($0.revision) })
             else { throw BookError.invalid }
         guard Set(entries.map(\.id)).count == entries.count else { throw BookError.duplicate }
         return try transaction { conn in
+            if let paymentID {
+                guard entries.count == 1, let expense = entries.first as? Expense,
+                      expense.id == paymentID, expense.source == "import", expense.revision == 0
+                else { throw BookError.invalid }
+                try closePayment(conn, id: paymentID, debitOnly: true)
+            }
             let copying = T.tableKey == Expense.tableKey ? try hasMirror(conn) : false
             var saved: [T] = []
             for entry in entries {

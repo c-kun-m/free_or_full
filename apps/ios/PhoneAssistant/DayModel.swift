@@ -7,6 +7,7 @@ struct ExpenseDraft: Identifiable {
     var original: String?
     var receiptNotice: String?
     var prior: Expense?
+    var paymentID: UUID?
     var editing: Bool { entries.first?.revision != 0 }
 }
 
@@ -174,7 +175,7 @@ final class DayModel: ObservableObject {
             }
             return item
         }
-        let result = try await book.save(normalized)
+        let result = try await book.save(normalized, accepting: draft.paymentID)
         latestCommand = UUID()
         if draft.original != nil {
             let total = result.reduce(Int64(0)) { $0 + $1.fen }

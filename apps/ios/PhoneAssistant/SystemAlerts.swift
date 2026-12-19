@@ -38,6 +38,7 @@ final class SystemAlerts: AlertScheduling {
     }
 
     func install(_ item: AgendaItem) async throws {
+        guard item.valid else { throw AlertIssue.invalid }
         guard item.active, item.next(after: Date()) != nil else { throw AlertIssue.stale }
         switch item.channel {
         case .list: return
@@ -60,16 +61,9 @@ final class SystemAlerts: AlertScheduling {
         try Task.checkCancellation()
         guard item.next(after: Date()) != nil else { throw AlertIssue.stale }
         if item.channel == .notification {
-            let content = UNMutableNotificationContent()
-            content.title = "行程提醒"
-            content.body = item.displayTitle
-            content.threadIdentifier = "pa.agenda"
-            content.sound = file.map { .init(named: .init(rawValue: $0)) } ?? .default
-            for (id, components) in zip(item.notificationIDs, item.triggers) {
+            for request in try Self.requests(for: item, audio: file) {
                 try Task.checkCancellation()
-                let trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: item.rule != .once)
-                guard trigger.nextTriggerDate() != nil else { throw AlertIssue.stale }
-                try await center.add(.init(identifier: id, content: content, trigger: trigger))
+                try await center.add(request)
             }
             return
         }
@@ -79,6 +73,21 @@ final class SystemAlerts: AlertScheduling {
         #else
         throw AlertIssue.unsupported
         #endif
+    }
+
+    static func requests(for item: AgendaItem, audio: String?) throws -> [UNNotificationRequest] {
+        guard item.channel == .notification, item.active else { throw AlertIssue.invalid }
+        let presentation = try ReminderPresentation(item, audio: audio)
+        let content = UNMutableNotificationContent()
+        content.title = "行程提醒"
+        content.body = presentation.title
+        content.threadIdentifier = "pa.agenda"
+        content.sound = presentation.audio.map { .init(named: .init(rawValue: $0)) } ?? .default
+        return try zip(item.notificationIDs, item.triggers).map { id, components in
+            let trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: item.rule != .once)
+            guard trigger.nextTriggerDate() != nil else { throw AlertIssue.stale }
+            return UNNotificationRequest(identifier: id, content: content, trigger: trigger)
+        }
     }
 
     func cancel(_ item: AgendaItem) async throws {
@@ -108,7 +117,8 @@ final class SystemAlerts: AlertScheduling {
 
     @available(iOS 26.0, *)
     private func installAlarm(_ item: AgendaItem, file: String?) async throws {
-        let label: LocalizedStringResource = "\(item.displayTitle)"
+        let presentation = try ReminderPresentation(item, audio: file)
+        let label: LocalizedStringResource = "\(presentation.title)"
         let alert: AlarmPresentation.Alert
         if #available(iOS 26.1, *) {
             alert = AlarmPresentation.Alert(title: label)
@@ -125,10 +135,25 @@ final class SystemAlerts: AlertScheduling {
             let weekly = item.weekdays.map { days[$0 - 1] }
             schedule = .relative(.init(time: .init(hour: item.hour, minute: item.minute), repeats: .weekly(weekly)))
         }
-        let sound: AlertConfiguration.AlertSound = file.map { .named($0) } ?? .default
+        let sound: AlertConfiguration.AlertSound = presentation.audio.map { .named($0) } ?? .default
         let config = AlarmManager.AlarmConfiguration<Metadata>.alarm(
             schedule: schedule, attributes: attributes, sound: sound)
         _ = try await AlarmManager.shared.schedule(id: item.ticket, configuration: config)
     }
     #endif
+}
+
+// Both channels use exactly the same disclosure rules. Never attach audio
+// from an earlier ticket when a reminder is edited or made private.
+struct ReminderPresentation: Equatable, Sendable {
+    let title: String
+    let audio: String?
+
+    init(_ item: AgendaItem, audio: String?) throws {
+        guard item.valid, item.channel != .list else { throw AlertIssue.invalid }
+        let expected = item.spoken ? SpokenSound.filename(item.ticket) : nil
+        guard expected == audio else { throw AlertIssue.noSound }
+        title = item.displayTitle
+        self.audio = audio
+    }
 }

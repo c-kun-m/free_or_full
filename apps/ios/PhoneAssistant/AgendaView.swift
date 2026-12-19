@@ -212,8 +212,10 @@ struct AgendaEditor: View {
                 if item.channel != .list {
                     Section {
                         Toggle("隐藏提醒中的事项详情", isOn: $item.hideDetail)
+                            .accessibilityIdentifier("hideAgendaDetails")
                             .onChange(of: item.hideDetail) { _, hidden in if hidden { item.spoken = false } }
                         Toggle("到点朗读事项", isOn: $item.spoken).disabled(item.hideDetail)
+                            .accessibilityIdentifier("speakAgenda")
                         if item.spoken && item.title.count > 48 { Text("朗读最多 48 字，请缩短内容。").foregroundStyle(.red) }
                     } footer: {
                         Text("朗读会预先在手机上生成语音文件，锁屏时周围的人也可能听到内容。会在删除、暂停或替换提醒时移除音频。")
