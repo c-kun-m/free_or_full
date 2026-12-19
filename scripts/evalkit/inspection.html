@@ -205,7 +205,7 @@ function pick(index){
  const attempts=Array.from(new Set(task.trials.map(r=>r.attempt))).sort();
  options(byId("attempt"),attempts.map(n=>[String(n),"第 "+n+" 次"]));
  byId("attemptControl").hidden=attempts.length===1;
- byId("scope").textContent={R:"同一材料 · 各轮独立作答",I:"独立视觉实验 · 应用聊天尚未接入图片",M:"每种方法一次 · 参考资料与实际输入分列"}[family];
+ byId("scope").textContent={R:"同一材料 · 各轮独立作答",I:"独立视觉实验 · 图片聊天接口另行评测",M:"每种方法一次 · 参考资料与实际输入分列"}[family];
  compare();
 }
 function switchTo(f){

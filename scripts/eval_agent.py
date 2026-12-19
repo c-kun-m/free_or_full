@@ -307,7 +307,7 @@ def write_report(folder, summary):
         out.extend(["", "## 独立看图实验", "",
                     "仅在测试适配器中传图。pixels 只读取像素，transcript 用同一模型只读可见信息的人工转写。"
                     "带 extract 的对照组让模型只读数，程序按三类整数金额计算并套用固定说明。"
-                    "应用的聊天接口仍未接入图片。", "",
+                    "本表不经过实际图片聊天接口。要检查 /v2/image-chats，请单独运行 eval_local_features.py 或 eval_ollama.py。", "",
                     "| 条件 | 任务 | 通过 / 计划 | 已判覆盖 | 待复核 |",
                     "|---|---|---|---|---|"])
         for variant, results in summary["charts"].items():
