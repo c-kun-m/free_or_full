@@ -68,16 +68,21 @@ def check_usage(e):
 def score_trials(result, variant="C"):
     if result["exit"] or result["parse_errors"]:
         raise ValueError("semantic test failed")
+    if any(result["tests"].get(e["test"], {}).get("status") != "pass" for e in result["events"]):
+        raise ValueError("incomplete semantic trial")
+    return validate_events(result["events"], variant)
+
+
+def validate_events(events, variant):
     expected = {(code, split): needs for code, (split, needs) in question_set().items()}
     expected.update({(code, split): 1 for code in OVERLAP_RULES for split in ("newer1", "newer4")})
-    if len(result["events"]) != len(expected):
+    if len(events) != len(expected):
         raise ValueError("missing or extra events")
     rows = []
-    for e in result["events"]:
+    for e in events:
         key = e["id"], e["split"]
         name = TESTS[variant] + "/" + "_".join(key)
-        if (key not in expected or expected.pop(key) != e["needs"] or e["test"] != name or e["variant"] != variant
-                or result["tests"].get(name, {}).get("status") != "pass"):
+        if key not in expected or expected.pop(key) != e["needs"] or e["test"] != name or e["variant"] != variant:
             raise ValueError("unexpected semantic trial")
         check_usage(e)
         row = score_answer(e, rules=OVERLAP_RULES if e["id"].startswith("X") else ANSWER_RULES)

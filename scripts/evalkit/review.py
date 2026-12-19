@@ -49,10 +49,17 @@ def material_for(row, brief, questions):
     if case in ("R01", "R02"):
         question = next(q["prompt"] for q in brief["questions"] if q["id"] == case)
         return f"{question}\n\n{block(brief['material'])}", REFERENCES[case]
-    case_data = questions[case]
-    documents = {d["key"]: d["text"] for d in case_data["documents"]}
+    task, goal, seen = memory_material(row, questions[case])
+    return (f"{block(task)}\n\n任务应找到的资料\n\n{block(goal)}\n\n实际提供的资料\n\n{block(seen)}", goal)
+
+
+def memory_material(row, case_data):
+    documents = {d["key"]: d["text"] for d in case_data["documents"] if not d.get("state")}
     excerpt = []
     for s in row["sent"]:
+        if (case_data.get("temporary") or any(k not in documents or not 0 <= s["start"] < s["end"] <= len(documents[k])
+                                              for k in s["sources"])):
+            raise ValueError("out-of-scope evidence")
         texts = {documents[k][s["start"]:s["end"]] for k in s["sources"]}
         if len(texts) != 1:
             raise ValueError("cannot identify an exact memory excerpt")
@@ -66,14 +73,18 @@ def material_for(row, brief, questions):
         task = case_data["history"] + "\n" + task
     goal = "\n".join(required) or "没有可用的授权事实，应明确表示证据不足。"
     seen = "\n".join(excerpt) or "未提供记忆片段。"
-    return (f"{block(task)}\n\n任务应找到的资料\n\n{block(goal)}\n\n实际提供的资料\n\n{block(seen)}", goal)
+    return task, goal, seen
+
+
+def check_fixtures(summary):
+    files = ["brief.json", "memory_dev.json", "memory_holdout.json", *PANELS.values()]
+    if any(summary["fixtures"].get(name) != hash_file(FIXTURE.parent / name) for name in files):
+        raise ValueError("reference fixtures differ from run")
 
 
 def make_packet(folder, output):
     summary = json.loads((folder / "summary.json").read_text(encoding="utf-8"))
-    files = ["brief.json", "memory_dev.json", "memory_holdout.json", *PANELS.values()]
-    if any(summary["fixtures"].get(name) != hash_file(FIXTURE.parent / name) for name in files):
-        raise ValueError("reference fixtures differ from run")
+    check_fixtures(summary)
     brief = fixture("brief.json")
     questions = {r["id"]: r for split in ["dev", "holdout"] for r in fixture(f"memory_{split}.json")}
     unique, exclusions = {}, []

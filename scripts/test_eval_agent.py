@@ -14,12 +14,13 @@ from eval_overlap import OVERLAP_RULES, summarize as overlap_summary
 from eval_semantic import aggregate as aggregate_semantic, check_usage, score_trials
 from evalkit.challenges import challenge
 from evalkit.memory_checks import answer_checks
+from evalkit.inspection import build as build_inspection, content as inspection_content, page
 from evalkit.cost import estimate
 from evalkit.calibration import (DUPLICATE, LIMITS, OBSCURED, REFERENCE, STOP,
                                  VISIBLE, agreement, calibrate, grade, rate)
 from evalkit.memory import ANSWER_RULES, coverage, question_set, score_answer, score_evidence
 from evalkit.report import GROWTH, TARGET
-from evalkit.review import CHART_QUESTION, TRANSCRIPTS, compare, make_packet
+from evalkit.review import CHART_QUESTION, TRANSCRIPTS, compare, make_packet, memory_material
 from evalkit.resources import child_usage
 from evalkit.runtime import FIXTURE, clean_env, go_test, hash_file
 
@@ -353,6 +354,59 @@ class IntegrationTests(unittest.TestCase):
         self.assertTrue(all(r["status"] == "grader_error" for r in runner.states(run)))
         self.assertEqual(runner.performance(run)["status"], "fail")
         self.assertEqual([r["status"] for r in runner.ios_rows(None)], ["not_run", "unsupported", "unsupported"])
+
+
+class InspectionTests(unittest.TestCase):
+    def setUp(self):
+        self.summary = {"paid_requests": 0, "run_status": [{"exit": 0, "parse_errors": 0}],
+                        "utc": "2026-12-19T00:00:00Z", "commit": "sample",
+                        "fixtures": {p.name: hash_file(p) for p in FIXTURE.parent.iterdir() if p.is_file()}}
+        self.row = dict(id="R01", variant="raw", status="fail", attempt=1, calls=1, real_inference=True,
+                        tools=0, output="中文</script><em>test</em>\u2028&", finish="length", private_key="not-exported")
+
+    def test_standalone_inspection_displays_truncation_and_treats_output_as_text(self):
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            (folder/"summary.json").write_text(json.dumps(self.summary), encoding="utf-8")
+            (folder/"cases.jsonl").write_text(json.dumps(self.row), encoding="utf-8")
+            dest = folder / "test.html"
+            self.assertEqual(build_inspection(folder, dest)["attempts"], 1)
+            html = dest.read_text(encoding="utf-8")
+            self.assertNotIn("not-exported", html)
+            self.assertNotIn("</script><em>", html)
+            self.assertNotIn("innerHTML", html)
+            self.assertIn("default-src 'none'", html)
+            data = json.loads(html.split('type="application/json">', 1)[1].split("</script>", 1)[0])
+            result = data["tasks"][0]["trials"][0]
+            self.assertEqual(result["output"], self.row["output"])
+            self.assertEqual(result["finish"], "length")
+            with self.assertRaises(ValueError):
+                build_inspection(folder, dest)
+
+    def test_untrusted_or_noncomparable_rows_are_rejected(self):
+        for update in ({"variant": "missing"}, {"failure_at": "restricted_output"}, {"calls": 2},
+                       {"tools": 1}, {"leaks": 1}, {"attempt": 4}):
+            with self.subTest(update=update), self.assertRaises(ValueError):
+                inspection_content(self.summary, [{**self.row, **update}])
+        with self.assertRaises(ValueError):
+            inspection_content(self.summary, [self.row, self.row])
+        with self.assertRaises(ValueError):
+            inspection_content({**self.summary, "fixtures": {}}, [self.row])
+        with self.assertRaises(ValueError):
+            page({"invalid": float("nan")})
+
+    def test_memory_reference_cannot_reconstruct_forbidden_or_partial_spans(self):
+        data = {"query": "测试", "needs": [], "documents": [{"key": "x", "text": "样本", "state": "private"}]}
+        span = {"sources": ["x"], "start": 0, "end": 2, "hash": "wrong"}
+        with self.assertRaisesRegex(ValueError, "out-of-scope"):
+            memory_material({"sent": [span]}, data)
+        del data["documents"][0]["state"]
+        with self.assertRaisesRegex(ValueError, "out-of-scope"):
+            memory_material({"sent": [{**span, "start": -1}]}, data)
+        with self.assertRaisesRegex(ValueError, "out-of-scope"):
+            memory_material({"sent": [span]}, {**data, "temporary": True})
+        with self.assertRaisesRegex(ValueError, "no longer matches"):
+            memory_material({"sent": [span]}, data)
 
 
 class SemanticTests(unittest.TestCase):

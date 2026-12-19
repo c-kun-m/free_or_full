@@ -94,7 +94,8 @@ def sources(revision):
             name = member.filename
             relative(name)
             if stat.S_ISLNK(member.external_attr >> 16) or (PurePosixPath(name).suffix not in ALLOWED
-                                                            and name not in {'.gitattributes', '.gitignore'}):
+                                                              and name not in {'.gitattributes', '.gitignore',
+                                                                               'scripts/evalkit/inspection.html'}):
                 raise ValueError(f'unexpected source file {name}')
             data = z.read(member)
             if (name.endswith('.png') and not name.startswith('apps/ios/PhoneAssistant/Assets.xcassets/')

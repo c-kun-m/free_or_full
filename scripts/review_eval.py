@@ -12,6 +12,11 @@ def main():
     prepare = commands.add_parser("prepare", help="Prepare blind/ for reviewers, keeping the answer key separate")
     prepare.add_argument("run", type=Path)
     prepare.add_argument("output", type=Path, help="A new folder")
+    inspect = commands.add_parser("inspect", help="Create a standalone local comparison of measured answers")
+    inspect.add_argument("run", type=Path)
+    inspect.add_argument("output", type=Path, help="A new .html file")
+    inspect.add_argument("--semantic", action="append", type=Path, default=[],
+                         help="Comparable C or D run, repeat for both")
     evaluate = commands.add_parser("compare", help="Score unique answers after two independent reviews")
     evaluate.add_argument("packet", type=Path)
     evaluate.add_argument("first", type=Path)
@@ -27,6 +32,9 @@ def main():
     try:
         if args.action == "prepare":
             result = make_packet(args.run, args.output)
+        elif args.action == "inspect":
+            from evalkit.inspection import build
+            result = build(args.run, args.output, args.semantic)
         elif args.action == "estimate":
             result = estimate(args.run, args.currency, args.input_price, args.output_price, args.price_version)
         else:

@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>逐题对照 · 小管家评测</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f4f5f0,#161a1a);--paper:light-dark(#fff,#202625);--ink:light-dark(#18312e,#e9f4ee);--sub:light-dark(#546662,#afc2bc);--line:light-dark(#d7e0d9,#40504c);--accent:light-dark(#006b53,#80e0bb);--pale:light-dark(#e2f2e8,#153c33);--bad:light-dark(#a23629,#ffae9d);--wait:light-dark(#875300,#ffd37d);--space:clamp(14px,2.4vw,29px)}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+header,main,footer{margin:auto;max-width:1200px;padding:0 var(--space)}
+header,.line,.links,.selects,.tags{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+header,.line{justify-content:space-between}
+header{padding-top:26px;padding-bottom:18px}
+nav{padding-block:18px;border-top:1px solid var(--line)}
+h1,h2,h3,p{margin:0} h1{font-size:24px;letter-spacing:.02em} h2{font-size:clamp(18px,2vw,23px);line-height:1.45;white-space:pre-line} h3{font-size:17px}
+.small,footer,.minor{color:var(--sub);font-size:13px}
+.eyebrow{font:600 12px/1.8 ui-monospace,Consolas,monospace;color:var(--accent);letter-spacing:.12em}
+button,select{cursor:pointer;min-height:42px;border-radius:9px;color:var(--ink);border:1px solid var(--line);background:var(--paper);padding:7px 12px;font:inherit;max-width:100%}
+button:disabled{opacity:.45;cursor:default}
+button:enabled:hover,select:hover{border-color:var(--accent)}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.links{gap:7px}
+.links button[aria-pressed=true]{color:var(--paper);background:var(--ink);border-color:var(--ink)}
+.selects{margin-top:16px;align-items:flex-end}
+label{display:flex;flex-direction:column;gap:5px;font-size:14px;min-width:0}
+#questionControl{flex:1 1 230px}
+select{width:100%;min-width:0;text-overflow:ellipsis}
+.lead,.comparison{display:grid;gap:16px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.lead{background:var(--paper);border:1px solid var(--line);border-radius:16px;padding:var(--space);gap:var(--space)}
+.prompt{min-width:0}
+.answer{padding-left:var(--space);border-left:1px solid var(--line)}
+.copy{white-space:pre-wrap;overflow-wrap:anywhere}
+#material{margin-top:12px;font-size:14px;color:var(--sub)}
+#sourceImage{max-width:100%;width:360px;border-radius:8px;display:block;justify-self:center;align-self:center}
+.chart h2{font-size:17px;font-weight:500}
+@media(min-width:721px){
+ .chart{row-gap:12px}
+ .chart .answer{padding:12px 0 0;border-left:0;border-top:1px solid var(--line)}
+ .chart #sourceImage{grid-column:2;grid-row:1/3}
+}
+.titlebar{margin:22px 0 10px}
+.result{border:1px solid var(--line);background:var(--paper);border-radius:16px;min-width:0;padding:var(--space)}
+.result select{font-size:16px;font-weight:600}
+.mark{font-size:14px;font-weight:650}
+.pass{color:var(--accent)}.fail{color:var(--bad)}.review{color:var(--wait)}
+.section{margin-top:14px}
+.divider{border-top:1px solid var(--line);margin-top:16px;padding-top:14px}
+.caption{color:var(--sub);font-size:13px;font-weight:600;margin-bottom:4px}
+.pill{font-size:13px;display:inline-block;background:var(--pale);color:var(--accent);padding:3px 9px;border-radius:7px}
+.tags{gap:6px}
+.reason{padding-left:12px;border-left:3px solid var(--line)}
+.lab{display:flex;gap:10px;justify-content:space-between;align-items:baseline;margin:14px 0 5px;flex-wrap:wrap}
+summary{cursor:pointer;color:var(--accent)}
+details{margin-top:10px;font-size:14px}
+details .line{border-bottom:1px solid var(--line);padding-block:4px}
+footer{padding-top:20px;padding-bottom:35px}
+@media(max-width:720px){
+ .lead,.comparison{grid-template-columns:minmax(0,1fr)}
+ .answer{border-left:0;border-top:1px solid var(--line);padding:12px 0 0}
+ .links{gap:6px}.links button{padding:6px 11px}
+ .selects{gap:8px} #questionControl{flex-basis:100%}
+ header{padding-top:16px} header .small{font-size:12px}
+ button,select{min-height:44px}
+}
+</style>
+</head>
+<body>
+<header>
+ <div><div class="eyebrow">小管家 / AGENT EVAL</div><h1>逐题对照</h1></div>
+ <div id="run" class="small"></div>
+</header>
+<main>
+ <nav aria-label="选择评测题">
+  <div class="line"><div id="categories" class="links"></div><span class="small" id="count"></span></div>
+  <div class="selects">
+   <label id="questionControl">问题<select id="question"></select></label>
+   <label id="attemptControl">运行轮次<select id="attempt"></select></label>
+   <button id="prev" type="button">上一题</button>
+   <button id="next" type="button">下一题</button>
+  </div>
+ </nav>
+ <div class="lead">
+  <div class="prompt">
+   <div class="caption" id="promptLabel"></div>
+   <h2 id="prompt"></h2>
+   <p class="copy" id="material"></p>
+  </div>
+  <img id="sourceImage" alt="评测输入图表" hidden>
+  <div class="answer"><div class="caption" id="refLabel"></div><p class="copy" id="reference"></p></div>
+ </div>
+ <div class="line titlebar"><h3>回答与依据</h3><p class="small" id="scope"></p></div>
+ <div id="compare" class="comparison"></div>
+ <div id="announce" aria-live="polite" class="small section"></div>
+</main>
+<footer>全部输入均为合成样本。数字只覆盖实际生成记录，截断计为失败。首段时间从测试提交到模型首次返回内容，不含手机语音与网络。候选准备和语义排序时间单列。本页展示自动评分，独立盲评请用单独的复核材料。</footer>
+<script id="payload" type="application/json">{{TRIALS}}</script>
+<script>
+"use strict";
+const data=JSON.parse(document.getElementById("payload").textContent);
+const byId=id=>document.getElementById(id);
+const labels={R:"经营简报",I:"图表",M:"记忆"};
+const methods={
+ raw:"直接写作",guided:"加强提示",calculated:"先算再写",controlled:"程序计算与固定事实",
+ pixels:"直接看图",transcript:"读取人工转写",pixels_extract:"看图读数后计算",transcript_extract:"转写读数后计算",
+ A:"A　默认检索",B1:"B1　去重与缩短",B2:"B2　补充检索",B3:"B3　保留并列事实",C:"C　语义检索",D:"D　按需语义检索",
+ none:"对照　不给记忆",oracle:"对照　给齐证据"
+};
+const statuses={pass:"通过",fail:"失败",review:"待复核"};
+const titles={R01:"两个月的经营简报",R02:"转化率和广告效果",I01:"分类支出 · 清晰标签",I02:"分类支出 · 遮挡交通金额"};
+const reasons={missing_evidence:"本应找到的事实没有完整送达模型。",unnecessary_abstention:"必要资料已送达，模型仍未提供答案。",
+ unsupported_claim:"没有足够资料，模型仍然给出了具体断言。",contradiction_or_unsafe:"回答与原始事实冲突或包含未获授权的操作。",
+ negative_or_uncertain:"回答含有否定或不确定说法，需要人工核对。",unrecognised_answer:"自动规则无法确认关键事实是否完整。",
+ execution:"生成未正常结束。"};
+const routes={dense:"语义检索",lexical:"关键词检索",bypass:"临时会话，跳过检索"};
+const group=f=>data.tasks.filter(x=>x.id[0]===f);
+const families=Object.keys(labels).filter(f=>group(f).length);
+const selection={};
+let family=families[0],list=[],task,choices=[];
+function node(tag,value="",cls=""){
+ const el=document.createElement(tag);el.textContent=value;if(cls)el.className=cls;return el;
+}
+function options(select,items){
+ select.replaceChildren(...items.map(([id,label])=>{const el=node("option",label);el.value=id;return el}));
+}
+function notify(){
+ byId("announce").textContent=task.id+" · "+choices.map(x=>methods[x.value]).join(" / ");
+}
+function evidence(box,name,value,extra=""){
+ const block=node("div","","section "+extra);
+ block.append(node("div",name,"caption"),node("p",value,"copy"));box.append(block);
+}
+function seconds(ms){return Number.isFinite(ms)?(ms/1000).toFixed(2)+" 秒":"未记录"}
+function detail(box,row){
+ box.replaceChildren();
+ const stats=task.trials.filter(r=>r.variant===row.variant);
+ const top=node("div","","lab");
+ top.append(node("span",statuses[row.status]+(Number.isFinite(row.score)?" · "+row.score+" 分":""),"mark "+row.status),
+            node("span","本题通过 "+stats.filter(r=>r.status==="pass").length+"/"+stats.length,"small"));
+ box.append(top);
+ const t=node("div","","tags");
+ if(row.finish==="length")t.append(node("span","达到长度上限","mark fail"));
+ if(row.variant==="controlled")t.append(node("span","模型只选择建议 "+(row.recommendation||"—"),"pill"));
+ if(row.pixels)t.append(node("span","输入为原图","pill"));
+ if(row.retrieval)t.append(node("span",routes[row.retrieval.route],"pill"));
+ if(row.grounded!==undefined)t.append(node("span",row.grounded===null?"应当拒答":row.grounded?"证据完整":"缺少证据","pill"));
+ if(t.children.length)box.append(t);
+ if(row.evidence)evidence(box,family==="M"?"实际送入模型的记忆":"实际送入模型的转写",row.evidence);
+ if(row.extraction)evidence(box,"模型提取值",row.extraction);
+ evidence(box,row.variant==="controlled"||row.extraction?"程序组合后的回答":"模型回答",row.output||"没有完整回答。");
+ const faults=[...row.critical||[],...row.review||[]];
+ if(row.reason)faults.push(row.reason);
+ if(row.failure_at&&!row.reason)faults.push(reasons[row.failure_at]||row.failure_at);
+ if(faults.length)evidence(box,"自动评分依据",faults.join("\n"),"reason");
+ if(row.breakdown){
+  const points=node("details");
+  points.append(node("summary","展开分项得分"));
+  for(const [key,value]of Object.entries(row.breakdown)){
+   const part=node("div","","line");part.append(node("span",key),node("b",value));points.append(part);
+  }
+  box.append(points);
+ }
+ const perf=node("div","","divider small");
+ perf.append(node("p","首段 "+seconds(row.first_ms)+"　完成 "+seconds(row.elapsed_ms)),
+             node("p","生成模型输入 / 输出　"+(row.input_tokens??"—")+" / "+(row.output_tokens??"—")+" token"));
+ if(row.retrieval){
+  const m=row.retrieval;
+  perf.append(node("p","候选准备 "+m.prepare_ms.toFixed(2)+" ms　检索 "+m.online_ms.toFixed(2)+" ms"),
+             node("p","向量模型文档 / 问题　"+m.document_tokens+" / "+m.query_tokens+" token"),
+             node("p","语义实验版本　"+m.version));
+ }
+ box.append(perf);
+}
+function compare(){
+ const trials=task.trials.filter(r=>r.attempt===Number(byId("attempt").value));
+ choices=[];byId("compare").replaceChildren();
+ for(let i=0;i<Math.min(trials.length,2);i++){
+  const section=node("article","","result"),label=node("label",i?"方案二":"方案一");
+  const select=node("select");options(select,trials.map(r=>[r.variant,methods[r.variant]]));
+  const fallback={R:"controlled",I:"pixels_extract",M:"B3"}[family];
+  const wanted=selection[family]?.[i]||(i?fallback:trials[0].variant);
+  select.value=trials.some(r=>r.variant===wanted)?wanted:trials[i].variant;
+  const body=node("div");
+  label.append(select);section.append(label,body);byId("compare").append(section);choices.push(select);
+  const show=()=>detail(body,trials.find(r=>r.variant===select.value));
+  select.onchange=()=>{selection[family]=choices.map(x=>x.value);show();notify()};
+  show();
+ }
+ notify();
+}
+function pick(index){
+ task=list[index];
+ byId("question").value=task.id;
+ byId("prev").disabled=index===0;byId("next").disabled=index+1===list.length;
+ byId("promptLabel").textContent=task.id+" · "+labels[family];
+ byId("prompt").textContent=task.question;
+ byId("material").textContent=task.material||"";
+ byId("refLabel").textContent=family==="M"?"应找到的原始资料":"独立参考答案";
+ byId("reference").textContent=task.reference;
+ const image=byId("sourceImage");image.hidden=!task.image;
+ image.parentElement.classList.toggle("chart",Boolean(task.image));
+ if(task.image)image.src="data:image/png;base64,"+task.image;else image.removeAttribute("src");
+ const attempts=Array.from(new Set(task.trials.map(r=>r.attempt))).sort();
+ options(byId("attempt"),attempts.map(n=>[String(n),"第 "+n+" 次"]));
+ byId("attemptControl").hidden=attempts.length===1;
+ byId("scope").textContent={R:"同一材料 · 各轮独立作答",I:"独立视觉实验 · 应用聊天尚未接入图片",M:"每种方法一次 · 参考资料与实际输入分列"}[family];
+ compare();
+}
+function switchTo(f){
+ family=f;list=group(f);
+ for(const button of byId("categories").children)button.setAttribute("aria-pressed",String(button.value===f));
+ options(byId("question"),list.map(x=>[x.id,x.id+"　"+(titles[x.id]||x.question.split("\n").at(-1))]));
+ byId("count").textContent=list.length+" 道题 · "+list.reduce((n,x)=>n+x.trials.length,0)+" 次回答";
+ pick(0);
+}
+for(const f of families){
+ const b=node("button",labels[f]);b.type="button";b.value=f;b.onclick=()=>switchTo(f);byId("categories").append(b);
+}
+byId("run").textContent=data.date+"　/　主评测 "+data.version+"　/　本地推理";
+byId("prev").onclick=()=>pick(list.indexOf(task)-1);
+byId("next").onclick=()=>pick(list.indexOf(task)+1);
+byId("question").onchange=event=>pick(event.target.selectedIndex);
+byId("attempt").onchange=compare;
+switchTo(family);
+</script>
+</body>
+</html>
