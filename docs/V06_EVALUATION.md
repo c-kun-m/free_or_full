@@ -83,6 +83,7 @@ python -B scripts/review_eval.py inspect .local/main .local/compare.html --seman
 
 ```sh
 python -B scripts/review_eval.py prepare .local/main .local/review
+python -B scripts/review_eval.py rescore .local/main .local/scoring-diff.json
 python -B scripts/review_eval.py compare .local/review a.csv b.csv
 python -B scripts/review_eval.py compare .local/review a.csv b.csv --adjudicated tie.csv
 python -B scripts/review_eval.py estimate .local/main --currency CNY --input-price 1 --output-price 2 --price-version example-only-2026-12-19
@@ -90,8 +91,9 @@ python -B scripts/review_eval.py estimate .local/main --currency CNY --input-pri
 
 1. 开发者可以直接读 `comparison.md` 查看材料、输出和判定依据。独立复核者只看 `blind/`。两人各自复制 `labels.csv`，逐项填 `pass`、`fail` 或 `review`。`key.json` 留在评测端。内容相同的材料与回答只评一次。执行未完成的样本单列，不交给人猜答案。
 2. `compare` 会报告分歧、未决项和一致性。仲裁文件只提供存在争议的编号。任一方要求复核时，都不能自动判为通过。当前没有独立双人标注。命令中的两个文件名仅表示复核者实际填写的文件。
-3. 评测内置 [12 个校准例](../scripts/evalkit/calibration.py)、[39 个改写或反例](../scripts/evalkit/challenges.py)和 [54 个记忆对照](../scripts/evalkit/memory_checks.py)。它们验证重复打分、逆序、单位、数字归属、被遮挡值、事实被撤回和执行状态。它们参与过规则修正，不能替代独立复核。
-4. 估价命令中的 1 和 2 是**假设的每百万 token 单价**。所有请求包含失败尝试。缺回执时成本留空。每次通过的成本等于总成本除以通过次数，不能只算成功请求。换模型会同时改变分词与通过率。语义检索的文档和问题 token、CPU 与峰值内存要另看 `results.json`，不能直接套生成模型的定价。
+3. 评测内置 [12 个校准例](../scripts/evalkit/calibration.py)、[39 个改写或反例](../scripts/evalkit/challenges.py)、[54 个记忆对照](../scripts/evalkit/memory_checks.py)和[28 条附加结论](../scripts/evalkit/contrasts.py)。它们验证重复打分、逆序、单位、数字归属、被遮挡值、事实被撤回和执行状态。它们参与过规则修正，不能替代独立复核。
+4. `rescore` 用当前确定性规则重查已保存的回答，记录原文件和评分代码的 SHA-256，以及发生变化的字段。保留截断和无效执行的失败状态，不覆盖原结果。需要完整的已运行分组，不启动模型。
+5. 估价命令中的 1 和 2 是**假设的每百万 token 单价**。所有请求包含失败尝试。缺回执时成本留空。每次通过的成本等于总成本除以通过次数，不能只算成功请求。换模型会同时改变分词与通过率。语义检索的文档和问题 token、CPU 与峰值内存要另看 `results.json`，不能直接套生成模型的定价。
 
 ## 复查速度和回归
 
@@ -101,9 +103,11 @@ go -C backend vet -tags "evalperf evalmodel evalsemantic" ./...
 go -C backend test -count=1 -shuffle=on ./...
 go -C backend test -count=1 -tags "evalmodel evalsemantic" -run "^TestSemantic" ./internal/harness
 go -C backend test -race -count=1 ./...
-go -C backend test -run "^$" -bench "^BenchmarkSingleOwnerArchive$" -benchtime=100x -count=3 -cpu=1 -timeout=20m ./internal/memory
+go -C backend test -run "^$" -bench "^Benchmark(Memory|LargeArchive|SingleOwnerArchive)$" -benchtime=100x -count=3 -cpu=1 -timeout=20m ./internal/memory
 ```
 
 运行 `-race` 需要工具链支持。Windows 本轮使用 LLVM-MinGW 和 CGO。执行 [HTTPS/WSS 兼容性脚本](../scripts/check-v1.mjs)前，先按 [Go 服务验证文档](HARNESS_VALIDATION.md)构建旧版和 Go 服务，并将 `PA_DEMO_EXE` 指到新编译的 Go 可执行文件。`node scripts/check-v1.mjs --bench` 在机器空闲时独立跑三轮。不要同时启动推理服务或另一轮压力测试。
+
+需要额外核对取消确认时，可在相同准备条件下跑 `node --test scripts/test-bench-v1.mjs`，再运行 `node scripts/check-v1.mjs --bench-paired .local/paired`。输出目录须为新目录。10 轮交替服务顺序，每个服务每轮 2 次独立启动，每次 50 条 WSS、50 次串行请求。各轮保留原始计时，最后计算每轮 P95 的中位数、配对差、达标轮数以及每种实现 1,000 次合并样本的 P99。判定用未舍入的原始值。缺样、顺序错误或服务故障不会得到完成汇总。
 
 运行时的 `first_ms` 衡量到本机测试适配器首次收到文本的时间。受限模式收到的是结构化选择或读数。它不包含手机录音、网络往返、语音合成与播放器。`--perf` 的模拟上游只验证打断顺序和持续时间。语义评测将候选准备、在线检索和首次文本分开，`all_cold_ms` 包含每题重做候选向量，`all_online_ms` 排除候选准备。两种数值均不代表已经存在持久化向量库。
