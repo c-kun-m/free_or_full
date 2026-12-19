@@ -4,6 +4,8 @@
 
 [验证记录](V06_VALIDATION.md) · [评测与复现](V06_EVALUATION.md) · [微信来源调研](V06_WECHAT_RESEARCH.md) · [手机和手表实测表](V06_DEVICE_CHECKLIST.md) · [原有功能与配对](V05_HANDOFF.md)
 
+在电脑浏览器打开[离线实机记录表](V06_DEVICE_TEST.html)，可以分开记下付款捕获和手表各通道的表现。记录只在本页，关闭前可手动导出，不需要提供通知原文或截图。
+
 ## 先在电脑上体验
 
 - **Apple 芯片 Mac**　解压 `PhoneAssistant-v06-Mac.zip`。打开 Xcode 的 Simulator 并启动一台测试用 iPhone。进入解压目录运行 `python3 scripts/try-simulator.py`。仅体验手机端可加 `--install-only`。默认演示服务只监听电脑本机，端口 4319。

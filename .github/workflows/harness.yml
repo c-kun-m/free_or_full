@@ -8,6 +8,8 @@ on:
       - 'scripts/bench-v1.mjs'
       - 'scripts/bench-local-stream.mjs'
       - 'scripts/test-bench-v1.mjs'
+      - 'scripts/test-device.mjs'
+      - 'docs/V06_DEVICE_TEST.html'
       - 'scripts/eval_agent.py'
       - 'scripts/eval_delivery.py'
       - 'scripts/eval_stream.py'
@@ -73,5 +75,5 @@ jobs:
       - name: Exercise both HTTPS and WSS implementations
         run: |
           pnpm build
-          node --test scripts/test-bench-v1.mjs
+          node --test scripts/test-bench-v1.mjs scripts/test-device.mjs
           node scripts/check-v1.mjs --local-fixture

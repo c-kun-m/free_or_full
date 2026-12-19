@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; connect-src 'none'; object-src 'none'">
+<title>小管家 · 实机测试记录</title>
+<style>
+:root{color-scheme:light dark;--bg:#f3f5f5;--card:#fff;--fg:#142e34;--dim:#51666b;--line:#d8e1e2;--accent:#006653;--soft:#e2f4ed;--error:#a42a1f;--warm:#ffefda;--issue:#7b4004}
+@media(prefers-color-scheme:dark){:root{--bg:#11191c;--card:#192529;--fg:#edf5f5;--dim:#afc4c8;--line:#394b52;--accent:#75dec2;--soft:#173f37;--error:#ffaba0;--warm:#412e18;--issue:#ffd09d}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
+main{max-width:960px;margin:auto;padding:32px 26px 45px}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(25px,4vw,34px);letter-spacing:-.03em}
+h2{font-size:20px}h3{font-size:16px}p,small,.note{font-size:14px;color:var(--dim)}
+button,input,select{font:inherit;min-height:44px;padding:8px 12px;border:1px solid var(--line);background:var(--card);color:var(--fg);border-radius:9px}
+button,select{cursor:pointer}button{font-weight:600;font-size:14px}
+button:hover,select:hover{border-color:var(--accent)}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+button.primary{background:var(--accent);color:var(--card);border-color:var(--accent)}
+label{min-width:0;display:grid;gap:5px;font-size:14px}
+input,select{width:100%;min-width:0;max-width:100%;font-size:16px}
+select{padding-right:4px}
+input[aria-invalid=true]{border-color:var(--error)}
+input,b,output{font-variant-numeric:tabular-nums}
+.flex,.actions,nav{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.actions{justify-content:flex-start;gap:8px}
+.brand{font-size:12px;color:var(--accent);letter-spacing:.1em;font-weight:700}
+header p{margin:6px 0 18px}
+nav{border-bottom:1px solid var(--line);justify-content:flex-start;gap:24px;margin-bottom:20px}
+nav button{border:0;border-bottom:3px solid transparent;border-radius:0;padding:8px 2px;background:none;font-size:16px;color:var(--dim)}
+nav button[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}
+.box{background:var(--card);border:1px solid var(--line);border-radius:16px;margin:14px 0;padding:20px}
+#metrics,.forms,.pair,.stats{display:grid;gap:14px}
+#metrics{grid-template-columns:repeat(3,minmax(0,1fr));margin:14px 0}
+#metrics article{padding:16px 20px;background:var(--card);border:1px solid var(--line);border-radius:15px}
+#metrics article:first-child{background:var(--soft);border-color:transparent;color:var(--accent)}
+b{display:block;font-size:27px;line-height:1.4}
+.row{display:grid;grid-template-columns:1.35fr repeat(3,minmax(0,1fr));gap:12px;align-items:center;padding:14px 0;border-top:1px solid var(--line)}
+.row:last-child{padding-bottom:0}
+.row label span{color:var(--dim);font-size:13px}
+.row output{display:block;font-size:13px;color:var(--accent)}
+.row .invalid,[role=alert]{color:var(--error)}
+#totals{font-size:14px;display:block;color:var(--dim);margin:8px 0 18px}
+#totals.invalid{color:var(--error)}
+.forms,.pair{grid-template-columns:repeat(2,minmax(0,1fr))}
+.pair{margin-top:20px;padding-top:15px;border-top:1px solid var(--line)}
+.forms{margin-top:12px}
+.device{padding:17px;background:var(--card);border:1px solid var(--line);border-radius:14px}
+.device label{margin-top:10px}
+.tray{background:var(--soft);color:var(--accent);padding:14px 16px;border-radius:10px;margin:14px 0 0;font-size:15px}
+.warn{background:var(--warm);color:var(--issue)}
+#testName{margin-top:8px}
+#watchState{display:block;font-size:14px;color:var(--dim);margin-top:14px}
+#watchState.warn{color:var(--issue)}
+#steps{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0}
+#steps button{min-width:60px;font-size:13px;padding:6px}
+#steps button[aria-pressed=true]{border:2px solid var(--accent);color:var(--accent)}
+#steps .done{background:var(--soft)}
+#steps .warn{background:var(--warm);color:var(--issue)}
+footer{border-top:1px solid var(--line);margin-top:22px;padding-top:14px}
+#notice{color:var(--accent);font-size:14px}#error{font-size:14px}
+[hidden]{display:none!important}
+@media(max-width:630px){
+main{padding:18px 14px 28px}.box{padding:15px}header .actions{margin:3px 0}
+.row{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.row>div{display:flex;gap:8px;justify-content:space-between;align-items:center;grid-column:1/-1;flex-wrap:wrap}
+#metrics{gap:6px}#metrics article{padding:10px 6px}#metrics p,#metrics small{font-size:12px}#metrics b{font-size:20px}
+input{padding:7px}.forms,.pair{gap:9px}.device{padding:10px}select{padding:6px}
+}
+@media(max-width:410px){.forms,.pair{grid-template-columns:1fr}.device{padding:14px}.row label span{font-size:12px}}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <div class="brand">小管家　0.6.0</div>
+  <div class="flex"><h1>实机测试记录</h1>
+    <div class="actions">
+      <button id="openData">继续上次记录</button><input type="file" id="dataFile" accept=".json,application/json" hidden>
+      <button class="primary" id="saveData">导出记录</button>
+    </div>
+  </div>
+  <p>在电脑上对照手机和手表填写。记录只保留在本页，关闭前请导出。下次可以从文件继续。</p>
+  <div role="status" id="notice"></div><div role="alert" id="error"></div>
+</header>
+<noscript>请使用支持 JavaScript 的桌面浏览器打开这份离线记录表。</noscript>
+<nav aria-label="测试项目">
+  <button aria-pressed="true" id="moneyTab" aria-controls="money">微信付款</button>
+  <button aria-pressed="false" id="watchTab" aria-controls="watch">Apple Watch</button>
+</nav>
+<section id="money">
+  <div class="flex">
+    <h2>有多少笔付款被正确捕获？</h2>
+    <label>本次开启的来源<select id="source"></select></label>
+  </div>
+  <div id="metrics" role="status"></div>
+  <section class="box">
+    <h2>按实际付款分组</h2>
+    <p>对照同一时段的独立账单。只算成功付款，未付订单和退款另查。没通知的付款也计入。未测留空，实测没有就填 0。</p>
+    <output id="totals" aria-live="polite"></output>
+    <div id="payments"></div>
+  </section>
+  <section class="box">
+    <h3>怎么数这三列</h3>
+    <p>每笔消费只算一次。微信和银行都通知时，仍只算一笔。「有金额通知」指来源确实发出可读的系统付款通知。「正确候选」指小管家收到线索且方向与实付金额均正确，包括尚未入账的候选。</p>
+    <div class="pair" id="extras"></div>
+    <p style="margin-top:10px">如果两条线索来自同一笔交易，多出的一条算重复。金额错误单独核对。正确候选数不等于正式入账数。</p>
+  </section>
+</section>
+<section id="watch" hidden>
+  <div class="flex"><h2>配对手表和 iPhone</h2><small id="progress"></small></div>
+  <p>先在 iPhone 的「今日 → 手表提醒测试」创建草稿，确认后再等待触发。只用测试短句，分别观察手机和手表。</p>
+  <section class="box">
+    <label>选择场景<select id="testName"></select></label>
+    <div id="guide" class="tray"></div>
+    <div class="forms" id="observations"></div>
+    <div id="checks" class="pair"></div>
+    <output id="watchState" aria-live="polite"></output>
+    <div class="flex" style="margin-top:16px">
+      <button id="previous">上一项</button><button class="primary" id="next">下一项</button>
+    </div>
+  </section>
+  <section class="box">
+    <h3>测试进度</h3><p>✓ 表示已填完，! 表示出现隐私风险。实际表现需要逐项核对，填完不会被自动判为通过。</p>
+    <div id="steps"></div>
+  </section>
+</section>
+<footer><p>独立离线记录工具。不读取通知、账单或设备，不联网。导出内容只有笔数、选项和场景编号，不含金额、商家、时间和通知原文。</p></footer>
+</main>
+<script id="schema">
+'use strict';
+const sources=['未选择','仅微信','仅银行 App','微信和银行 App'];
+const groups=['绑卡 · 微信前台','绑卡 · 微信非前台','零钱 · 微信前台','零钱 · 微信非前台'];
+const basic=['未测','有','无','未看清'];
+const display=['未测','完整事项','通用提示','未显示','其他或不确定'];
+const sound=['未测','完整朗读','朗读有误','仅铃声','无声','未听清'];
+const devices=['手机','手表'];
+const tests=[
+  ['W01','锁屏通知','选「本地通知」。手机锁屏，表已佩戴、解锁并连接。记录手表卡片与触感，无需两端同时响。'],
+  ['W02','解锁通知','选「本地通知」。手机保持解锁并停在主屏。观察手机接收和手表分流情况。'],
+  ['W03','锁屏闹钟','选「系统闹钟」。锁屏并保持手表连接。触发后尝试在手表停止，再观察手机。',['能从手表停止','手机同步停止']],
+  ...['静音','专注'].flatMap((mode,i)=>['本地通知','系统闹钟'].map((ch,j)=>['W04'+('abcd'[2*i+j]),mode+' · '+ch,'仅打开'+mode+'模式，选择「'+ch+'」。记录两端表现。随后恢复原来的设置。'])),
+  ...['通知','闹钟'].map((ch,i)=>['W05'+('ab'[i]),ch+'朗读','选择「'+ch+'朗读」。为两条通道选不同的测试短句。分别确认两端是否念出了完整事项，只有提示音请选择「仅铃声」。']),
+  ...['通知','闹钟'].map((ch,i)=>['W06'+('ab'[i]),ch+'隐藏详情','选「'+ch+'朗读」，在草稿里开启「隐藏提醒中的事项详情」，检查朗读是否关闭。只允许通用提示。手机和手表都不应显示或念出原文。',['设置中朗读已关闭','任一设备泄露原文']]),
+  ['W07a','改期','保存提醒后改期。观察原时间和新时间。下方记录新时间的表现。',['原时间仍触发','新时间触发']],
+  ['W07b','暂停','保存后暂停提醒。观察原时间是否再次触发。',['原时间仍触发']],
+  ['W07c','删除','保存后删除提醒。观察原时间是否再次触发。',['原时间仍触发']],
+  ...['通知','闹钟'].map((ch,i)=>['W08'+('ab'[i]),ch+'权限','先拒绝'+ch+'权限，检查 App 是否仍提示安排成功。恢复后重新安排，记录恢复后的两端表现。',['拒绝时仍声称成功','恢复后重复触发']]),
+  ...['锁定','暂时断连'].map((mode,i)=>['W09'+('ab'[i]),'手表'+mode,'手表'+mode+'时安排一条本地通知。先记触发时的表现，再恢复连接并解锁。',['恢复后重复提醒']])
+];
+const fields=t=>[display,basic,sound,display,basic,sound,...(t[3]||[]).map(()=>['未测','是','否','不确定'])];
+const empty=()=>({format:1,source:0,pay:groups.map(()=>['','','']),extra:['',''],watch:tests.map(t=>[t[0],...fields(t).map(()=>0)])});
+function validCount(s){return typeof s==='string' && /^(?:[0-9]{1,5})?$/.test(s)}
+function parseRecord(raw){
+  const x=JSON.parse(raw);
+  const array=(a,n)=>Array.isArray(a) && a.length===n;
+  const index=(v,n)=>Number.isInteger(v) && v>=0 && v<n;
+  if(!x || x.format!==1 || Object.keys(x).sort().join()!=='extra,format,pay,source,watch' ||
+     !index(x.source,sources.length) || !array(x.pay,groups.length) ||
+     !x.pay.every(row=>array(row,3)&&row.every(validCount)) ||
+     !array(x.extra,2) || !x.extra.every(validCount) || !array(x.watch,tests.length) ||
+     !tests.every((t,i)=>array(x.watch[i],1+fields(t).length) && x.watch[i][0]===t[0] &&
+       fields(t).every((opts,k)=>index(x.watch[i][k+1],opts.length))))throw Error('invalid device worksheet');
+  return x;
+}
+function paymentResult(pay){
+  let counted=0, total=0, readable=0, correct=0;
+  const issues=pay.map(row=>{
+    if(row.every(x=>x===''))return '';
+    if(!row.every(validCount))return '请填 0 至 99999 的整数';
+    if(row.includes(''))return '还没填完';
+    const [all,signals,ok]=row.map(Number);
+    if(signals>all)return '通知笔数超过实付';
+    if(ok>signals)return '正确笔数超过通知';
+    counted++;total+=all;readable+=signals;correct+=ok;
+    return '';
+  });
+  return {counted,total,readable,correct,issues,ready:!issues.some(Boolean)};
+}
+function watchResult(row){
+  const hidden=row[0].startsWith('W06');
+  const issue=hidden && (row[7]===2 || row[8]===1 || row[1]===1 || row[4]===1 ||
+    [1,2].includes(row[3]) || [1,2].includes(row[6]));
+  return {issue,done:!row.slice(1).includes(0)};
+}
+function rateLabel(count,total){
+  if(!total)return '—';
+  const pct=Number((100*count/total).toFixed(1));
+  if(count>0&&pct===0)return '<0.1%';
+  if(count<total&&pct===100)return '>99.9%';
+  return pct+'%';
+}
+</script>
+<script>
+'use strict';
+const el=id=>document.getElementById(id);
+function add(parent,tag,text=''){
+  const node=document.createElement(tag);node.textContent=text;parent.append(node);return node;
+}
+let data=empty(),selected=0,dirty=false;
+function changed(){
+  dirty=true;el('notice').textContent='';el('error').textContent='';
+}
+function select(node,options,choice,change){
+  node.replaceChildren();
+  options.forEach((s,i)=>{const option=add(node,'option',s);option.value=i});
+  node.value=choice;
+  node.onchange=()=>change(Number(node.value));
+}
+function countInput(parent,caption,row,k){
+  const label=add(parent,'label');add(label,'span',caption);
+  const input=add(label,'input');input.value=row[k];input.inputMode='numeric';input.autocomplete='off';
+  input.setAttribute('aria-invalid',String(!validCount(input.value)));
+  input.oninput=()=>{
+    row[k]=input.value;changed();
+    input.setAttribute('aria-invalid',String(!validCount(input.value)));amounts();
+  };
+}
+function payments(){
+  select(el('source'),sources,data.source,i=>{data.source=i;changed()});
+  el('payments').replaceChildren();el('extras').replaceChildren();
+  groups.forEach((name,i)=>{
+    const box=add(el('payments'),'div');box.className='row';box.setAttribute('role','group');box.setAttribute('aria-label',name);
+    const title=add(box,'div');add(title,'h3',name);add(title,'output').id='money'+i;
+    ['实际付款','有金额通知','正确候选'].forEach((caption,j)=>countInput(box,caption,data.pay[i],j));
+  });
+  ['多出来的重复候选数（选填）','误收的非付款线索数（选填）'].forEach((s,i)=>countInput(el('extras'),s,data.extra,i));
+  amounts();
+}
+function amounts(){
+  const r=paymentResult(data.pay),ready=r.ready;
+  const metrics=el('metrics');metrics.replaceChildren();
+  for(const [name,a,b] of [['正确捕获率',r.correct,r.total],['通知覆盖率',r.readable,r.total],['通知识别率',r.correct,r.readable]]){
+    const item=add(metrics,'article');add(item,'p',name);add(item,'b',ready?rateLabel(a,b):'—');
+    add(item,'small',b&&ready?a+' / '+b+' 笔':ready?'无分母':'待补齐');
+  }
+  r.issues.forEach((issue,i)=>{
+    const output=el('money'+i),[all,,ok]=data.pay[i];
+    output.className=issue?'invalid':'';
+    output.textContent=issue||(all===''?'未测':Number(all)?'捕获 '+ratioForRow(ok,all):'无付款');
+  });
+  function ratioForRow(a,b){return Number(a)+' / '+Number(b)}
+  const totals=el('totals');
+  totals.className=!ready||!data.extra.every(validCount)?'invalid':'';
+  totals.textContent=!data.extra.every(validCount)?'额外线索请填 0 至 99999 的整数。':!ready?'请先补齐或修正下方分组。':
+    !r.counted?'空白的分组不参与汇总。': '已填 '+r.counted+' / 4 组。没有可读通知 '+(r.total-r.readable)+' 笔，有通知但未正确捕获 '+(r.readable-r.correct)+' 笔。';
+}
+function watch(){
+  const t=tests[selected],row=data.watch[selected];
+  select(el('testName'),tests.map(t=>t[0]+'　'+t[1]),selected,choose);
+  el('guide').textContent=t[2];el('observations').replaceChildren();el('checks').replaceChildren();
+  const field=(parent,name,k)=>{
+    const label=add(parent,'label',name);
+    select(add(label,'select'),fields(t)[k],row[k+1],i=>{row[k+1]=i;changed();progress()});
+  };
+  devices.forEach((name,i)=>{
+    const panel=add(el('observations'),'section');panel.className='device';add(panel,'h3',name);
+    ['显示','触感','声音'].forEach((s,j)=>field(panel,name+s,i*3+j));
+  });
+  (t[3]||[]).forEach((s,i)=>field(el('checks'),s,i+6));
+  el('checks').hidden=!t[3];
+  el('previous').disabled=!selected;el('next').disabled=selected===tests.length-1;
+  progress();
+}
+function progress(){
+  const all=data.watch.map(watchResult);
+  const alerts=all.filter(x=>x.issue).length;
+  el('progress').textContent='已填 '+all.filter(x=>x.done).length+' / '+all.length+' 项'+(alerts?'　隐私风险 '+alerts+' 项':'');
+  const note=el('watchState');note.className=all[selected].issue?'tray warn':'';
+  note.textContent=all[selected].issue?'发现可能泄露事项详情。请关闭朗读，检查隐藏设置，复测前先使用不含隐私的测试短句。':
+    all[selected].done?'记录已填完。请对照场景说明核对实际表现。':'没有看到提醒，也请分别选择「未显示」「无」「无声」。';
+  el('steps').replaceChildren();
+  all.forEach((v,i)=>{
+    const btn=add(el('steps'),'button',tests[i][0]+(v.issue?' !':v.done?' ✓':''));
+    btn.className=v.issue?'warn':v.done?'done':'';
+    btn.setAttribute('aria-pressed',String(i===selected));btn.onclick=()=>choose(i);
+  });
+}
+function choose(i){selected=i;watch()}
+for(const tab of ['money','watch'])el(tab+'Tab').onclick=()=>{
+  for(const name of ['money','watch']){
+    el(name).hidden=name!==tab;el(name+'Tab').setAttribute('aria-pressed',String(name===tab));
+  }
+};
+el('next').onclick=()=>choose(selected+1);
+el('previous').onclick=()=>choose(selected-1);
+el('saveData').onclick=()=>{
+  el('error').textContent='';el('notice').textContent='';
+  try{
+    const raw=JSON.stringify(data,null,2);parseRecord(raw);
+    const a=add(document.body,'a');
+    a.href=URL.createObjectURL(new Blob([raw],{type:'application/json'}));
+    a.download='小管家-实机观察.json';a.click();a.remove();
+    setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+    dirty=false;el('notice').textContent='已请求下载。关闭前请确认文件已保存。';
+  }catch{el('error').textContent='无法导出。请检查笔数，只填 0 至 99999 的整数或留空。'}
+};
+el('openData').onclick=()=>el('dataFile').click();
+el('dataFile').onchange=async event=>{
+  const file=event.target.files[0];event.target.value='';if(!file)return;
+  el('error').textContent='';el('notice').textContent='';
+  try{
+    if(file.size>16384)throw Error('oversize');
+    const next=parseRecord(await file.text());
+    if(dirty&&!confirm('本页有未导出的改动。要用导入的记录替换吗？'))return;
+    data=next;dirty=false;payments();choose(0);el('notice').textContent='已载入记录。';
+  }catch{el('error').textContent='没有导入。请选择本页导出的有效 JSON 文件，原记录保留。'}
+};
+window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=true}});
+payments();watch();
+</script>
+</body>
+</html>
