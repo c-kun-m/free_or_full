@@ -20,6 +20,8 @@ jobs:
         run: brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
       - name: Build and test native iOS client
         run: bash scripts/check-ios.sh
+      - name: Exercise payment delivery and review with synthetic inputs
+        run: python3 scripts/check-ios-loopback.py --payment-flow --payment-result apps/ios/build/payment.xcresult
       - uses: actions/setup-go@v5
         with:
           go-version-file: backend/go.mod

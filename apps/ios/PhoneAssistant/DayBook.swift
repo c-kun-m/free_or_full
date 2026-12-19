@@ -78,6 +78,9 @@ final class BookConnection {
         CREATE TABLE IF NOT EXISTS payment_sources(
             source TEXT PRIMARY KEY,enabled INTEGER NOT NULL,received INTEGER NOT NULL DEFAULT 0,
             accepted INTEGER NOT NULL DEFAULT 0,replayed INTEGER NOT NULL DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS payment_skips(
+            source TEXT PRIMARY KEY,missing INTEGER NOT NULL DEFAULT 0,
+            ambiguous INTEGER NOT NULL DEFAULT 0,over_limit INTEGER NOT NULL DEFAULT 0);
         CREATE TABLE IF NOT EXISTS payment_inbox(
             id TEXT PRIMARY KEY,source TEXT NOT NULL,flow TEXT NOT NULL,amount INTEGER NOT NULL CHECK(amount>0),
             wechat INTEGER NOT NULL,stamp INTEGER NOT NULL,received INTEGER NOT NULL,has_notice INTEGER NOT NULL,
@@ -174,16 +177,14 @@ actor DayBook {
 
     // Zero means a new entry. A lost response can repeat exactly the same
     // operation, but an old editor cannot overwrite or resurrect a record.
-    @discardableResult func save<T: DayEntry>(_ entries: [T], accepting paymentID: UUID? = nil) throws -> [T] {
+    @discardableResult func save<T: DayEntry>(_ entries: [T], accepting review: PaymentReview? = nil) throws -> [T] {
         guard (1...500).contains(entries.count), entries.allSatisfy({ $0.valid && (0..<Int.max).contains($0.revision) })
             else { throw BookError.invalid }
         guard Set(entries.map(\.id)).count == entries.count else { throw BookError.duplicate }
         return try transaction { conn in
-            if let paymentID {
-                guard entries.count == 1, let expense = entries.first as? Expense,
-                      expense.id == paymentID, expense.source == "import", expense.revision == 0
-                else { throw BookError.invalid }
-                try closePayment(conn, id: paymentID, debitOnly: true)
+            if let review {
+                guard let expenses = entries as? [Expense] else { throw BookError.invalid }
+                try acceptPayments(conn, expenses: expenses, review: review)
             }
             let copying = T.tableKey == Expense.tableKey ? try hasMirror(conn) : false
             var saved: [T] = []

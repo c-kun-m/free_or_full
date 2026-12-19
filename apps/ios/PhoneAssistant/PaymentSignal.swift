@@ -40,13 +40,17 @@ enum PaymentParse: Equatable, Sendable {
 
 enum PaymentFilter {
     // Narrow, affirmative templates. Never scan for "the largest number".
-    private static let debit = #"实付(?:金额)?|实际支付|已成功支付|已付款|已支付|支付成功|付款成功|扣款成功|成功扣款|已扣款|消费(?:支出|金额)?|支出|扣款"#
+    private static let debit = #"实付款?(?:金额)?|实际(?:支付|付款)|已成功支付|已付款|已支付|支付成功|付款成功|扣款成功|成功扣款|已扣款|消费(?:支出|金额)?|支出|扣款(?:金额)?"#
     private static let refund = #"退款成功|已退款|退款到账|退款已到账|成功退款"#
-    private static let amount = #"(?:(?:人民币|CNY|¥)\s*([0-9]{1,8}(?:\.[0-9]{1,2})?)\s*元?|([0-9]{1,8}(?:\.[0-9]{1,2})?)\s*元)(?![0-9.]|,[0-9]|万|亿|整点|起|折|券)"#
+    // Commit to the unit when present. Otherwise a negative suffix check on
+    // "¥10元起" can backtrack to "¥10" and accept the price of a promotion.
+    private static let amount = #"(?>(?:(?:人民币|CNY)\s*¥?|¥)\s*([0-9]{1,8}(?:\.[0-9]{1,2})?)\s*元?|([0-9]{1,8}(?:\.[0-9]{1,2})?)\s*元)(?!\s*(?:[0-9A-Z.%]|,[0-9]|万|亿|整点|起|折|券|减|立减|以上|以下|可享|返|送))"#
     private static let pattern = try! NSRegularExpression(
         pattern: "(\(debit)|\(refund))" + #"\s*[:为]?\s*"# + amount)
     private static let forbidden = [
-        "验证码", "校验码", "动态码", "动态口令", "一次性密码", "安全码", "请勿泄露", "OTP", "PASSWORD",
+        "验证码", "校验码", "动态码", "动态口令", "密码", "安全码", "请勿泄露", "OTP", "PASSWORD",
+        "累计消费", "共消费", "本月消费", "本周消费", "总支出", "支付汇总", "消费统计", "消费汇总",
+        "未成功", "是否已", "拟扣款", "撤回", "即刻消费", "下次消费",
         "VERIFICATION", "HTTP:", "HTTPS:", "WWW.", "链接", "点击领取", "立减金", "返现", "满减", "领券",
         "支付满", "消费满", "优惠活动", "抽奖", "积分兑换", "最高可", "未支付", "未付款", "待支付", "待付款",
         "待扣款", "未扣款", "付款中", "处理中", "预计", "即将", "将于", "失败", "取消", "撤销", "冲正",

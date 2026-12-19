@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 IOS = ROOT / 'apps' / 'ios'
@@ -71,11 +72,41 @@ def companion(binary, temp, *, library=False):
                 server.wait()
 
 
+def payment_flow(temp, device, result):
+    # Disposable bundle ID and separate entry point. No fixture files or
+    # preloaded payments are copied into a production build or a user's app.
+    probe = 'com.phoneassistant.paymentprobe.t' + uuid.uuid4().hex
+    spec = temp / 'project.yml'
+    config = spec.read_text(encoding='utf-8')
+    if config.count('com.phoneassistant.mobile') != 1:
+        raise ValueError('Unexpected simulator bundle configuration')
+    spec.write_text(config.replace('com.phoneassistant.mobile', probe), encoding='utf-8')
+    fixtures = IOS / 'PhoneAssistantIntegrationTests'
+    shutil.copy2(fixtures / 'PaymentProbeApp.swift', temp / 'PhoneAssistant' / 'PhoneAssistantApp.swift')
+    shutil.copy2(fixtures / 'PaymentFlowUITests.swift', temp / 'PhoneAssistantUITests')
+    subprocess.run(['xcodegen', 'generate'], cwd=temp, check=True)
+    args = ['xcodebuild', 'test', '-project', 'PhoneAssistant.xcodeproj', '-scheme', 'PhoneAssistant',
+            '-destination', f'platform=iOS Simulator,id={device}', '-derivedDataPath', str(temp/'build'),
+            '-parallel-testing-enabled', 'NO', '-only-testing:PhoneAssistantUITests/PaymentFlowUITests',
+            'CODE_SIGNING_ALLOWED=NO']
+    if result:
+        args.extend(['-resultBundlePath', str(result.resolve())])
+    try:
+        subprocess.run(args, cwd=temp, check=True, timeout=480)
+    finally:
+        subprocess.run(['xcrun', 'simctl', 'uninstall', device, probe], check=False)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--binary', type=Path, default=ROOT / '.local' / 'assistant')
     parser.add_argument('--device', help='iPhone simulator UDID')
+    parser.add_argument('--payment-flow', action='store_true', help='Run the isolated payment UI test without Go')
+    parser.add_argument('--payment-result', type=Path, help='Save the payment test in a new .xcresult bundle')
     args = parser.parse_args()
+    if args.payment_result and (not args.payment_flow or args.payment_result.exists()
+                                or args.payment_result.suffix != '.xcresult'):
+        parser.error('Select an unused .xcresult path with --payment-flow')
     device = args.device or first_iphone()
     if not re.fullmatch(r'[A-Fa-f0-9-]{36}', device):
         parser.error('Invalid simulator UDID')
@@ -89,6 +120,9 @@ def main():
         catalog = Path('PhoneAssistant') / 'Assets.xcassets'
         shutil.copytree(IOS / catalog, temp / catalog)
         shutil.copy2(IOS / 'project.yml', temp)
+        if args.payment_flow:
+            payment_flow(temp, device, args.payment_result)
+            return
         tests = temp / 'PhoneAssistantTests'
         shutil.copy2(IOS / 'PhoneAssistantIntegrationTests' / 'CompanionLoopbackTests.swift', tests)
         binary = args.binary.resolve(strict=True)

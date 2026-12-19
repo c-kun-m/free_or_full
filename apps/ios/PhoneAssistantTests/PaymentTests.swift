@@ -48,6 +48,23 @@ final class PaymentTests: XCTestCase {
                        PaymentFilter.parse(paid))
     }
 
+    func testAvoidPartialNumbersAndPromotionalOffers() {
+        for body in ["已支付 ¥1e3", "消费 ¥2 000元", "消费 ¥10 元起", "扣款￥2元券", "消费 ¥3 元减1元",
+                     "消费￥4.5%", "消费 ¥25 元以上", "累计消费25元", "消费50元可享", "总支出10元",
+                     "本月消费100元", "昨日共消费50元", "请确认是否已支付 4 元", "未成功扣款 12 元",
+                     "请勿向别人提供动态密码，已支付 19 元", "交易密码 123456，已支付 19 元",
+                     "拟扣款 10 元", "即刻消费 20 元立减 5 元", "撤回扣款 25 元"] {
+            if case .candidate = PaymentFilter.parse(.init(source: .bank, body: body)) {
+                XCTFail("Matched incomplete or misleading amount \(body)")
+            }
+        }
+        for body in ["微信支付，实际付款人民币￥12.34元", "微信支付，实付款 12.34 元", "微信支付，扣款金额人民币12.34元",
+                     "微信支付，消费人民币 12.34 元，余额 45 元", "微信支付，实付金额为 12.34 元"] {
+            XCTAssertEqual(PaymentFilter.parse(.init(source: .bank, body: body)),
+                           .candidate(.init(direction: .debit, fen: 1234, isWeChat: true)), body)
+        }
+    }
+
     func testIntentOptInProtectedStorageAndReopen() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -86,6 +103,46 @@ final class PaymentTests: XCTestCase {
         let wiped = try await book.paymentInbox()
         XCTAssertTrue(wiped.items.isEmpty && wiped.stats.isEmpty)
         await book.close()
+    }
+
+    func testSkippedSignalCountsAndStorageFailure() async throws {
+        let book = DayBook(url: nil)
+        try await book.setPaymentSource(.bank, enabled: true)
+        for body in ["消费通知", "消费 1 元，扣款 2 元", "OTP", "消费通知", "已支付 25 元"] {
+            _ = try await book.receivePayment(.init(source: .bank, body: body))
+        }
+        let inbox = try await book.paymentInbox()
+        XCTAssertEqual(inbox.stats[.bank], PaymentStats(enabled: true, received: 5, accepted: 1, missing: 2, ambiguous: 1))
+        XCTAssertEqual(inbox.stats[.bank]?.ignored, 1)
+        try await book.clearPayments()
+        try await book.setPaymentSource(.bank, enabled: true)
+        let empty = try await book.paymentInbox()
+        XCTAssertEqual(empty.stats[.bank], PaymentStats(enabled: true))
+
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try Data([1]).write(to: folder)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let broken = DayBook(url: folder.appending(path: "cannot-write.sqlite"))
+        let intent = ReceivePaymentIntent()
+        intent.source = .bank
+        intent.body = bank.body
+        let result = await intent.receive(book: broken, available: true)
+        XCTAssertEqual(result, .unavailable)
+    }
+
+    func testClosedDeliveryIsDeduplicatedForThirtyDays() async throws {
+        let book = DayBook(url: nil)
+        try await book.setPaymentSource(.wechat, enabled: true)
+        var input = paid
+        input.deliveryID = UUID().uuidString
+        _ = try await book.receivePayment(input)
+        let snapshot = try await book.paymentInbox()
+        try await book.dismissPayment(XCTUnwrap(snapshot.items.first?.id))
+        let now = Date()
+        let before = try await book.receivePayment(input, now: now.addingTimeInterval(29 * 86400))
+        let after = try await book.receivePayment(input, now: now.addingTimeInterval(31 * 86400))
+        XCTAssertEqual(before, .replay)
+        XCTAssertEqual(after, .accepted)
     }
 
     func testReplaysAreScopedAndSameAmountIsOnlyAHint() async throws {
@@ -164,7 +221,7 @@ final class PaymentTests: XCTestCase {
         let credit = try XCTUnwrap(pending.items.first)
         edited.id = credit.id
         do {
-            try await book.save([edited], accepting: credit.id)
+            try await book.save([edited], accepting: PaymentReview(ids: [credit.id]))
             XCTFail("refund became a debit")
         } catch { XCTAssertEqual(error as? BookError, .changed) }
         let remaining = try await book.paymentCount()
@@ -184,7 +241,7 @@ final class PaymentTests: XCTestCase {
         XCTAssertTrue(duplicate.items[0].possibleDuplicate)
         try await book.remove(saved[0])
         do {
-            try await book.save([item], accepting: item.id)
+            try await book.save([item], accepting: PaymentReview(ids: [item.id]))
             XCTFail("should roll back")
         } catch { XCTAssertEqual(error as? BookError, .changed) }
         let count = try await book.paymentCount()
@@ -210,8 +267,59 @@ final class PaymentTests: XCTestCase {
         let extra = try await book.receivePayment(paid)
         XCTAssertEqual(extra, .full)
         let snapshot = try await book.paymentInbox()
+        XCTAssertEqual(snapshot.stats[.wechat]?.overLimit, 1)
         XCTAssertEqual(snapshot.items.count, DayBook.paymentLimit)
         XCTAssertTrue(snapshot.items.allSatisfy { !$0.hasNotificationDate })
         print("PAYMENT_IN_MEMORY_MS n=\(times.count) p50=\(times.sorted()[149]) p95=\(times.sorted()[284])")
+    }
+
+    func testBatchExcludesRefundsAndDuplicatesAndPreservesSkippedRows() async throws {
+        let book = DayBook(url: nil)
+        try await book.setPaymentSource(.wechat, enabled: true)
+        try await book.enableMirror(binding: "test-device")
+        for n in 1...11 {
+            var input = paid
+            input.body = "实付 \(n).00 元"
+            _ = try await book.receivePayment(input)
+        }
+        for item in [refund, paid, paid] { _ = try await book.receivePayment(item) }
+        let snapshot = try await book.paymentInbox()
+        let batch = try XCTUnwrap(snapshot.batchDraft)
+        XCTAssertEqual(batch.entries.count, 10)
+        XCTAssertFalse(batch.entries.contains { $0.fen == 2500 })
+        let skipped = try XCTUnwrap(batch.entries.first)
+        try await DayModel(book: book).save(Array(batch.entries.dropFirst()), from: batch)
+        let after = try await book.paymentInbox()
+        XCTAssertEqual(after.items.count, 5)
+        XCTAssertTrue(after.items.contains { $0.id == skipped.id })
+        XCTAssertEqual(after.items.filter { $0.match.direction == .refund }.count, 1)
+        XCTAssertEqual(after.items.filter(\.possibleDuplicate).count, 2)
+        let status = try await book.mirrorStatus()
+        XCTAssertEqual(status.pending, 9)
+    }
+
+    func testBatchBecomesStaleOnSecondSourceAndRollsBackEarlierRows() async throws {
+        let book = DayBook(url: nil)
+        try await book.setPaymentSource(.wechat, enabled: true)
+        try await book.setPaymentSource(.bank, enabled: true)
+        let now = Date()
+        _ = try await book.receivePayment(paid, now: now)
+        _ = try await book.receivePayment(bank, now: now.addingTimeInterval(1))
+        let before = try await book.paymentInbox()
+        let review = try XCTUnwrap(before.batchDraft)
+        _ = try await book.receivePayment(.init(source: .bank, body: "消费人民币 25 元"), now: now)
+        do {
+            try await DayModel(book: book).save(review.entries, from: review)
+            XCTFail("Unseen duplicate warning was bypassed")
+        } catch { XCTAssertEqual(error as? BookError, .changed) }
+        let saved = try await book.list(Expense.self)
+        XCTAssertTrue(saved.isEmpty)
+        let after = try await book.paymentInbox()
+        XCTAssertEqual(after.items.count, 3)
+        XCTAssertNil(after.batchDraft)
+        let single = try XCTUnwrap(after.items.first(where: { $0.source == .wechat })?.draft)
+        try await DayModel(book: book).save(single.entries, from: single)
+        let rows = try await book.list(Expense.self)
+        XCTAssertEqual(rows.count, 1)
     }
 }

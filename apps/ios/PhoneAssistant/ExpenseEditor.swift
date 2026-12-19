@@ -49,7 +49,7 @@ struct ExpenseEditor: View {
                         LabeledContent("原金额", value: Yuan.display(prior.fen))
                     }
                     if let warning = draft.receiptNotice {
-                        Label(warning, systemImage: draft.paymentID == nil ? "doc.text.viewfinder" : "tray")
+                        Label(warning, systemImage: draft.paymentReview == nil ? "doc.text.viewfinder" : "tray")
                             .font(.subheadline).foregroundStyle(.orange)
                             .accessibilityIdentifier("receiptNotice")
                     }
@@ -61,11 +61,13 @@ struct ExpenseEditor: View {
                     Section {
                         ExpenseFields(item: $item)
                         if items.count > 1 {
-                            Button("移除此笔", role: .destructive) { items.removeAll { $0.id == item.id } }
+                            Button(draft.paymentReview == nil ? "移除此笔" : "本次先跳过") {
+                                items.removeAll { $0.id == item.id }
+                            }
                         }
                     }
                 }
-                if !draft.editing && draft.paymentID == nil && items.count < 10 {
+                if !draft.editing && draft.paymentReview == nil && items.count < 10 {
                     Button("再记一笔", systemImage: "plus.circle") { items.append(EditableExpense(Expense())) }
                 } else if draft.editing {
                     if !history.isEmpty {

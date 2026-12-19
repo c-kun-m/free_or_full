@@ -17,6 +17,15 @@ struct PaymentStats: Sendable, Equatable {
     var received = 0
     var accepted = 0
     var replayed = 0
+    var missing = 0
+    var ambiguous = 0
+    var overLimit = 0
+    var ignored: Int { max(0, received - accepted - replayed - missing - ambiguous - overLimit) }
+}
+
+struct PaymentReview: Sendable {
+    let ids: Set<UUID>
+    var duplicateWarningShown = false
 }
 
 struct PaymentItem: Sendable, Identifiable, Equatable {
@@ -32,19 +41,32 @@ struct PaymentItem: Sendable, Identifiable, Equatable {
         source == .bank && match.isWeChat ? "银行 App · 微信渠道" : source.label
     }
 
-    var draft: ExpenseDraft? {
+    var expense: Expense? {
         guard match.direction == .debit else { return nil }
-        let item = Expense(id: id, date: date, title: match.isWeChat ? "微信消费" : "银行卡消费",
-                           fen: match.fen, source: "import")
+        return Expense(id: id, date: date, title: match.isWeChat ? "微信消费" : "银行卡消费",
+                       fen: match.fen, source: "import")
+    }
+
+    var draft: ExpenseDraft? {
+        guard let item = expense else { return nil }
         let warning = (possibleDuplicate ? "附近有同金额支出或线索，可能重复。" : "") +
             "来自\(origin)线索，来源未经验证。\(hasNotificationDate ? "通知" : "接收")时间可能与付款时间不同。"
-        return ExpenseDraft(entries: [item], receiptNotice: warning, paymentID: id)
+        return ExpenseDraft(entries: [item], receiptNotice: warning,
+                            paymentReview: PaymentReview(ids: [id], duplicateWarningShown: possibleDuplicate))
     }
 }
 
 struct PaymentInbox: Sendable {
     var stats: [PaymentSource: PaymentStats] = [:]
     var items: [PaymentItem] = []
+
+    var batchDraft: ExpenseDraft? {
+        let entries = Array(items.lazy.filter { !$0.possibleDuplicate }.compactMap(\.expense).prefix(10))
+        guard entries.count > 1 else { return nil }
+        return ExpenseDraft(entries: entries,
+            receiptNotice: "这些线索未经验证，时间可能与付款时间不同。请逐项核对。跳过的线索仍留在收件箱，退款和疑似重复项已排除。",
+            paymentReview: PaymentReview(ids: Set(entries.map(\.id))))
+    }
 }
 
 extension DayBook {
@@ -60,6 +82,7 @@ extension DayBook {
     func clearPayments() throws {
         try transaction { conn in
             try conn.write("DELETE FROM payment_sources")
+            try conn.write("DELETE FROM payment_skips")
             try conn.write("DELETE FROM payment_inbox")
             try conn.write("DELETE FROM payment_used")
         }
@@ -79,11 +102,20 @@ extension DayBook {
             let received = try stamp(now)
             try conn.write("UPDATE payment_sources SET received=received+1 WHERE source=?", [source])
             try conn.write("DELETE FROM payment_used WHERE closed<?", [.number(received - 30 * 86_400_000)])
+            func skip(_ reason: PaymentReceipt) throws -> PaymentReceipt {
+                try conn.write("""
+                    INSERT INTO payment_skips(source,missing,ambiguous,over_limit) VALUES(?,?,?,?)
+                    ON CONFLICT(source) DO UPDATE SET missing=missing+excluded.missing,
+                        ambiguous=ambiguous+excluded.ambiguous,over_limit=over_limit+excluded.over_limit
+                    """, [source, .number(reason == .missingAmount ? 1 : 0),
+                          .number(reason == .ambiguous ? 1 : 0), .number(reason == .full ? 1 : 0)])
+                return reason
+            }
             let match: PaymentMatch
             switch PaymentFilter.parse(input) {
             case .ignored: return .ignored
-            case .ambiguous: return .ambiguous
-            case .missingAmount: return .missingAmount
+            case .ambiguous: return try skip(.ambiguous)
+            case .missingAmount: return try skip(.missingAmount)
             case .candidate(let parsed): match = parsed
             }
             let key = input.deliveryKey ?? ""
@@ -97,7 +129,7 @@ extension DayBook {
                     return .replay
                 }
             }
-            guard try paymentCount() < Self.paymentLimit else { return .full }
+            guard try paymentCount() < Self.paymentLimit else { return try skip(.full) }
             // A notification timestamp is useful for reconciliation, never a
             // claim about the transaction time. Ignore obviously broken dates.
             let notice = input.notifiedAt.flatMap {
@@ -118,14 +150,18 @@ extension DayBook {
         let conn = try connection()
         var inbox = PaymentInbox()
         for (source, stats) in try conn.read("""
-            SELECT source,enabled,received,accepted,replayed FROM payment_sources
+            SELECT source,enabled,received,accepted,replayed,missing,ambiguous,over_limit
+            FROM payment_sources LEFT JOIN payment_skips USING(source)
             """, [], row: { row -> (PaymentSource, PaymentStats) in
                 guard let source = PaymentSource(rawValue: String(cString: sqlite3_column_text(row, 0)))
                 else { throw BookError.corrupt }
                 return (source, PaymentStats(enabled: sqlite3_column_int(row, 1) == 1,
                                             received: Int(sqlite3_column_int64(row, 2)),
                                             accepted: Int(sqlite3_column_int64(row, 3)),
-                                            replayed: Int(sqlite3_column_int64(row, 4))))
+                                            replayed: Int(sqlite3_column_int64(row, 4)),
+                                            missing: Int(sqlite3_column_int64(row, 5)),
+                                            ambiguous: Int(sqlite3_column_int64(row, 6)),
+                                            overLimit: Int(sqlite3_column_int64(row, 7))))
             }) {
             inbox.stats[source] = stats
         }
@@ -154,6 +190,21 @@ extension DayBook {
 
     func dismissPayment(_ id: UUID) throws {
         try transaction { try closePayment($0, id: id, debitOnly: false) }
+    }
+
+    // Recheck the open sheet inside the write transaction. A second notice
+    // or a manual entry may have arrived since the user started reviewing.
+    func acceptPayments(_ conn: BookConnection, expenses: [Expense], review: PaymentReview) throws {
+        guard (1...10).contains(review.ids.count),
+              expenses.allSatisfy({ review.ids.contains($0.id) && $0.source == "import" && $0.revision == 0 }),
+              !review.duplicateWarningShown || review.ids.count == 1 else { throw BookError.invalid }
+        let snapshot = try paymentInbox()
+        for item in expenses {
+            guard let original = snapshot.items.first(where: { $0.id == item.id }),
+                  original.match.direction == .debit,
+                  !original.possibleDuplicate || review.duplicateWarningShown else { throw BookError.changed }
+            try closePayment(conn, id: item.id, debitOnly: true)
+        }
     }
 
     // Must run inside the same transaction as any ledger and outbox writes.

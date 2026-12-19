@@ -50,6 +50,13 @@ private struct PaymentInboxView: View {
                     Label("暂无待核对线索", systemImage: "tray").foregroundStyle(.secondary)
                         .accessibilityIdentifier("paymentEmpty")
                 }
+                if let batch = inbox.batchDraft {
+                    Button("集中核对 \(batch.entries.count) 笔支出", systemImage: "checklist") {
+                        day.sheet = batch
+                    }
+                    .accessibilityIdentifier("reviewPaymentBatch")
+                    .disabled(busy)
+                }
                 ForEach(inbox.items) { item in row(item) }
             } header: {
                 Text("待核对 · \(inbox.items.count)")
@@ -70,6 +77,16 @@ private struct PaymentInboxView: View {
                     }
                     .accessibilityIdentifier("paymentSource-" + source.rawValue)
                     .disabled(busy || error != nil)
+                    if stats.received > stats.accepted + stats.replayed {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("\(source.label) · 未生成线索")
+                            Text("未匹配 \(stats.ignored) 次 · 缺少金额 \(stats.missing) 次 · 有歧义 \(stats.ambiguous) 次")
+                            if stats.overLimit > 0 {
+                                Text("有 \(stats.overLimit) 次因收件箱已满而未保存，请对照账单核对。")
+                                    .foregroundStyle(.orange)
+                            }
+                        }.font(.caption).foregroundStyle(.secondary)
+                    }
                 }
                 NavigationLink("如何设置通知自动化") { PaymentSetupView() }
                     .accessibilityIdentifier("paymentSetup")
@@ -114,7 +131,8 @@ private struct PaymentInboxView: View {
                 Spacer()
                 Text(Yuan.display(item.match.fen)).font(.headline).monospacedDigit()
             }
-            Text("\(item.origin) · \(item.hasNotificationDate ? "通知" : "接收")于 \(item.date.formatted(date: .abbreviated, time: .shortened))")
+            let date = item.date.formatted(.dateTime.year().month().day().hour().minute().locale(Locale(identifier: "zh_CN")))
+            Text("\(item.origin) · \(item.hasNotificationDate ? "通知" : "接收")于 \(date)")
                 .font(.caption).foregroundStyle(.secondary)
             if item.possibleDuplicate {
                 Label("两分钟内另有同金额记录，请核对是否重复", systemImage: "exclamationmark.triangle")
