@@ -17,6 +17,9 @@ func BenchmarkArchiveQuestions(b *testing.B) {
 		name, query string
 		pool        bool
 	}{
+		{"RecallOneID", "记录 7315", false},
+		{"RecallPairIDs", "燕麦咖啡 2906 8034", false},
+		{"RecallIDAndRare", "记录 7315 西湖龙井", false},
 		{"RecallMixed", "记录 西湖龙井", false},
 		{"RecallLongMixed", "我喜欢的早餐里有西湖龙井吗？" + instruction, false},
 		{"RecallLongCommon", "我早餐喜欢燕麦咖啡吗？" + instruction, false},
