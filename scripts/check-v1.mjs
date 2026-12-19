@@ -13,6 +13,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import WebSocket from 'ws';
 import selfsigned from 'selfsigned';
 import { createApp } from '../dist/apps/companion/src/server.js';
+import { pairedBenchmark } from './bench-v1.mjs';
 
 const cases = JSON.parse(await readFile(new URL('../packages/contracts/v1/cases.json', import.meta.url)));
 const exe = resolve(process.env.PA_DEMO_EXE ?? (process.platform === 'win32' ? '.local/assistant.exe' : '.local/assistant'));
@@ -254,6 +255,14 @@ async function checkBackground(request){
 
 // Isolate the native service for alternating old/new binary measurements.
 // Run each comparison on an otherwise idle host, using PA_DEMO_EXE.
+if (process.argv.includes('--bench-paired')) {
+  const flags=process.argv.slice(2);
+  assert.ok(flags.length===2 && flags[0]==='--bench-paired' && flags[1] && !flags[1].startsWith('-'),
+    'Use --bench-paired <new-output-folder> alone');
+  for (const start of [legacy,native]) await withHost(start,verify);
+  await pairedBenchmark(resolve(flags[1]), host=>withHost(host==='legacy'?legacy:native,sample));
+  process.exit(0);
+}
 const nativeBenchOnly=process.argv.includes('--bench-native');
 for (const start of nativeBenchOnly ? [native] : [legacy,native]){
   await withHost(start,verify);

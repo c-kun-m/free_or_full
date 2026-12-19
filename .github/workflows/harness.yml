@@ -5,6 +5,8 @@ on:
       - 'backend/**'
       - 'packages/contracts/**'
       - 'scripts/check-v1.mjs'
+      - 'scripts/bench-v1.mjs'
+      - 'scripts/test-bench-v1.mjs'
       - 'scripts/eval_agent.py'
       - 'scripts/eval_overlap.py'
       - 'scripts/eval_semantic.py'
@@ -67,4 +69,5 @@ jobs:
       - name: Exercise both HTTPS and WSS implementations
         run: |
           pnpm build
+          node --test scripts/test-bench-v1.mjs
           node scripts/check-v1.mjs --local-fixture
