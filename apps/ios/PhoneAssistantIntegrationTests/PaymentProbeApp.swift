@@ -29,9 +29,26 @@ struct PaymentProbeApp: App {
             guard before.items.isEmpty, before.stats.isEmpty else { throw BookError.changed }
             for source in PaymentSource.allCases { try await db.setPaymentSource(source, enabled: true) }
             let key = UUID().uuidString
+            let preview = ReceivePaymentIntent()
+            preview.source = .wechat
+            preview.notificationTitle = "微信支付"
+            preview.body = "已付款 99.00 元"
+            preview.deliveryID = key
+            preview.checkOnly = true
+            _ = try await preview.perform()
+            let checked = try await db.paymentInbox()
+            guard checked.items.isEmpty, checked.stats[.wechat] == PaymentStats(enabled: true)
+            else { throw BookError.invalid }
+            let unmapped = ReceivePaymentIntent()
+            unmapped.source = .wechat
+            unmapped.notificationTitle = "微信支付"
+            _ = try await unmapped.perform()
+            unmapped.notificationTitle = "未选择支付标题"
+            unmapped.body = "已付款 66.00 元"
+            _ = try await unmapped.perform()
             let samples: [(PaymentSource, String, String?)] = [
                 (.wechat, "实付 25.00 元", key), (.wechat, "实付 25.00 元", key),
-                (.bank, "消费人民币 12.50 元，交易渠道微信，余额 306.00 元", nil),
+                (.bank, "支付成功，交易金额：人民币 12.50 元，交易渠道微信，余额 306.00 元", nil),
                 (.bank, "扣款 6.00 元", nil), (.wechat, "支付成功 6.00 元", nil),
                 (.wechat, "退款成功 5.00 元", nil), (.wechat, "待付款 33 元", nil),
                 (.bank, "验证码用于支付，扣款 100 元", nil)
@@ -47,6 +64,7 @@ struct PaymentProbeApp: App {
             let after = try await db.paymentInbox()
             let rows = try await db.list(Expense.self)
             guard after.items.count == 5, after.stats[.wechat]?.replayed == 1,
+                  after.stats[.wechat]?.noBody == 1, after.stats[.wechat]?.headerMismatch == 1,
                   after.batchDraft?.entries.count == 2, rows.isEmpty else { throw BookError.invalid }
             ready = true
         } catch { failed = true }

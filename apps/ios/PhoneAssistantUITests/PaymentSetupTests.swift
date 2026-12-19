@@ -23,6 +23,10 @@ final class PaymentSetupTests: XCTestCase {
         guard help.waitForExistence(timeout: 5) else { return XCTFail("No setup guide") }
         help.tap()
         XCTAssertTrue(app.navigationBars["通知自动化"].waitForExistence(timeout: 5))
+        let instructions = app.staticTexts["paymentCheckOnlyHelp"]
+        if !instructions.isHittable { app.swipeUp() }
+        XCTAssertTrue(instructions.waitForExistence(timeout: 5))
+        XCTAssertTrue(instructions.label.contains("关闭「仅检查，不保存」"))
         let sample = XCTAttachment(screenshot: app.screenshot())
         sample.name = "Shortcut setup"
         sample.lifetime = .keepAlways
