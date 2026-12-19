@@ -81,6 +81,9 @@ final class BookConnection {
         CREATE TABLE IF NOT EXISTS payment_skips(
             source TEXT PRIMARY KEY,missing INTEGER NOT NULL DEFAULT 0,
             ambiguous INTEGER NOT NULL DEFAULT 0,over_limit INTEGER NOT NULL DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS payment_input_counts(
+            source TEXT PRIMARY KEY,no_body INTEGER NOT NULL DEFAULT 0,
+            wrong_header INTEGER NOT NULL DEFAULT 0);
         CREATE TABLE IF NOT EXISTS payment_inbox(
             id TEXT PRIMARY KEY,source TEXT NOT NULL,flow TEXT NOT NULL,amount INTEGER NOT NULL CHECK(amount>0),
             wechat INTEGER NOT NULL,stamp INTEGER NOT NULL,received INTEGER NOT NULL,has_notice INTEGER NOT NULL,

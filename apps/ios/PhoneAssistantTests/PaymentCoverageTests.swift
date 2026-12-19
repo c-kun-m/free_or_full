@@ -108,4 +108,77 @@ final class PaymentCoverageTests: XCTestCase {
         XCTAssertTrue(wrong.isEmpty, "Incorrect candidates \(wrong)")
         XCTAssertTrue(falseMatches.isEmpty, "False candidates \(falseMatches)")
     }
+
+    func testCheckModeCannotConsumeARealDeliveryOrChangeCounters() async throws {
+        let book = DayBook(url: nil)
+        let action = ReceivePaymentIntent()
+        action.source = .wechat
+        action.notificationTitle = "微信支付"
+        action.body = "支付成功，交易金额：人民币 85.73 元，商户 SYNTHETIC_SECRET"
+        action.deliveryID = UUID().uuidString
+        XCTAssertFalse(action.checkOnly)
+        action.checkOnly = true
+        let disabled = await action.receive(book: book, available: true)
+        XCTAssertEqual(disabled, .disabled)
+        try await book.setPaymentSource(.wechat, enabled: true)
+        let locked = await action.receive(book: book, available: false)
+        XCTAssertEqual(locked, .unavailable)
+        let result = await action.receive(book: book, available: true)
+        XCTAssertEqual(result, .previewDebit)
+        XCTAssertFalse(result.rawValue.contains("85") || result.rawValue.contains("SYNTHETIC"))
+        let preview = try await book.paymentInbox()
+        XCTAssertEqual(preview.stats[.wechat], PaymentStats(enabled: true))
+        XCTAssertTrue(preview.items.isEmpty)
+        action.checkOnly = false
+        let accepted = await action.receive(book: book, available: true)
+        XCTAssertEqual(accepted, .accepted)
+        action.checkOnly = true
+        let repeated = await action.receive(book: book, available: true)
+        XCTAssertEqual(repeated, .previewDebit)
+        action.body = "退款已到账 9 元"
+        let refund = await action.receive(book: book, available: true)
+        XCTAssertEqual(refund, .previewRefund)
+        let after = try await book.paymentInbox()
+        XCTAssertEqual(after.stats[.wechat], PaymentStats(enabled: true, received: 1, accepted: 1))
+        XCTAssertEqual(after.items.map(\.match.fen), [8573])
+        let entries = try await book.list(Expense.self)
+        XCTAssertTrue(entries.isEmpty)
+    }
+
+    func testMissingFieldDiagnosticsAreLocalAndAdditive() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let book = DayBook(url: folder.appending(path: "payment.sqlite"))
+        try await book.setPaymentSource(.wechat, enabled: true)
+        let samples: [(String, String, PaymentReceipt)] = [
+            ("微信支付", "  \n ", .noBody),
+            ("SYNTHETIC_HIDDEN_TITLE", "实付 13 元", .headerMismatch),
+            ("", "SYNTHETIC_HIDDEN_BODY", .headerMismatch),
+            ("微信支付", "付款成功", .missingAmount),
+            ("微信支付", "实付 5 元，扣款 4 元", .ambiguous),
+            ("微信支付", "验证码 4837", .ignored)
+        ]
+        for (title, body, expected) in samples {
+            let input = PaymentSignal(source: .wechat, title: title, body: body)
+            let trial = try await book.receivePayment(input, checkOnly: true)
+            let receipt = try await book.receivePayment(input)
+            XCTAssertEqual(trial, expected)
+            XCTAssertEqual(receipt, expected)
+        }
+        await book.close()
+        for file in try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) {
+            let data = try Data(contentsOf: file)
+            XCTAssertNil(data.range(of: Data("SYNTHETIC_HIDDEN".utf8)))
+        }
+        let inbox = try await book.paymentInbox()
+        XCTAssertTrue(inbox.items.isEmpty)
+        XCTAssertEqual(inbox.stats[.wechat], PaymentStats(enabled: true, received: 6, missing: 1,
+                                                         ambiguous: 1, noBody: 1, headerMismatch: 2))
+        XCTAssertEqual(inbox.stats[.wechat]?.ignored, 1)
+        try await book.clearPayments()
+        try await book.setPaymentSource(.wechat, enabled: true)
+        let empty = try await book.paymentInbox()
+        XCTAssertEqual(empty.stats[.wechat], PaymentStats(enabled: true))
+        await book.close()
+    }
 }

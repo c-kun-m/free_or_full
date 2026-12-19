@@ -6,6 +6,10 @@ enum PaymentReceipt: String, Sendable {
     case ignored = "未匹配交易"
     case missingAmount = "缺少可确认的人民币金额"
     case ambiguous = "交易信息有歧义"
+    case noBody = "没有收到通知正文，请检查快捷指令的参数"
+    case headerMismatch = "没有匹配微信支付标题，请检查标题和副标题"
+    case previewDebit = "识别为支出，检查模式没有保存"
+    case previewRefund = "识别为退款，检查模式没有保存"
     case accepted = "已放入待核对"
     case replay = "该投递编号已处理"
     case full = "待核对已满，本次没有保存"
@@ -20,7 +24,9 @@ struct PaymentStats: Sendable, Equatable {
     var missing = 0
     var ambiguous = 0
     var overLimit = 0
-    var ignored: Int { max(0, received - accepted - replayed - missing - ambiguous - overLimit) }
+    var noBody = 0
+    var headerMismatch = 0
+    var ignored: Int { max(0, received - accepted - replayed - missing - ambiguous - overLimit - noBody - headerMismatch) }
 }
 
 struct PaymentReview: Sendable {
@@ -83,6 +89,7 @@ extension DayBook {
         try transaction { conn in
             try conn.write("DELETE FROM payment_sources")
             try conn.write("DELETE FROM payment_skips")
+            try conn.write("DELETE FROM payment_input_counts")
             try conn.write("DELETE FROM payment_inbox")
             try conn.write("DELETE FROM payment_used")
         }
@@ -93,12 +100,25 @@ extension DayBook {
     }
 
     // No Shortcut text reaches SQLite. A disabled source is never counted.
-    func receivePayment(_ input: PaymentSignal, now: Date = Date()) throws -> PaymentReceipt {
+    func receivePayment(_ input: PaymentSignal, now: Date = Date(), checkOnly: Bool = false) throws -> PaymentReceipt {
         try transaction { conn in
             let source = Field.text(input.source.rawValue)
             let enabled = try conn.read("SELECT 1 FROM payment_sources WHERE source=? AND enabled=1",
                                         [source]) { _ in true }
             guard !enabled.isEmpty else { return .disabled }
+            let inspection = PaymentFilter.inspect(input)
+            // Preview the field mapping only. Do not consume a delivery ID,
+            // update counters or consult existing candidates or ledger rows.
+            if checkOnly {
+                switch inspection {
+                case .missingBody: return .noBody
+                case .headerMismatch: return .headerMismatch
+                case .parsed(.ignored): return .ignored
+                case .parsed(.ambiguous): return .ambiguous
+                case .parsed(.missingAmount): return .missingAmount
+                case .parsed(.candidate(let value)): return value.direction == .debit ? .previewDebit : .previewRefund
+                }
+            }
             let received = try stamp(now)
             try conn.write("UPDATE payment_sources SET received=received+1 WHERE source=?", [source])
             try conn.write("DELETE FROM payment_used WHERE closed<?", [.number(received - 30 * 86_400_000)])
@@ -112,11 +132,19 @@ extension DayBook {
                 return reason
             }
             let match: PaymentMatch
-            switch PaymentFilter.parse(input) {
-            case .ignored: return .ignored
-            case .ambiguous: return try skip(.ambiguous)
-            case .missingAmount: return try skip(.missingAmount)
-            case .candidate(let parsed): match = parsed
+            switch inspection {
+            case .missingBody, .headerMismatch:
+                try conn.write("""
+                    INSERT INTO payment_input_counts(source,no_body,wrong_header) VALUES(?,?,?)
+                    ON CONFLICT(source) DO UPDATE SET no_body=no_body+excluded.no_body,
+                        wrong_header=wrong_header+excluded.wrong_header
+                    """, [source, .number(inspection == .missingBody ? 1 : 0),
+                          .number(inspection == .headerMismatch ? 1 : 0)])
+                return inspection == .missingBody ? .noBody : .headerMismatch
+            case .parsed(.ignored): return .ignored
+            case .parsed(.ambiguous): return try skip(.ambiguous)
+            case .parsed(.missingAmount): return try skip(.missingAmount)
+            case .parsed(.candidate(let parsed)): match = parsed
             }
             let key = input.deliveryKey ?? ""
             if !key.isEmpty {
@@ -150,8 +178,9 @@ extension DayBook {
         let conn = try connection()
         var inbox = PaymentInbox()
         for (source, stats) in try conn.read("""
-            SELECT source,enabled,received,accepted,replayed,missing,ambiguous,over_limit
+            SELECT source,enabled,received,accepted,replayed,missing,ambiguous,over_limit,no_body,wrong_header
             FROM payment_sources LEFT JOIN payment_skips USING(source)
+            LEFT JOIN payment_input_counts USING(source)
             """, [], row: { row -> (PaymentSource, PaymentStats) in
                 guard let source = PaymentSource(rawValue: String(cString: sqlite3_column_text(row, 0)))
                 else { throw BookError.corrupt }
@@ -161,7 +190,9 @@ extension DayBook {
                                             replayed: Int(sqlite3_column_int64(row, 4)),
                                             missing: Int(sqlite3_column_int64(row, 5)),
                                             ambiguous: Int(sqlite3_column_int64(row, 6)),
-                                            overLimit: Int(sqlite3_column_int64(row, 7))))
+                                            overLimit: Int(sqlite3_column_int64(row, 7)),
+                                            noBody: Int(sqlite3_column_int64(row, 8)),
+                                            headerMismatch: Int(sqlite3_column_int64(row, 9))))
             }) {
             inbox.stats[source] = stats
         }

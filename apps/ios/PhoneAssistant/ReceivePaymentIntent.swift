@@ -30,6 +30,7 @@ struct ReceivePaymentIntent: AppIntent {
     @Parameter(title: "通知正文") var body: String?
     @Parameter(title: "通知时间") var notificationDate: Date?
     @Parameter(title: "投递编号（有稳定 UUID 时才填）") var deliveryID: String?
+    @Parameter(title: "仅检查，不保存", default: false) var checkOnly: Bool
 
     static var parameterSummary: some ParameterSummary {
         Summary("从\(\.$source)接收交易线索 \(\.$body)") {
@@ -37,6 +38,7 @@ struct ReceivePaymentIntent: AppIntent {
             \.$subtitle
             \.$notificationDate
             \.$deliveryID
+            \.$checkOnly
         }
     }
 
@@ -52,7 +54,9 @@ struct ReceivePaymentIntent: AppIntent {
                                    subtitle: subtitle ?? "", body: body ?? "",
                                    notifiedAt: notificationDate, deliveryID: deliveryID)
         do {
-            let result = try await book.receivePayment(signal)
+            let checking = checkOnly
+            let result = try await book.receivePayment(signal, checkOnly: checking)
+            if checking { return result }
             await MainActor.run {
                 NotificationCenter.default.post(name: .paymentInboxChanged, object: nil)
             }

@@ -80,6 +80,14 @@ private struct PaymentInboxView: View {
                     if stats.received > stats.accepted + stats.replayed {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("\(source.label) · 未生成线索")
+                            if stats.noBody > 0 {
+                                Text("正文为空 \(stats.noBody) 次。检查「通知正文」是否关联了通知内容。")
+                                    .accessibilityIdentifier("missingPaymentBody-" + source.rawValue)
+                            }
+                            if stats.headerMismatch > 0 {
+                                Text("支付标题未匹配 \(stats.headerMismatch) 次。请先过滤聊天，核对标题和副标题。")
+                                    .accessibilityIdentifier("paymentHeaderMismatch")
+                            }
                             Text("未匹配 \(stats.ignored) 次 · 缺少金额 \(stats.missing) 次 · 有歧义 \(stats.ambiguous) 次")
                             if stats.overLimit > 0 {
                                 Text("有 \(stats.overLimit) 次因收件箱已满而未保存，请对照账单核对。")
@@ -186,8 +194,13 @@ private struct PaymentSetupView: View {
                 Text("选择对应的来源，把通知的正文、标题、副标题分别传给同名参数。微信需要匹配支付标题。如果可用，再传通知时间。")
                 Text("投递编号一般留空。只有上游提供每次重试都相同且每笔独立的 UUID 时才填写。请勿填固定值、订单号或卡号。")
             }
-            Section("3  检查接收情况") {
-                Text("按系统提供的选项选择立即运行并确认权限。可以用虚构通知做测试，标题填「微信支付」，正文填「实付 25.00 元」，到这里忽略测试线索即可。")
+            Section("3  先试一次，不留线索") {
+                Text("在动作里打开「仅检查，不保存」。手动测试可用虚构标题「微信支付」和正文「实付 25.00 元」。查看动作结果，应提示识别为支出。")
+                Text("检查模式只验证本次输入，不计数、不记账，也无法验证真实通知能否到达。测试后换回通知变量，关闭「仅检查，不保存」。")
+                    .accessibilityIdentifier("paymentCheckOnlyHelp")
+            }
+            Section("4  检查接收情况") {
+                Text("按系统提供的选项选择立即运行并确认权限。回到「交易线索」查看接收和未匹配次数。若没有计数，先核对来源、触发条件、检查模式和系统权限。")
                 Text("没有系统通知、金额被隐藏或设备锁定时可能漏记。即使开启锁定运行，受保护的数据仍可能不可用。请定期与真实账单核对。")
             }
         }
