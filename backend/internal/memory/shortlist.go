@@ -17,14 +17,18 @@ func uncommonMatches(ctx context.Context, db *sql.DB, owner, keys string, local 
             SELECT 1 FROM memory_terms t WHERE t.owner=?1 AND t.term=word.value LIMIT 513
         )) AS n FROM json_each(?2) word
     ), short AS MATERIALIZED(
-        SELECT term FROM words WHERE n BETWEEN 1 AND 512 ORDER BY n,term LIMIT 3
+        SELECT term FROM words WHERE n BETWEEN 1 AND 512 AND EXISTS(SELECT 1 FROM words WHERE n=513)
+        ORDER BY n,term LIMIT 3
     ), recent AS MATERIALIZED(
         SELECT id FROM memories WHERE owner=?1 AND state='confirmed' AND archived=0
-        AND EXISTS(SELECT 1 FROM words WHERE n=513)
-        ORDER BY priority DESC,updated DESC,rowid DESC LIMIT 12
+        ORDER BY priority DESC,updated DESC,rowid DESC
+        -- Stop before opening the chronology scan when there is no
+        -- long posting. A false WHERE condition here can visit every
+        -- confirmed note in the device before finding zero matches.
+        LIMIT CASE WHEN EXISTS(SELECT 1 FROM short) THEN 12 ELSE 0 END
     ), shortlist AS MATERIALIZED(
         SELECT t.id FROM short q CROSS JOIN memory_terms t
-        WHERE t.owner=?1 AND t.term=q.term AND EXISTS(SELECT 1 FROM words WHERE n=513)
+        WHERE t.owner=?1 AND t.term=q.term
         UNION SELECT id FROM recent
     ), ranked AS MATERIALIZED(
         SELECT item.id,(SELECT count(*) FROM words w WHERE w.n>0 AND EXISTS(
