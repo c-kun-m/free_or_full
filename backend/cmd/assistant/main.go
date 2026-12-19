@@ -98,7 +98,7 @@ func version() string {
 			}
 		}
 	}
-	return "Phone Assistant 0.5.0 " + runtime.GOOS + "/" + runtime.GOARCH + rev
+	return "Phone Assistant 0.6.0 " + runtime.GOOS + "/" + runtime.GOARCH + rev
 }
 
 func run(ctx context.Context, args []string, out io.Writer) error {

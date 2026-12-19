@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import io
+import json
 import os
 from pathlib import Path, PurePosixPath
 import plistlib
@@ -13,7 +14,8 @@ import time
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = '0.5.0'
+VERSION = '0.6.0'
+SERIES = 'v' + ''.join(VERSION.split('.')[:2])
 APP = 'PhoneAssistant.app/'
 SHOTS = ('chat-screen', 'pairing-screen', 'activity-trend', 'local-spending-summary',
          'notification-delivery-state', 'sticker-studio')
@@ -23,6 +25,10 @@ SOURCE = ['backend', 'apps', 'docs', 'scripts', 'packages', '.github/workflows',
 ALLOWED = {'.swift', '.go', '.ts', '.mjs', '.json', '.yaml', '.yml', '.ps1', '.sh', '.py',
            '.mod', '.sum', '.md', '.png'}
 SIM = 'PhoneAssistant-Simulator.zip'
+CHARTS = {
+    'backend/internal/harness/testdata/eval/panel-a.png': 'fbd7d455c7bb9d0f745fd50277b8857e900b70a4d9f65b5ab5db664022c32a30',
+    'backend/internal/harness/testdata/eval/panel-b.png': '68614a7509e86580922981b42744402e72d8ca11c90aa153db3f860a9f4439fb',
+}
 TARGETS = {'Mac': [('darwin', 'arm64'), ('darwin', 'amd64')], 'Windows': [('windows', 'amd64')]}
 SECRET = re.compile(rb'(?:\bsk-[a-zA-Z0-9_-]{26,}|(?:^|\n)[ \t]*-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----)')
 
@@ -54,10 +60,20 @@ def check_sim(raw):
                 raise ValueError('unexpected simulator member')
             names.add(name)
             if not member.is_dir() and not re.fullmatch(
-                    r'(PhoneAssistant|Info\.plist|PkgInfo|Assets\.car|AppIcon[^/]*\.png|_CodeSignature/CodeResources)',
+                    r'(PhoneAssistant|Info\.plist|PkgInfo|Assets\.car|AppIcon[^/]*\.png|_CodeSignature/CodeResources|'
+                    r'Metadata\.appintents/(?:version\.json|extract\.actionsdata))',
                     name[len(APP):]):
                 raise ValueError(f'unexpected simulator file {name}')
         info = plistlib.loads(archive.read(APP + 'Info.plist'))
+        try:
+            data = json.loads(archive.read(APP + 'Metadata.appintents/extract.actionsdata'))
+            action = data['actions']['ReceivePaymentIntent']
+            params = {x['name'] for x in action['parameters']}
+            if (not action['isDiscoverable'] or action['openAppWhenRun'] or
+                    not {'source', 'notificationTitle', 'subtitle', 'body', 'notificationDate', 'deliveryID'} <= params):
+                raise ValueError('incompatible payment shortcut')
+        except (KeyError, TypeError, json.JSONDecodeError) as exc:
+            raise ValueError('missing or malformed payment shortcut') from exc
         if (info.get('CFBundleIdentifier') != 'com.phoneassistant.mobile'
                 or info.get('CFBundleShortVersionString') != VERSION
                 or info.get('CFBundleSupportedPlatforms') != ['iPhoneSimulator']
@@ -81,7 +97,8 @@ def sources(revision):
                                                             and name not in {'.gitattributes', '.gitignore'}):
                 raise ValueError(f'unexpected source file {name}')
             data = z.read(member)
-            if name.endswith('.png') and not name.startswith('apps/ios/PhoneAssistant/Assets.xcassets/'):
+            if (name.endswith('.png') and not name.startswith('apps/ios/PhoneAssistant/Assets.xcassets/')
+                    and CHARTS.get(name) != digest(data)):
                 raise ValueError(f'unexpected source image {name}')
             if SECRET.search(data):
                 raise ValueError(f'potential embedded credential in {name}')
@@ -143,7 +160,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--simulator', required=True, type=Path)
     parser.add_argument('--screenshots', type=Path, help='Optional folder of reviewed, synthetic UI test screenshots')
-    parser.add_argument('--output', type=Path, default=ROOT / '.local' / 'v05-dist')
+    parser.add_argument('--output', type=Path, default=ROOT / '.local' / (SERIES + '-dist'))
     args = parser.parse_args()
     output = args.output.resolve()
     (output / 'bin').mkdir(exist_ok=True, parents=True)
@@ -160,13 +177,14 @@ def main():
             if not raw.startswith(b'\x89PNG\r\n\x1a\n'):
                 raise ValueError(filename)
             common['screenshots/' + filename] = raw
-    products = {'PhoneAssistant-Simulator-v05.zip': digest(app)}
-    (output / 'PhoneAssistant-Simulator-v05.zip').write_bytes(app)
+    standalone = f'PhoneAssistant-Simulator-{SERIES}.zip'
+    products = {standalone: digest(app)}
+    (output / standalone).write_bytes(app)
     for target in TARGETS:
         files = {**common, **build(output, target, revision)}
         if target == 'Mac':
             files['simulator/' + SIM] = app
-        filename = f'PhoneAssistant-v05-{target}.zip'
+        filename = f'PhoneAssistant-{SERIES}-{target}.zip'
         write_zip(output / filename, files, stamp)
         products[filename] = digest((output / filename).read_bytes())
     checksums = ''.join(f'{value}  {name}\n' for name, value in sorted(products.items()))

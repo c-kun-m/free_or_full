@@ -1,5 +1,6 @@
 """Offline tests for simulator selection and preview packaging. Run with python3 -B scripts/test-preview.py."""
 import io
+import json
 from pathlib import Path
 import plistlib
 import runpy
@@ -18,7 +19,7 @@ def phone(name, state='Booted', model='iPhone-17'):
             'name': 'Renamed device', 'state': state, 'udid': name, 'isAvailable': True}
 
 
-def bundle(extra=None, arch=b'\xcf\xfa\xed\xfe\x0c\x00\x00\x01', platform='iPhoneSimulator'):
+def bundle(extra=None, arch=b'\xcf\xfa\xed\xfe\x0c\x00\x00\x01', platform='iPhoneSimulator', intent=True):
     info = {'CFBundleIdentifier': 'com.phoneassistant.mobile',
             'CFBundleShortVersionString': PACK['VERSION'], 'CFBundleSupportedPlatforms': [platform],
             'NSAlarmKitUsageDescription': 'test'}
@@ -27,6 +28,11 @@ def bundle(extra=None, arch=b'\xcf\xfa\xed\xfe\x0c\x00\x00\x01', platform='iPhon
         z.writestr(PACK['APP'] + 'Info.plist', plistlib.dumps(info))
         z.writestr(PACK['APP'] + 'PhoneAssistant', arch)
         z.writestr(PACK['APP'] + 'Assets.car', b'icon')
+        if intent:
+            params = ['source', 'notificationTitle', 'subtitle', 'body', 'notificationDate', 'deliveryID']
+            action = {'isDiscoverable': True, 'openAppWhenRun': False, 'parameters': [{'name': p} for p in params]}
+            z.writestr(PACK['APP'] + 'Metadata.appintents/extract.actionsdata',
+                       json.dumps({'actions': {'ReceivePaymentIntent': action}}))
         if extra:
             z.writestr(extra, b'fixture')
     return buf.getvalue()
@@ -63,6 +69,12 @@ class PreviewTests(unittest.TestCase):
                 PACK['relative'](bad)
         for text in [b'sk-' + b'X' * 32, b'line\n' + b'-----BEGIN ' + b'PRIVATE KEY-----']:
             self.assertIsNotNone(PACK['SECRET'].search(text))
+
+    def test_app_must_include_discoverable_shortcut(self):
+        with self.assertRaises(ValueError):
+            PACK['check_sim'](bundle(intent=False))
+        with self.assertRaises(ValueError):
+            PACK['check_sim'](bundle(extra=PACK['APP'] + 'Metadata.appintents/ignored-config.json'))
 
     def test_rebuild_same_content_and_preserve_execution_permissions(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -47,7 +47,7 @@ func TestStartupValidationBeforeSideEffects(t *testing.T) {
 		}
 	}
 	var b bytes.Buffer
-	if err := run(t.Context(), []string{"--version"}, &b); err != nil || !strings.HasPrefix(b.String(), "Phone Assistant 0.5.0 ") {
+	if err := run(t.Context(), []string{"--version"}, &b); err != nil || !strings.HasPrefix(b.String(), "Phone Assistant 0.6.0 ") {
 		t.Fatal("incorrect version output")
 	}
 }
