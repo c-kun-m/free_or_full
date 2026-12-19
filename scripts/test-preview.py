@@ -11,6 +11,8 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
+from simulator_inputs import archive_stamp, staged_stamp
+
 HERE = Path(__file__).resolve().parent
 LAUNCH = runpy.run_path(str(HERE / 'try-simulator.py'))
 PACK = runpy.run_path(str(HERE / 'package-preview.py'))
@@ -23,17 +25,21 @@ def phone(name, state='Booted', model='iPhone-17'):
             'name': 'Renamed device', 'state': state, 'udid': name, 'isAvailable': True}
 
 
-def bundle(extra=None, arch=b'\xcf\xfa\xed\xfe\x0c\x00\x00\x01', platform='iPhoneSimulator', intent=True):
+def bundle(extra=None, arch=b'\xcf\xfa\xed\xfe\x0c\x00\x00\x01', platform='iPhoneSimulator', intent=True,
+           stamp=b'', preview=True):
     info = {'CFBundleIdentifier': 'com.phoneassistant.mobile',
             'CFBundleShortVersionString': PACK['VERSION'], 'CFBundleSupportedPlatforms': [platform],
             'NSAlarmKitUsageDescription': 'test'}
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, 'w') as z:
+        z.comment = stamp
         z.writestr(PACK['APP'] + 'Info.plist', plistlib.dumps(info))
         z.writestr(PACK['APP'] + 'PhoneAssistant', arch)
         z.writestr(PACK['APP'] + 'Assets.car', b'icon')
         if intent:
             params = ['source', 'notificationTitle', 'subtitle', 'body', 'notificationDate', 'deliveryID']
+            if preview:
+                params.append('checkOnly')
             action = {'isDiscoverable': True, 'openAppWhenRun': False, 'parameters': [{'name': p} for p in params]}
             z.writestr(PACK['APP'] + 'Metadata.appintents/extract.actionsdata',
                        json.dumps({'actions': {'ReceivePaymentIntent': action}}))
@@ -159,9 +165,34 @@ class PreviewTests(unittest.TestCase):
 
     def test_app_must_include_discoverable_shortcut(self):
         with self.assertRaises(ValueError):
+            PACK['check_sim'](bundle(preview=False))
+        with self.assertRaises(ValueError):
             PACK['check_sim'](bundle(intent=False))
         with self.assertRaises(ValueError):
             PACK['check_sim'](bundle(extra=PACK['APP'] + 'Metadata.appintents/ignored-config.json'))
+
+    def test_same_version_old_app_or_different_ios_inputs_are_rejected(self):
+        files = {'apps/ios/project.yml': b'x\n', 'apps/ios/PhoneAssistant/PhoneAssistantApp.swift': b'swift\n',
+                 'apps/ios/PhoneAssistant/Assets.xcassets/Contents.json': b'{}\n',
+                 'apps/ios/PhoneAssistant/Assets.xcassets/icon.png': b'binary\r\n'}
+        stamp = archive_stamp(files)
+        check = PACK['check_sim']
+        archive = bundle(stamp=stamp)
+        check(archive, stamp)
+        with self.assertRaises(ValueError):
+            check(bundle(), stamp)
+        with tempfile.TemporaryDirectory() as folder:
+            stage = Path(folder)
+            for name, data in files.items():
+                path = stage / name[len('apps/ios/'):]
+                path.parent.mkdir(exist_ok=True, parents=True)
+                path.write_bytes(data if name.endswith('.png') else data.replace(b'\n', b'\r\n'))
+            self.assertEqual(staged_stamp(stage), stamp)
+        for name in [*files, 'apps/ios/PhoneAssistant/Added.swift']:
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                check(archive, archive_stamp({**files, name: b'changed'}))
+        check(archive, archive_stamp({**files, 'apps/ios/PhoneAssistantTests/Added.swift': b'test',
+                                      'docs/V07_HANDOFF.md': b'notes'}))
 
     def test_rebuild_same_content_and_preserve_execution_permissions(self):
         with tempfile.TemporaryDirectory() as tmp:

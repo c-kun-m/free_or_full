@@ -10,6 +10,8 @@ import subprocess
 import tempfile
 import zipfile
 
+from simulator_inputs import staged_stamp
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -32,7 +34,8 @@ def main():
             for file in (source / group).glob('*.swift'):
                 shutil.copy2(file, stage / group)
         catalog = Path('PhoneAssistant') / 'Assets.xcassets'
-        shutil.copytree(source / catalog, stage / catalog)
+        shutil.copytree(source / catalog, stage / catalog, ignore=shutil.ignore_patterns('.DS_Store'))
+        stamp = staged_stamp(stage)
         subprocess.run(['xcodegen', 'generate'], cwd=stage, check=True)
         subprocess.run([
             'xcodebuild', 'build', '-project', 'PhoneAssistant.xcodeproj', '-scheme', 'PhoneAssistant',
@@ -53,7 +56,8 @@ def main():
         with tempfile.TemporaryDirectory(prefix='pa-zip-', dir=out.parent) as temp:
             bundle = Path(temp) / 'app.zip'
             subprocess.run(['ditto', '-c', '-k', '--keepParent', app, bundle], check=True)
-            with zipfile.ZipFile(bundle) as z:
+            with zipfile.ZipFile(bundle, 'a') as z:
+                z.comment = stamp
                 if z.testzip() or not z.read('PhoneAssistant.app/PhoneAssistant').startswith(
                         b'\xcf\xfa\xed\xfe\x0c\x00\x00\x01'):
                     raise ValueError('Invalid arm64 archive')

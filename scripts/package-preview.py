@@ -13,6 +13,8 @@ import subprocess
 import time
 import zipfile
 
+from simulator_inputs import archive_stamp
+
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = '0.7.0'
 SERIES = 'v' + ''.join(VERSION.split('.')[:2])
@@ -48,8 +50,10 @@ def relative(name):
         raise ValueError(f'unsafe archive name {name!r}')
 
 
-def check_sim(raw):
+def check_sim(raw, expected_stamp=None):
     with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        if expected_stamp is not None and archive.comment != expected_stamp:
+            raise ValueError('Simulator build is missing its source stamp or uses different iOS sources. Rebuild it.')
         if archive.testzip():
             raise ValueError('damaged simulator archive')
         names = set()
@@ -69,8 +73,10 @@ def check_sim(raw):
             data = json.loads(archive.read(APP + 'Metadata.appintents/extract.actionsdata'))
             action = data['actions']['ReceivePaymentIntent']
             params = {x['name'] for x in action['parameters']}
-            if (not action['isDiscoverable'] or action['openAppWhenRun'] or
-                    not {'source', 'notificationTitle', 'subtitle', 'body', 'notificationDate', 'deliveryID'} <= params):
+            if (action['isDiscoverable'] is not True or action['openAppWhenRun'] is not False or
+                    len(params) != len(action['parameters']) or
+                    not {'source', 'notificationTitle', 'subtitle', 'body', 'notificationDate', 'deliveryID',
+                         'checkOnly'} <= params):
                 raise ValueError('incompatible payment shortcut')
         except (KeyError, TypeError, json.JSONDecodeError) as exc:
             raise ValueError('missing or malformed payment shortcut') from exc
@@ -170,8 +176,8 @@ def main():
     revision = invoke('git', 'rev-parse', 'HEAD').decode().strip()
     stamp = time.gmtime(int(invoke('git', 'log', '-1', '--format=%ct')))[:6]
     app = args.simulator.read_bytes()
-    check_sim(app)
     common = sources(revision)
+    check_sim(app, archive_stamp(common))
     common['REVISION.txt'] = ('Phone Assistant ' + VERSION + '\n' + revision + '\n').encode()
     if args.screenshots:
         for name in SHOTS:

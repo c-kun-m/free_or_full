@@ -10,21 +10,14 @@ on:
       - 'scripts/test-bench-v1.mjs'
       - 'scripts/test-device.mjs'
       - 'docs/V06_DEVICE_TEST.html'
-      - 'scripts/eval_agent.py'
-      - 'scripts/eval_delivery.py'
-      - 'scripts/eval_stream.py'
-      - 'scripts/eval_overlap.py'
-      - 'scripts/eval_semantic.py'
-      - 'scripts/eval_local_features.py'
+      - 'scripts/eval_*.py'
+      - 'scripts/test_*.py'
       - 'scripts/local_model_fixture.py'
-      - 'scripts/eval_soak.py'
-      - 'scripts/test_eval_features.py'
-      - 'scripts/test_eval_soak.py'
       - 'scripts/test-preview.py'
       - 'scripts/package-preview.py'
-      - 'scripts/review_eval.py'
+      - 'scripts/*simulator*.py'
+      - 'scripts/review_*.py'
       - 'scripts/evalkit/**'
-      - 'scripts/test_eval_agent.py'
       - 'apps/companion/**'
       - '.github/workflows/harness.yml'
   workflow_dispatch:
@@ -57,6 +50,7 @@ jobs:
           go mod verify
           go vet -tags 'evalmodel evalperf evalsemantic' ./...
           go test -count=1 -tags 'evalmodel evalsemantic' -run '^TestSemantic' ./internal/harness ./internal/memory
+          go test -count=1 -tags evalmodel -run '^Test(SharedFixtures|SharedRankMath|ScopeEvaluation|.*Synthetic)' ./internal/providers ./internal/harness
           go test -short -count=1 -tags evalperf -run '^TestEvaluationTextDelivery$' ./internal/gateway
           go test -count=1 ./...
       - uses: actions/setup-python@v5
@@ -64,11 +58,10 @@ jobs:
           python-version: '3.12'
       - name: Verify graders and run synthetic agent tasks offline
         run: |
-          python -B scripts/test_eval_agent.py
-          python -B scripts/test_eval_features.py
-          python -B scripts/test_eval_soak.py
+          python -B -m unittest discover -s scripts -p 'test_*.py'
           python -B scripts/test-preview.py
-          python -B scripts/eval_soak.py --cycles 16 --interval-ms 1000 --output .local/soak-check
+          python -B scripts/eval_soak.py --cycles 16 --interval-ms 1000 --replace-every 8 --signals --output .local/soak-check
+          python -B scripts/eval_interrupt.py --output .local/interrupt-check
           python -B scripts/eval_agent.py --repeats 1
           python -B scripts/eval_overlap.py --output .local/overlap-check
       - name: Check for races
