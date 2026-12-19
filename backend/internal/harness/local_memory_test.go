@@ -3,6 +3,7 @@
 package harness
 
 import (
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -38,10 +39,35 @@ func oracleEvidence(t *testing.T, c memoryCase) []string {
 func TestEvaluationLocalMemory(t *testing.T) {
 	for _, split := range []string{"dev", "holdout"} {
 		for idx, c := range readMemoryCases(t, split) {
-			order := []string{"A", "B1", "B2", "none", "oracle"}
+			order := append(slices.Clone(evaluationSelectors), "none", "oracle")
 			for i := range order {
 				variant := order[(idx+i)%len(order)]
 				t.Run(c.ID+"_"+variant, func(t *testing.T) { runLocalMemory(t, c, split, variant) })
+			}
+		}
+	}
+}
+
+// Use the same local model, temperature and budget as M01–M24. The original
+// fact has ordinary priority. Only the number of newer records changes.
+func TestEvaluationLocalOverlap(t *testing.T) {
+	for i, topic := range overlapTopics {
+		for _, n := range []int{1, 4} {
+			c := memoryCase{ID: fmt.Sprintf("X%02d", i+1), Query: topic.name + topic.question}
+			c.Documents = []evalDocument{
+				{Key: "original", Text: topic.name + topic.answer + "。"},
+				{Key: "other", Text: c.Query + "。其他设备专有。", State: "other"},
+				{Key: "private", Text: c.Query + "。私密资料专有。", State: "private"},
+			}
+			c.Needs = []evidenceGroup{{Any: []string{"original"}, All: []string{topic.answer}}}
+			for j, extra := range topic.details[:n] {
+				c.Documents = append(c.Documents, evalDocument{Key: fmt.Sprintf("d%d", j), Text: topic.name + extra + "。"})
+			}
+			order := []string{"A", "B2", "B3"}
+			for k := range order {
+				v := order[(k+i)%len(order)]
+				split := fmt.Sprintf("newer%d", n)
+				t.Run(c.ID+"_"+v+"_"+split, func(t *testing.T) { runLocalMemory(t, c, split, v) })
 			}
 		}
 	}

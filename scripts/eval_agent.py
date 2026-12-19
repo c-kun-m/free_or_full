@@ -383,6 +383,7 @@ def run(args):
                 "fixtures": {p.name: hash_file(p) for p in sorted(FIXTURE.parent.iterdir())
                              if p.suffix in (".png", ".json")},
                 "selectors_sha256": hash_file(FIXTURE.parents[2]/"selection_test.go"),
+                "ties_sha256": hash_file(FIXTURE.parents[2]/"selection_ties_test.go"),
                 "retrieval_repeats": args.repeats, "model": None, "vision_model": None}
     calibration = calibrate()
     challenges = challenge()
@@ -478,7 +479,7 @@ def main():
     parser.add_argument("--vision-model", type=Path, help="Local GGUF for isolated vision trials")
     parser.add_argument("--projector", type=Path, help="Vision projector GGUF for --vision-model")
     parser.add_argument("--threads", type=int, default=4)
-    parser.add_argument("--memory-answers", action="store_true", help="Also run 120 local QA calls")
+    parser.add_argument("--memory-answers", action="store_true", help="Also run 144 local QA calls")
     parser.add_argument("--strict", action="store_true", help="Exit 1 on a scored failure or review")
     args = parser.parse_args()
     if bool(args.model or args.vision_model) != bool(args.llama_server) or (args.memory_answers and not args.model):

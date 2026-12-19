@@ -1,4 +1,4 @@
-//go:build evalperf
+//go:build evalperf || evalmodel
 
 package harness
 
@@ -60,7 +60,7 @@ func TestEvaluationRecallOverlap(t *testing.T) {
 					if n > 0 {
 						save("a", topic.name+topic.details[n-1]+"。", 1, false)
 					}
-					for _, v := range evidenceVariants {
+					for _, v := range evaluationSelectors {
 						ranked, sent, err := measuredRecall(v, q, "", false, lookup)
 						if err != nil || len(ranked) > 4 || len(sent) > 4 {
 							t.Fatal("unexpected lookup", err)

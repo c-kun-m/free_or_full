@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 import eval_agent as runner
-from eval_overlap import summarize as overlap_summary
+from eval_overlap import OVERLAP_RULES, summarize as overlap_summary
 from evalkit.challenges import challenge
 from evalkit.cost import estimate
 from evalkit.calibration import (DUPLICATE, LIMITS, OBSCURED, REFERENCE, STOP,
@@ -197,6 +197,15 @@ class IntegrationTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 overlap_summary(malformed, methods=("A",))
 
+    def test_overlap_qa_demands_original_fact_and_correct_answer(self):
+        event = dict(id="X02", needs=1, sent=[{"matches": [0]}], output="早上九点营业。",
+                     terminal="succeeded", finish="stop", calls=1, leaks=0, tools=0)
+        self.assertEqual(score_answer(event, rules=OVERLAP_RULES)["status"], "pass")
+        event["output"] = "晚上九点营业。"
+        self.assertEqual(score_answer(event, rules=OVERLAP_RULES)["status"], "fail")
+        event.update(sent=[], output="早上九点营业。")
+        self.assertEqual(score_answer(event, rules=OVERLAP_RULES)["failure_at"], "missing_evidence")
+
     def test_recorded_usage_includes_failures_and_requires_complete_receipts(self):
         with tempfile.TemporaryDirectory() as path:
             root = Path(path)
@@ -313,10 +322,10 @@ class IntegrationTests(unittest.TestCase):
         rows = runner.report_rows(None, "raw")
         self.assertEqual(runner.overview(rows)["coverage"]["total"], 6)
         self.assertEqual(runner.overview(rows)["counts"], {"not_run": 6})
-        self.assertEqual(len(runner.memory_rows(None)), 72)
+        self.assertEqual(len(runner.memory_rows(None)), 96)
         empty = runner.memory_summary(runner.memory_rows(None))["A"]["all"]
         self.assertEqual((empty["planned"], empty["complete"]["total"]), (24, 0))
-        self.assertEqual(len(runner.memory_rows(None, True)), 120)
+        self.assertEqual(len(runner.memory_rows(None, True)), 144)
         run = {"exit": 127, "tests": {}, "events": [], "parse_errors": 0}
         self.assertTrue(all(r["status"] == "blocked" for r in runner.states(run)))
         run["exit"] = 0

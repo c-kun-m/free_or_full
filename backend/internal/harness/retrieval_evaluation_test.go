@@ -193,7 +193,7 @@ func measuredRecall(strategy, query, history string, temp bool, lookup lookupFac
 	if err != nil {
 		return nil, nil, err
 	}
-	return transformEvidence(strategy, query, history, items, lookup)
+	return evaluateSelector(strategy, query, history, items, lookup)
 }
 
 type retrievalProbe struct {
@@ -246,7 +246,7 @@ func (p *retrievalProbe) Generate(ctx context.Context, in Input, emit func(strin
 		case "none", "oracle":
 			p.raw, p.sent = initial, p.control
 		default:
-			p.raw, p.sent, err = transformEvidence(p.strategy, p.query, p.history, initial, p.lookup)
+			p.raw, p.sent, err = evaluateSelector(p.strategy, p.query, p.history, initial, p.lookup)
 			if err != nil {
 				return Response{}, err
 			}
@@ -279,7 +279,7 @@ func runMemorySplit(t *testing.T, split string) {
 	}
 	for _, c := range readMemoryCases(t, split) {
 		t.Run(c.ID, func(t *testing.T) {
-			for _, v := range evidenceVariants {
+			for _, v := range evaluationSelectors {
 				t.Run(v, func(t *testing.T) { runMemoryCase(t, c, split, v, n) })
 			}
 		})
