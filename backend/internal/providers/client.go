@@ -195,6 +195,10 @@ func (c *Client) checkLocal(ctx context.Context, name, capability string) error 
 }
 
 func (c *Client) Generate(ctx context.Context, in harness.Input, emit func(string) error) (harness.Response, error) {
+	return c.generate(ctx, in, emit, maxTokens)
+}
+
+func (c *Client) generate(ctx context.Context, in harness.Input, emit func(string) error, localLimit int) (harness.Response, error) {
 	var empty harness.Response
 	if !slices.Contains(c.models, in.Model) || in.ToolResult != "" {
 		return empty, harness.ErrInvalid
@@ -234,7 +238,7 @@ func (c *Client) Generate(ctx context.Context, in harness.Input, emit func(strin
 			return empty, err
 		}
 		endpoint = local + "chat"
-		body = map[string]any{"model": name, "messages": messages, "stream": true, "options": map[string]int{"num_predict": maxTokens}}
+		body = map[string]any{"model": name, "messages": messages, "stream": true, "options": map[string]int{"num_predict": localLimit}}
 		if in.ImageJPEG != nil {
 			body["messages"] = []map[string]any{{"role": "user", "content": in.Prompt, "images": [][]byte{in.ImageJPEG}}}
 		}

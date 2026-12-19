@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -54,6 +55,39 @@ func TestStartupValidationBeforeSideEffects(t *testing.T) {
 	var b bytes.Buffer
 	if err := run(t.Context(), []string{"--version"}, &b); err != nil || !strings.HasPrefix(b.String(), "Phone Assistant 0.7.0 ") {
 		t.Fatal("incorrect version output")
+	}
+}
+
+func TestPrepareLocalNeverEntersServiceMode(t *testing.T) {
+	// A cancelled valid command cannot reach the network or initialize a
+	// pairing, even when all the unselected provider keys exist.
+	for _, key := range []string{"OPENAI_API_KEY", "DEEPSEEK_API_KEY", "GEMINI_API_KEY"} {
+		t.Setenv(key, "unselected-dummy")
+	}
+	dir := t.TempDir()
+	t.Chdir(dir)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, args := range [][]string{
+		{}, {"--demo"}, {"--openai", "trial"}, {"--ollama-local", "one,two"},
+		{"--ollama-local", "one", "--data", "data"}, {"--ollama-local", "one", "--listen", "127.0.0.1:0"},
+		{"--ollama-local", "one", "--ollama-vision", "two"}, {"--ollama-local", "one", "--ollama-embedding", "rank:cloud"},
+		{"--ollama-local", "one", "--deepseek", "deepseek-flash"}, {"--ollama-local", "one", "--gemini", "trial"},
+		{"--ollama-local", "one", "--list-devices"}, {"--ollama-local", "one", "--prepare-local=false"},
+		{"--ollama-local", "one", "extra"}, {"--ollama-local", "one", "--ollama-embedding="},
+	} {
+		var output bytes.Buffer
+		err := run(ctx, append([]string{"--prepare-local"}, args...), &output)
+		if err == nil || errors.Is(err, context.Canceled) || output.Len() != 0 {
+			t.Fatalf("invalid local preparation reached a provider or service: %q", args)
+		}
+	}
+	err := run(ctx, []string{"--prepare-local", "--ollama-local", "one", "--ollama-vision", "one", "--ollama-embedding", "rank"}, io.Discard)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("did not propagate interrupt: %v", err)
+	}
+	if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
+		t.Fatal("preparation created a database, identity or config directory")
 	}
 }
 

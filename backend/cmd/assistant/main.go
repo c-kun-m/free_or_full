@@ -116,6 +116,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	local := options.String("ollama-local", "", "Local-only Ollama models for chat and analysis")
 	vision := options.String("ollama-vision", "", "Opt in to one-photo questions for a subset of --ollama-local")
 	embedding := options.String("ollama-embedding", "", "Opt in to per-question local memory reranking with one installed embedding model")
+	prepare := options.Bool("prepare-local", false, "Run synthetic probes on one explicitly selected local chat model and optional vision and embedding capabilities, then exit")
 	daily := options.Int64("deepseek-daily-fen", 0, "CNY billing only: shared background daily cap in fen, also requires monthly cap")
 	monthly := options.Int64("deepseek-monthly-fen", 0, "CNY billing only: shared background monthly cap in fen")
 	usd := options.String("usd-models", "", "Comma-separated pinned background API IDs, with openai/ or gemini/ prefix")
@@ -137,6 +138,22 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		}
 		_, err := fmt.Fprintln(out, version())
 		return err
+	}
+	var preparing, incompatible bool
+	options.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "prepare-local":
+			preparing = true
+		case "ollama-local", "ollama-vision", "ollama-embedding":
+			if f.Value.String() == "" {
+				incompatible = true
+			}
+		default:
+			incompatible = true
+		}
+	})
+	if preparing && (!*prepare || incompatible || *local == "" || options.NArg() != 0) {
+		return errors.New("--prepare-local accepts one --ollama-local model and only optional --ollama-vision and --ollama-embedding")
 	}
 	var hasRevoke, serviceFlags bool
 	options.Visit(func(f *flag.Flag) {
@@ -206,6 +223,13 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 				return err
 			}
 		}
+	}
+	if preparing {
+		report, err := client.PrepareLocal(ctx)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(out).Encode(report)
 	}
 	if limits.Paid() && !slices.Contains(client.Models(), budget.Flash) {
 		return errors.New("background CNY limits require --deepseek deepseek-flash")

@@ -25,11 +25,12 @@ func (rt *Runtime) EmbeddingModel() string {
 	return ""
 }
 
-const embeddingBudget = 1200 * time.Millisecond
+// EmbeddingBudget includes candidate selection and the optional local call.
+const EmbeddingBudget = 1200 * time.Millisecond
 const queryInstruction = "Instruct: Find personal notes answering this question.\nQuery: "
 
 func (rt *Runtime) recallHybrid(ctx context.Context, owner, query string, history []Message) ([]string, string, error) {
-	return rt.recallWithBudget(ctx, owner, query, history, embeddingBudget)
+	return rt.recallWithBudget(ctx, owner, query, history, EmbeddingBudget)
 }
 
 func (rt *Runtime) hybridLexical(ctx context.Context, owner, query string, history []Message) ([]string, error) {
