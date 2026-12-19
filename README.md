@@ -14,7 +14,7 @@
 
 ## 设计与兼容
 
-[下一轮五小时计划](docs/V06_5H_PLAN.md)整理了个人微信自动记账的覆盖限制、Apple Watch 实机步骤、Agent 评测和记忆检索的成本对照，附现有版本复测数据。
+[下一轮五小时计划](docs/V06_5H_PLAN.md)整理了个人微信自动记账的覆盖限制、Apple Watch 实机步骤、Agent 评测和记忆检索的成本对照，附现有版本复测数据。[iOS 27 微信扣款调研](docs/V06_WECHAT_RESEARCH.md)包含开源项目、通知触发方式与漏单验证方案，当前版本尚未接入。
 
 [系统架构设计](docs/HARNESS_IMPLEMENTATION.md)和[模型用量设计](docs/MODEL_BUDGET.md)保留原评审决策。下方为旧 TypeScript 原型的兼容说明，监听 4318。新版 Go 路径没有 LangChain 依赖，支持向独立 Codex CLI 提交只读问题。旧原型的项目级操作和审批继续独立保留。两套服务没有共用数据库或配对令牌，本次未切换现有正式服务。
 
