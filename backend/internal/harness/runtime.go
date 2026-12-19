@@ -42,6 +42,14 @@ type execution struct {
 	chat *storage.Record
 }
 
+// A stop signal is immutable and names exactly one running chat. It is
+// independent of mu so that a writer stalled on one device cannot keep other
+// providers generating. Only the normal transaction path can acknowledge it.
+type chatStop struct {
+	id, request string
+	cancel      context.CancelFunc
+}
+
 // Keep HTTP responses and runtime state independent, even if a client mutates
 // the nested metadata. Strings (including output) share immutable storage.
 func (e *execution) committed(r storage.Record) {
@@ -59,6 +67,7 @@ type Runtime struct {
 	allowed     []string
 	active      map[string]*execution
 	chatID      map[string]string
+	chatStops   sync.Map // owner -> chatStop
 	pending     []storage.Record
 	busy        bool
 	stop        bool
@@ -216,6 +225,7 @@ func (rt *Runtime) start(r storage.Record) {
 	if r.Chat != nil {
 		run.committed(r)
 		rt.chatID[r.Device] = r.ID
+		rt.chatStops.Store(r.Device, chatStop{r.ID, r.RequestID, cancel})
 	}
 	rt.wg.Add(1)
 	go func() {
@@ -330,6 +340,7 @@ func (rt *Runtime) start(r storage.Record) {
 		if r.Chat != nil {
 			if rt.chatID[r.Device] == r.ID {
 				delete(rt.chatID, r.Device)
+				rt.chatStops.Delete(r.Device)
 			}
 		} else {
 			rt.busy = false
@@ -341,6 +352,10 @@ func (rt *Runtime) start(r storage.Record) {
 // The caller holds mu. Reloading the record avoids sharing mutable JSON
 // data with the HTTP response that accepted this request.
 func (rt *Runtime) update(ref storage.Record, change func(*storage.Record)) error {
+	if run := rt.active[ref.ID]; ref.Chat != nil && run != nil && run.chat == nil {
+		// Cancellation has already committed the terminal state and event.
+		return context.Canceled
+	}
 	current, err := rt.db.Get(ref.Device, ref.Kind(), ref.ID)
 	if err != nil {
 		return err
@@ -365,6 +380,11 @@ func (rt *Runtime) StopChat(owner, request string) (*storage.Record, error) {
 	if !requestID.MatchString(request) {
 		return nil, ErrInvalid
 	}
+	if value, ok := rt.chatStops.Load(owner); ok {
+		if signal := value.(chatStop); signal.request == request {
+			signal.cancel()
+		}
+	}
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
 	if run := rt.active[rt.chatID[owner]]; run != nil && run.owner == owner && run.chat != nil && run.chat.RequestID == request {
@@ -384,6 +404,13 @@ func (rt *Runtime) StopChat(owner, request string) (*storage.Record, error) {
 }
 
 func (rt *Runtime) Cancel(owner, kind, id string) (storage.Record, error) {
+	if kind == "chat" {
+		if value, ok := rt.chatStops.Load(owner); ok {
+			if signal := value.(chatStop); signal.id == id {
+				signal.cancel()
+			}
+		}
+	}
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
 	return rt.cancelLocked(owner, kind, id)

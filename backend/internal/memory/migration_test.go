@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"os"
 	"testing"
+
+	"phoneassistant/internal/benchclock"
 )
 
 // Run with -benchtime=1x. Recreate the previous schema from synthetic rows.
@@ -22,7 +24,7 @@ func BenchmarkIndexUpgrade(b *testing.B) {
 	if err := db.QueryRow("SELECT file FROM pragma_database_list WHERE name='main'").Scan(&path); err != nil {
 		b.Fatal(err)
 	}
-	now := benchmarkClock()
+	now := benchclock.New()
 	var reopen float64
 	for range b.N {
 		if _, err := db.Exec(`

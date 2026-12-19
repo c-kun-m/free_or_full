@@ -151,6 +151,87 @@ type blockingProvider struct {
 	late  chan error
 }
 
+type pairedStops struct{ started, stopped chan string }
+
+func (p pairedStops) Generate(ctx context.Context, in Input, emit func(string) error) (Response, error) {
+	p.started <- in.Prompt
+	<-ctx.Done()
+	p.stopped <- in.Prompt
+	return Response{}, ctx.Err()
+}
+
+func TestStopOtherOwnerIsNotQueuedBehindDurableWrite(t *testing.T) {
+	rt := setup(t)
+	p := pairedStops{make(chan string, 2), make(chan string, 2)}
+	rt.model = p
+	turns := make(map[string]storage.Record)
+	for _, owner := range []string{"a", "b"} {
+		r, err := rt.Submit(owner, "chat", storage.Command{RequestID: "same-request", Prompt: owner})
+		if err != nil {
+			t.Fatal(err)
+		}
+		turns[owner] = r
+		select {
+		case got := <-p.started:
+			if got != owner {
+				t.Fatal(got)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("provider did not start")
+		}
+	}
+	conn, err := rt.db.DB.Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	done := make(chan error, 2)
+	for _, owner := range []string{"a", "b"} {
+		go func() {
+			if owner == "a" {
+				_, err := rt.StopChat(owner, "same-request")
+				done <- err
+			} else {
+				_, err := rt.Cancel(owner, "chat", turns[owner].ID)
+				done <- err
+			}
+		}()
+		select {
+		case got := <-p.stopped:
+			if got != owner {
+				t.Fatal("wrong owner", got)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("SQLite stalled a different owner's upstream cancellation", owner)
+		}
+		select {
+		case err := <-done:
+			t.Fatal("durable receipt returned before releasing SQLite", err)
+		default:
+		}
+	}
+	if err = conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("missing durable receipt")
+		}
+	}
+	rt.Close()
+	for owner, r := range turns {
+		final, err := rt.db.Get(owner, "chat", r.ID)
+		if err != nil || final.Status != "cancelled" || final.Version != 2 {
+			t.Fatal("unexpected final record", final, err)
+		}
+	}
+}
+
 func (p blockingProvider) Generate(ctx context.Context, _ Input, emit func(string) error) (Response, error) {
 	if err := emit("partial"); err != nil {
 		return Response{}, err

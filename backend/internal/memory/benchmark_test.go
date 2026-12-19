@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"phoneassistant/internal/benchclock"
 	"phoneassistant/internal/storage"
 )
 
@@ -55,12 +56,6 @@ func benchmarkStore(b *testing.B, size int, one ...bool) *Store {
 	return m
 }
 
-// Microsecond clock for the individual operation percentiles.
-var benchmarkClock = func() func() float64 {
-	start := time.Now()
-	return func() float64 { return float64(time.Since(start).Nanoseconds()) / 1e3 }
-}
-
 func BenchmarkMemory(b *testing.B) {
 	runMemoryBench(b, 10000)
 }
@@ -91,7 +86,7 @@ func runMemoryBench(b *testing.B, size int, one ...bool) {
 		b.Run(tc.name, func(b *testing.B) {
 			b.ReportAllocs()
 			us := make([]float64, 0, b.N)
-			now := benchmarkClock()
+			now := benchclock.New()
 			b.ResetTimer()
 			for range b.N {
 				start := now()
