@@ -346,23 +346,25 @@ func recall(db *sql.DB, owner, query string, local bool) ([]string, error) {
             AND instr(m.body,?2)>0 ORDER BY m.priority DESC,m.updated DESC,m.rowid DESC LIMIT 4`, owner, word, local)
 	} else {
 		keys, _ := json.Marshal(tokens)
-		if len(tokens) <= 16 {
-			complete, e := fullMatches(db, owner, string(keys), local)
+		// Conversational prompts often have many extra words that are not
+		// present in this owner's index. Both probes ignore absent terms and
+		// return only a provably complete top four, up to the same 64 keys
+		// used by the exact query below.
+		complete, e := fullMatches(db, owner, string(keys), local)
+		if e != nil {
+			return nil, e
+		}
+		if len(complete) < 4 && len(tokens) > 1 {
+			complete, e = uncommonMatches(db, owner, string(keys), local)
 			if e != nil {
 				return nil, e
 			}
-			if len(complete) < 4 && len(tokens) > 1 {
-				complete, e = uncommonMatches(db, owner, string(keys), local)
-				if e != nil {
-					return nil, e
-				}
+		}
+		if len(complete) == 4 {
+			for _, text := range complete {
+				out = append(out, excerpt(text, query, tokens))
 			}
-			if len(complete) == 4 {
-				for _, text := range complete {
-					out = append(out, excerpt(text, query, tokens))
-				}
-				return out, nil
-			}
+			return out, nil
 		}
 		rows, err = db.Query(`WITH hits AS (
           SELECT id,count(*) AS score FROM memory_terms

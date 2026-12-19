@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -67,7 +68,18 @@ func TestAcceleratedRankingMatchesCompleteIndex(t *testing.T) {
 	}
 	words := []string{"不存在的词", "我喜欢燕麦咖啡吗", "早餐 西湖龙井", "喜欢 稀有词", "铁观音 早餐 咖啡 散步",
 		"Englishmatch 早餐", "唯一记录 散步", "运动 西湖龙井 铁观音", "兴趣爱好 只在一台设备", "西湖龙井 我喜欢 燕麦 咖啡 运动 稀有词",
-		"早餐 06", "我上次说喜欢燕麦咖啡还是西湖龙井？", "一天 一天 外星人"}
+		"早餐 06", "我上次说喜欢燕麦咖啡还是西湖龙井？", "一天 一天 外星人",
+		"请帮我回忆一下我早餐喜欢燕麦咖啡吗？根据我之前讲过的话简单解释一下，没说过就别猜。",
+		"我在家里喝的西湖龙井和早餐时喝的咖啡有什么区别，你有什么记录可以参考？",
+		"我喜欢燕麦咖啡，然而在存档的所有早餐里面是不是只有少数才包含稀有词？",
+		"这个问题很长，明明没有一条内容能够直接匹配，在这种条件下还能返回正确结果吗？"}
+	var long strings.Builder
+	for i := range 65 {
+		fmt.Fprintf(&long, "z%d ", i)
+		if i == 15 || i == 16 || i == 62 || i == 63 || i == 64 {
+			words = append(words, "早餐 "+long.String()+" 西湖龙井")
+		}
+	}
 	for _, owner := range []string{"phone", "second"} {
 		for _, local := range []bool{false, true} {
 			for _, q := range words {
