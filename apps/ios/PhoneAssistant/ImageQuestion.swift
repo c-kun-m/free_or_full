@@ -90,8 +90,9 @@ struct ImageQuestion: View {
                             Label("本机核对柱状图金额", systemImage: "chart.bar")
                         }.accessibilityIdentifier("checkChart")
                     }
+                    let hasPhoto = image != nil
                     PhotosPicker(selection: $selection, matching: .images) {
-                        Label(image == nil ? "从照片中选择一张" : "更换图片", systemImage: "photo")
+                        Label(hasPhoto ? "更换图片" : "从照片中选择一张", systemImage: "photo")
                     }.disabled(preparing).accessibilityIdentifier("chooseQuestionImage")
                     if let problem { Text(problem).foregroundStyle(.red) }
                 } header: { Text("只发送预览里的图片") }
