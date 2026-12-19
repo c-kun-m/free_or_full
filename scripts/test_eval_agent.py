@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 import eval_agent as runner
 from eval_overlap import OVERLAP_RULES, summarize as overlap_summary
+from eval_semantic import aggregate as aggregate_semantic, check_usage, score_trials
 from evalkit.challenges import challenge
 from evalkit.cost import estimate
 from evalkit.calibration import (DUPLICATE, LIMITS, OBSCURED, REFERENCE, STOP,
@@ -332,6 +333,63 @@ class IntegrationTests(unittest.TestCase):
         self.assertTrue(all(r["status"] == "grader_error" for r in runner.states(run)))
         self.assertEqual(runner.performance(run)["status"], "fail")
         self.assertEqual([r["status"] for r in runner.ios_rows(None)], ["not_run", "unsupported", "unsupported"])
+
+
+class SemanticTests(unittest.TestCase):
+    def dense(self):
+        return dict(variant="C", id="M01", elapsed_ms=100, first_ms=70, calls=1, input_tokens=22, output_tokens=4,
+                    sent=[{"matches": [0]}], retrieval=dict(route="dense", pool=2, documents=1, eligible=[{}, {}],
+                    scores=[.5], calls=2, document_tokens=13, query_tokens=16, online_ms=15, prepare_ms=50))
+
+    def lexical(self):
+        row = self.dense()
+        row["variant"] = "D"
+        row["retrieval"] = dict(route="lexical", lexical_count=1, lexical_ms=.5, pool=0, eligible=None,
+                                documents=0, calls=0, document_tokens=0, query_tokens=0, online_ms=.5, prepare_ms=0)
+        return row
+
+    def test_rejects_missing_or_invalid_measurements(self):
+        check_usage(self.dense())
+        for key, value in (("documents", 2), ("pool", 17), ("calls", 1), ("eligible", None),
+                           ("online_ms", float("nan")), ("prepare_ms", -1), ("scores", [2])):
+            bad = self.dense()
+            bad["retrieval"][key] = value
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                check_usage(bad)
+        for key, value in (("calls", 2), ("calls", True), ("input_tokens", 0), ("output_tokens", 97),
+                           ("first_ms", 101), ("sent", [{}, {}, {}]), ("id", "M22")):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                check_usage({**self.dense(), key: value})
+        with self.assertRaises(ValueError):
+            score_trials(dict(exit=0, parse_errors=0, events=[]))
+
+    def test_gate_and_bypass(self):
+        check_usage(self.lexical())
+        dense = self.dense()
+        dense["variant"] = "D"
+        dense["retrieval"].update(lexical_count=4, lexical_ms=.4)
+        check_usage(dense)
+        dense["retrieval"]["lexical_count"] = 3
+        with self.assertRaises(ValueError):
+            check_usage(dense)
+        bypass = self.lexical()
+        bypass.update(id="M22", sent=[])
+        meta = bypass["retrieval"]
+        meta.update(route="bypass", online_ms=0)
+        del meta["lexical_count"], meta["lexical_ms"]
+        check_usage(bypass)
+        meta["query_tokens"] = 1
+        with self.assertRaises(ValueError):
+            check_usage(bypass)
+
+    def test_separates_query_and_preparation_cost(self):
+        rows = [dict(**e, terminal="succeeded", needs=1, abstained=False, grounded=True, status="pass", failure_at=None)
+                for e in [self.dense(), self.lexical()]]
+        summary = aggregate_semantic(rows)
+        self.assertEqual((summary["encoded_questions"], summary["embedding_calls"]), (1, 2))
+        self.assertEqual((summary["query_tokens"], summary["document_tokens"]), (16, 13))
+        self.assertEqual((summary["ranking_ms"]["n"], summary["all_online_ms"]["n"]), (1, 2))
+        self.assertEqual((summary["all_online_ms"]["p95"], summary["all_cold_ms"]["p95"]), (15, 65))
 
 
 if __name__ == "__main__":

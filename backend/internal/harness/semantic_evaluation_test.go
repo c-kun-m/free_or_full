@@ -124,12 +124,16 @@ func rankBySimilarity(rows []denseRow, query []float64) error {
 	return nil
 }
 
+func emptyRetrieval(route string) map[string]any {
+	return map[string]any{"route": route, "pool": 0, "documents": 0, "document_tokens": 0, "query_tokens": 0, "prepare_ms": 0.0, "online_ms": 0.0, "calls": 0}
+}
+
 func (v *vectorClient) selectEvidence(t *testing.T, store *memory.Store, query, history string, temporary bool, check func([]string)) ([]string, map[string]any) {
 	t.Helper()
-	stats := map[string]any{"pool": 0, "document_tokens": 0, "query_tokens": 0, "prepare_ms": 0, "online_ms": 0, "calls": 0}
 	if temporary {
-		return nil, stats
+		return nil, emptyRetrieval("bypass")
 	}
+	stats := emptyRetrieval("dense")
 	start := time.Now()
 	pool, err := memory.EvaluationRecent(store.DB, "a")
 	if err != nil {
@@ -194,10 +198,45 @@ func (v *vectorClient) selectEvidence(t *testing.T, store *memory.Store, query, 
 	return sent, stats
 }
 
+// The gate only sees the number of snippets B3 would send. It has no access
+// to the answer, topic identifier or evidence labels. The full cost of the
+// lexical path is counted even when dense ranking replaces its output.
+func onCrowding(dense evalReranker) evalReranker {
+	return func(t *testing.T, store *memory.Store, query, history string, temporary bool, check func([]string)) ([]string, map[string]any) {
+		t.Helper()
+		if temporary {
+			return nil, emptyRetrieval("bypass")
+		}
+		start := time.Now()
+		_, selected, err := measuredRecall("B3", query, history, false, func(q string) ([]string, error) {
+			return memory.Recall(store.DB, "a", q)
+		})
+		if err != nil || len(selected) > 4 {
+			t.Fatal("unexpected lexical retrieval", err)
+		}
+		ms := float64(time.Since(start).Microseconds()) / 1000
+		sent, stats := selected, emptyRetrieval("lexical")
+		if len(selected) == 4 {
+			sent, stats = dense(t, store, query, history, false, check)
+		}
+		stats["lexical_count"], stats["lexical_ms"] = len(selected), ms
+		stats["online_ms"] = stats["online_ms"].(float64) + ms
+		return sent, stats
+	}
+}
+
 func TestEvaluationSemantic(t *testing.T) {
-	v := newVectorClient(t)
+	runSemanticMatrix(t, "C", newVectorClient(t).selectEvidence)
+}
+
+func TestEvaluationRouted(t *testing.T) {
+	runSemanticMatrix(t, "D", onCrowding(newVectorClient(t).selectEvidence))
+}
+
+func runSemanticMatrix(t *testing.T, variant string, selectNotes evalReranker) {
+	t.Helper()
 	run := func(c memoryCase, split string) {
-		t.Run(c.ID+"_"+split, func(t *testing.T) { runLocalMemoryWith(t, c, split, "C", v.selectEvidence) })
+		t.Run(c.ID+"_"+split, func(t *testing.T) { runLocalMemoryWith(t, c, split, variant, selectNotes) })
 	}
 	for _, split := range []string{"dev", "holdout"} {
 		for _, c := range readMemoryCases(t, split) {
@@ -207,6 +246,33 @@ func TestEvaluationSemantic(t *testing.T) {
 	for i, topic := range overlapTopics {
 		for _, n := range []int{1, 4} {
 			run(collisionQuestion(i, topic, n), fmt.Sprintf("newer%d", n))
+		}
+	}
+}
+
+func TestSemanticGateOnlyEncodesOnFullSelection(t *testing.T) {
+	triggered := 0
+	gate := onCrowding(func(t *testing.T, _ *memory.Store, _, _ string, temporary bool, _ func([]string)) ([]string, map[string]any) {
+		triggered++
+		if temporary {
+			t.Fatal("temporary context routed")
+		}
+		return []string{"ranked"}, emptyRetrieval("dense")
+	})
+	if sent, meta := gate(t, nil, "", "", true, nil); len(sent) != 0 || meta["route"] != "bypass" || triggered != 0 {
+		t.Fatal("temporary access", meta)
+	}
+	for n := 1; n <= 4; n++ {
+		c := collisionQuestion(0, overlapTopics[0], n)
+		_, store := evaluationRuntime(t, &retrievalProbe{}, "eval/local")
+		seedMemoryCase(t, store, c)
+		sent, meta := gate(t, store, c.Query, "", false, nil)
+		if n < 3 {
+			if triggered != 0 || len(sent) != n+1 || meta["route"] != "lexical" {
+				t.Fatal("unexpected encoding", n, meta)
+			}
+		} else if triggered != n-2 || !slices.Equal(sent, []string{"ranked"}) || meta["lexical_count"] != 4 || meta["route"] != "dense" {
+			t.Fatal("expected dense fallback", n, meta)
 		}
 	}
 }
