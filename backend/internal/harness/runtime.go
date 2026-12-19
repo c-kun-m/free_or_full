@@ -232,8 +232,8 @@ func (rt *Runtime) start(r storage.Record) {
 		defer rt.wg.Done()
 		defer cancel()
 		var err error
-		// Batch tokens into at most one intermediate write per 80 ms. The
-		// final text and terminal status are always committed together.
+		// Start a short batch for the first visible chat fragment. Keep the
+		// longer write interval after that and commit final text with status.
 		var buffer strings.Builder
 		var flush *time.Timer
 		var flushErr error
@@ -243,9 +243,21 @@ func (rt *Runtime) start(r storage.Record) {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
+			if delta == "" {
+				return nil
+			}
 			buffer.WriteString(delta)
 			if flush == nil {
-				flush = time.AfterFunc(80*time.Millisecond, func() {
+				delay := 80 * time.Millisecond
+				if run.chat != nil && run.chat.Output == "" {
+					// Preserve leading whitespace with the next text chunk. Don't
+					// spend a commit and a client refresh on a blank bubble.
+					if strings.TrimSpace(delta) == "" {
+						return nil
+					}
+					delay = 16 * time.Millisecond
+				}
+				flush = time.AfterFunc(delay, func() {
 					rt.mu.Lock()
 					defer rt.mu.Unlock()
 					flush = nil

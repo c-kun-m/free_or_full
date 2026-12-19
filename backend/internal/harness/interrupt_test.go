@@ -45,6 +45,72 @@ type observedStop struct {
 	late             chan error
 }
 
+type spacedReply struct {
+	spaces, content, finish chan struct{}
+}
+
+func (p spacedReply) Generate(ctx context.Context, _ Input, emit func(string) error) (Response, error) {
+	for _, part := range []string{"", " ", "\n\t", "　"} {
+		if err := emit(part); err != nil {
+			return Response{}, err
+		}
+	}
+	close(p.spaces)
+	select {
+	case <-ctx.Done():
+		return Response{}, ctx.Err()
+	case <-p.content:
+	}
+	if err := emit("明天"); err != nil {
+		return Response{}, err
+	}
+	select {
+	case <-ctx.Done():
+		return Response{}, ctx.Err()
+	case <-p.finish:
+		return Response{}, emit("见。")
+	}
+}
+
+func TestFirstChatBatchPreservesSpacesWithoutPublishingBlankText(t *testing.T) {
+	rt := setup(t)
+	p := spacedReply{make(chan struct{}), make(chan struct{}), make(chan struct{})}
+	rt.model = p
+	r, err := rt.Submit("a", "chat", storage.Command{RequestID: "spaces", Prompt: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-p.spaces:
+	case <-time.After(3 * time.Second):
+		t.Fatal("provider did not emit")
+	}
+	changed := rt.db.Changes()
+	select {
+	case <-changed:
+		t.Fatal("empty or whitespace-only chunk triggered an update")
+	case <-time.After(150 * time.Millisecond):
+	}
+	if current, err := rt.db.Get("a", "chat", r.ID); err != nil || current.Version != 1 {
+		t.Fatal("unexpected blank commit", err)
+	}
+	close(p.content)
+	select {
+	case <-changed:
+	case <-time.After(3 * time.Second):
+		t.Fatal("first text never published")
+	}
+	first, err := rt.db.Get("a", "chat", r.ID)
+	if err != nil || first.Version != 2 || first.Status != "running" || first.Output != " \n\t　明天" {
+		t.Fatal("incorrect first batch", err)
+	}
+	close(p.finish)
+	final := waitRecord(t, rt, r.ID, 3*time.Second)
+	if final.Status != "succeeded" || final.Output != first.Output+"见。" {
+		t.Fatal("lost or duplicated output")
+	}
+}
+
 func (p observedStop) Generate(ctx context.Context, _ Input, emit func(string) error) (Response, error) {
 	if err := emit("first committed sentence"); err != nil {
 		return Response{}, err
