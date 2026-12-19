@@ -15,6 +15,13 @@ on:
       - 'scripts/eval_stream.py'
       - 'scripts/eval_overlap.py'
       - 'scripts/eval_semantic.py'
+      - 'scripts/eval_local_features.py'
+      - 'scripts/local_model_fixture.py'
+      - 'scripts/eval_soak.py'
+      - 'scripts/test_eval_features.py'
+      - 'scripts/test_eval_soak.py'
+      - 'scripts/test-preview.py'
+      - 'scripts/package-preview.py'
       - 'scripts/review_eval.py'
       - 'scripts/evalkit/**'
       - 'scripts/test_eval_agent.py'
@@ -58,6 +65,10 @@ jobs:
       - name: Verify graders and run synthetic agent tasks offline
         run: |
           python -B scripts/test_eval_agent.py
+          python -B scripts/test_eval_features.py
+          python -B scripts/test_eval_soak.py
+          python -B scripts/test-preview.py
+          python -B scripts/eval_soak.py --cycles 16 --interval-ms 1000 --output .local/soak-check
           python -B scripts/eval_agent.py --repeats 1
           python -B scripts/eval_overlap.py --output .local/overlap-check
       - name: Check for races

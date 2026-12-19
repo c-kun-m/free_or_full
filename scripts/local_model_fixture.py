@@ -12,6 +12,15 @@ import time
 class ExclusiveLoopback(ThreadingHTTPServer):
     allow_reuse_address = False
     allow_reuse_port = False
+    # Wait for bounded local calls even if Go has already fallen back.
+    # Otherwise a slow embedding may be omitted from the recorded cost.
+    daemon_threads = False
+    block_on_close = True
+
+    def get_request(self):
+        sock, peer = super().get_request()
+        sock.settimeout(15)
+        return sock, peer
 
     def server_bind(self):
         if hasattr(socket, 'SO_EXCLUSIVEADDRUSE'):
@@ -34,7 +43,9 @@ def local_bridge(respond):
             try:
                 self.connection.settimeout(15)
                 n = int(self.headers.get('Content-Length', '0'))
-                if self.headers.get('Authorization') or self.headers.get('x-goog-api-key') or not 0 < n <= 1200000:
+                forbidden = ('Authorization', 'Proxy-Authorization', 'x-api-key', 'x-goog-api-key',
+                             'Cookie', 'Transfer-Encoding')
+                if any(k in self.headers for k in forbidden) or not 0 < n <= 1200000:
                     raise ValueError('unexpected header')
                 request = json.loads(self.rfile.read(n))
                 if not isinstance(request, dict):
@@ -89,7 +100,8 @@ class SimulatorModels:
         if path != '/api/chat' or model != 'pa-eye:1' or body.get('stream') is not True:
             raise ValueError('unexpected route')
         messages = body['messages']
-        if len(messages) == 2 and (messages[0].get('role') != 'system' or 'images' in messages[0]):
+        if len(messages) not in (1,2) or len(messages) == 2 and (
+                messages[0].get('role') != 'system' or 'images' in messages[0]):
             raise ValueError('unexpected system prompt')
         message = messages[-1]
         prompt = message['content']

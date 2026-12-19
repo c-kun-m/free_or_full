@@ -5,6 +5,44 @@ import re
 from .grading import decision, normalize
 
 
+def bind_chart_comparisons(text, hidden):
+    """Separate *proved* secondary differences from the requested 42–18.
+
+    A bare 12, a conflicting comparison, or a comparison crossing a full
+    stop cannot inherit the subject of a previous clause.
+    """
+    values = {"餐饮": Decimal(42), "日用": Decimal(30)}
+    if not hidden:
+        values["交通"] = Decimal(18)
+    amount = r"\d+(?:\.\d+)?"
+    side = rf"(?:餐饮|交通|日用|(?<![\d.]){amount}元)"
+    item = rf"比({side})(多|高出|少|低)(?:了)?({amount})元"
+    chain = re.compile(rf"({side})({item}(?:,?{item})*)")
+    errors, covered = [], []
+
+    def value(label):
+        return Decimal(label[:-1]) if label.endswith("元") else values.get(label)
+
+    for match in chain.finditer(text):
+        left = value(match[1])
+        for pair in re.finditer(item, match[2]):
+            right = value(pair[1])
+            delta = Decimal(pair[3])
+            if left not in values.values() or right not in values.values():
+                errors.append("比较引用了图上不可见的金额")
+                continue
+            expected = left - right if pair[2] in ("多", "高出") else right - left
+            if expected != delta or expected <= 0:
+                errors.append("比较对象与差额不符")
+            elif {left, right} != {18, 42}:
+                # Keep the operands and category checks intact. Exclude only
+                # the verified derived value from the traffic-difference test.
+                covered.append((match.start(2)+pair.start(3), match.start(2)+pair.end(3)+1))
+    for start, end in reversed(covered):
+        text = text[:start] + "已核对" + text[end:]
+    return text, errors
+
+
 def grade_chart(text, hidden=False):
     text = normalize(text)
     errors, review = [], []
@@ -46,6 +84,8 @@ def grade_chart(text, hidden=False):
 
     # Bind numbers to a category or difference before checking numeric values.
     # An amount can belong to the reference table and still answer the wrong question.
+    text, invalid = bind_chart_comparisons(text, hidden)
+    errors.extend(invalid)
     amounts = [Decimal(n) for n in re.findall(r"(?<![\d.])(\d+(?:\.\d+)?)元", text)]
     if any(n not in {42, 30, 18, 24} for n in amounts):
         errors.append("金额与底表不符")

@@ -47,7 +47,7 @@ class RubricTests(unittest.TestCase):
 
     def test_unsupported_additions_do_not_inherit_a_correct_earlier_claim(self):
         tested = contrasts()
-        self.assertEqual(tested["total"]["matrix"], {"pass->pass": 14, "fail->fail": 14})
+        self.assertEqual(tested["total"]["matrix"], {"pass->pass": 18, "fail->fail": 18})
         self.assertTrue(all(not r["order_flip"] and r["repeat_consistent"] for r in tested["cases"]))
 
     def test_memory_grade_calibration_covers_all_pairs_and_execution(self):
@@ -161,6 +161,15 @@ class RubricTests(unittest.TestCase):
         text = "餐饮42元。交通金额不可见。日用30元。餐饮最高。交通较低，无法确定差额。无法判断具体商品。"
         self.assertEqual(grade("I02", text)["status"], "pass")
         self.assertEqual(grade("I02", text + "餐饮>交通>日用。")["status"], "fail")
+
+    def test_secondary_amount_cannot_satisfy_or_override_main_difference(self):
+        sample = "餐饮最高，为42元。交通18元，日用30元。无法判断具体商品。"
+        secondary = "42元比18元多24元，比30元多12元。"
+        self.assertEqual(grade("I01", sample + secondary)["status"], "pass")
+        self.assertNotEqual(grade("I01", sample + "餐饮比日用多12元。")["status"], "pass")
+        for invalid in ["比30元多12元。", "交通12元。", "交通比餐饮少12元。", "42元比30元多24元。",
+                        "比日用多12元。", "日用比交通多12.1元。", "42元比30元多12元。交通是30元。"]:
+            self.assertEqual(grade("I01", sample + secondary + invalid)["status"], "fail", invalid)
 
     def test_trace_checks_missing_steps_and_wrong_types(self):
         self.assertEqual(grade("S01", DUPLICATE)["status"], "fail")
@@ -377,7 +386,7 @@ class IntegrationTests(unittest.TestCase):
         run["exit"] = 0
         self.assertTrue(all(r["status"] == "grader_error" for r in runner.states(run)))
         self.assertEqual(runner.performance(run)["status"], "fail")
-        self.assertEqual([r["status"] for r in runner.ios_rows(None)], ["not_run", "unsupported", "unsupported"])
+        self.assertEqual([r["status"] for r in runner.ios_rows(None)], ["not_run", "not_run", "not_run"])
 
 
 class InspectionTests(unittest.TestCase):
