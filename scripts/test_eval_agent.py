@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import patch
 
 import eval_agent as runner
+from eval_overlap import summarize as overlap_summary
 from evalkit.challenges import challenge
 from evalkit.cost import estimate
 from evalkit.calibration import (DUPLICATE, LIMITS, OBSCURED, REFERENCE, STOP,
@@ -184,6 +185,18 @@ class HumanReviewTests(unittest.TestCase):
 
 
 class IntegrationTests(unittest.TestCase):
+    def test_overlap_distinguishes_retrieval_from_selection_and_rejects_duplicate_rows(self):
+        events = [dict(id=f"X{i:02}", priority=p, newer=n, variant="A", rank=int(n<4),
+                       ranked=min(n+1, 4), sent=1, chars=10, included=n==0)
+                  for i in range(1, 9) for p in (1, 3) for n in range(5)]
+        rows = overlap_summary(events, methods=("A",))
+        self.assertEqual(rows[0]["included"], 8)
+        self.assertEqual(len(rows[1]["lost_at_selection"]), 8)
+        self.assertEqual(len(rows[4]["lost_at_retrieval"]), 8)
+        for malformed in [events[:-1], events + [events[0]], [{**events[0], "rank": 0}] + events[1:]]:
+            with self.assertRaises(ValueError):
+                overlap_summary(malformed, methods=("A",))
+
     def test_recorded_usage_includes_failures_and_requires_complete_receipts(self):
         with tempfile.TemporaryDirectory() as path:
             root = Path(path)
