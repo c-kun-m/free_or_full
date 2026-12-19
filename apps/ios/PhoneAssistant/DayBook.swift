@@ -62,6 +62,7 @@ final class BookConnection {
             stamp INTEGER NOT NULL,amount INTEGER NOT NULL,category TEXT NOT NULL,
             payload TEXT NOT NULL, PRIMARY KEY(kind,id));
         CREATE INDEX IF NOT EXISTS day_range ON day_entries(kind,stamp DESC,id DESC);
+        CREATE INDEX IF NOT EXISTS expense_match ON day_entries(amount,stamp) WHERE kind='expense';
         CREATE TABLE IF NOT EXISTS expense_history(
             id TEXT NOT NULL,revision INTEGER NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(id,revision));
         CREATE TABLE IF NOT EXISTS book_setup(
