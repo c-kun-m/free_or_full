@@ -3,6 +3,22 @@ import XCTest
 // check-ios-local-ui.py always creates a fresh simulator for this test.
 // Never install this target on a phone or a simulator with a personal library.
 final class LocalFlowUITests: XCTestCase {
+    // A fresh simulator can drop or reorder a burst of non-ASCII keys on the
+    // first keyboard transition. Do not submit a different question as a
+    // test of routing, consent, or remote call counts.
+    @MainActor
+    private func enter(_ question: String, in field: XCUIElement) {
+        field.tap()
+        var expected = ""
+        for character in question {
+            expected.append(character)
+            field.typeText(String(character))
+            let typed = NSPredicate(format: "value == %@", expected)
+            XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: typed, evaluatedWith: field)], timeout: 4),
+                           .completed, "Typed text must exactly match the synthetic question")
+        }
+    }
+
     @MainActor
     private func capture(_ app: XCUIApplication, _ name: String) {
         let shot = XCTAttachment(screenshot: app.screenshot())
@@ -39,7 +55,10 @@ final class LocalFlowUITests: XCTestCase {
         app.launchArguments += ["-AppleLanguages", "(en)"]
         app.launch()
         let start = app.buttons["askAboutImage"]
-        XCTAssertTrue(start.waitForExistence(timeout: 20))
+        guard start.waitForExistence(timeout: 20) else {
+            let failure = app.staticTexts["fixtureFailed"]
+            return XCTFail(failure.exists ? failure.label : "No photo question control")
+        }
         start.tap()
         let picker = app.buttons["chooseQuestionImage"]
         XCTAssertTrue(picker.waitForExistence(timeout: 6))
@@ -86,16 +105,26 @@ final class LocalFlowUITests: XCTestCase {
         XCTAssertTrue(context.waitForExistence(timeout: 5))
         XCTAssertTrue(context.label.contains("本地模型"))
         let field = app.descendants(matching: .any)["messageInput"].firstMatch
-        field.tap()
-        field.typeText("茶园")
+        enter("今天花了多少钱", in: field)
+        app.buttons["sendMessage"].tap()
+        let reply = app.staticTexts["dayReply"]
+        XCTAssertTrue(reply.waitForExistence(timeout: 6))
+        XCTAssertTrue(reply.label.contains("还没有记录支出"))
+        XCTAssertTrue(context.label.contains("普通消息"), "A local question left recall enabled for the next prompt")
+        context.tap()
+        XCTAssertTrue(rank.waitForExistence(timeout: 5))
+        rank.tap()
+        XCTAssertTrue(allow.waitForExistence(timeout: 5))
+        allow.tap()
+        XCTAssertTrue(context.label.contains("本地模型"))
+        enter("茶园", in: field)
         app.buttons["sendMessage"].tap()
         XCTAssertTrue(app.staticTexts["南门或西门"].waitForExistence(timeout: 9))
         XCTAssertTrue(app.staticTexts["已用本地模型重排记忆"].exists)
         XCTAssertTrue(context.label.contains("普通消息"))
         capture(app, "hybrid answer")
 
-        field.tap()
-        field.typeText("合成图片打断")
+        enter("合成图片打断", in: field)
         start.tap()
         pickSyntheticPhoto(app)
         send.tap()

@@ -6,7 +6,14 @@ final class AssistantModel: ObservableObject {
     @Published var tasks: [TaskRecord] = []
     @Published var chats: [ChatTurnRecord] = []
     @Published private(set) var conversation: String?
-    @Published var draft = "" { didSet { scheduleCacheWrite() } }
+    @Published var draft = "" {
+        didSet {
+            if draft.allSatisfy(\.isWhitespace) && !oldValue.allSatisfy(\.isWhitespace) {
+                releaseMemoryConsent()
+            }
+            scheduleCacheWrite()
+        }
+    }
     @Published private(set) var supportsBook = false
     @Published private(set) var supportsRevocation = false
     @Published private(set) var deviceID: String?
@@ -28,6 +35,14 @@ final class AssistantModel: ObservableObject {
     }
     enum ContextChoice: Equatable { case regular, recall, hybrid(String), temporary }
     @Published var nextContext: ContextChoice = .regular
+    // An abandoned question cannot grant a different question access to
+    // memories. A request to skip context is more restrictive and survives.
+    func releaseMemoryConsent() {
+        switch nextContext {
+        case .hybrid, .recall: nextContext = .regular
+        case .regular, .temporary: break
+        }
+    }
     @Published private(set) var hasMemory = false
     @Published private(set) var offlineMemory: [MemoryEntry]?
     private var memoryRevision = 0
@@ -394,6 +409,7 @@ final class AssistantModel: ObservableObject {
                     guard self.epoch == expected, !Task.isCancelled else { return }
                     self.socket?.cancel(with: .goingAway, reason: nil)
                     self.silence()
+                    self.releaseMemoryConsent()
                     self.isConnected = false
                     self.connectionIssue = error.localizedDescription
                     if (error as? ClientError)?.requiresPairing == true {
@@ -411,6 +427,7 @@ final class AssistantModel: ObservableObject {
     func reconnect() async { pause(); await resume() }
     func pause() {
         silence()
+        releaseMemoryConsent()
         cacheWrite?.cancel(); cacheWrite = nil
         try? persist()
         epoch += 1

@@ -196,7 +196,10 @@ struct ContentView: View {
 
     private var spoken: some View {
         composed
-        .onChange(of: tab) { _, _ in hush() }
+        .onChange(of: tab) { _, next in
+            if next != 0 { model.releaseMemoryConsent() }
+            hush()
+        }
         .onChange(of: readReplies) { _, enabled in if !enabled { hush() } }
         .onChange(of: bargeWhileReading) { _, enabled in if !enabled && voice.monitoring { hush() } }
         .onChange(of: model.narration) { old, next in
@@ -215,7 +218,12 @@ struct ContentView: View {
         .onChange(of: voice.wakeReady) { _, capture in
             guard let capture, canArm else { return }
             if let query = WakeWindow.query(capture.text, enabled: wakeLocalQueries) {
-                Task { if canArm { await day.command(query, original: capture.text) } }
+                Task {
+                    if canArm {
+                        model.nextContext = .regular
+                        await day.command(query, original: capture.text)
+                    }
+                }
             } else { model.draft = capture.text }
         }
         .onChange(of: voice.bargeCount) { _, _ in
@@ -280,6 +288,7 @@ struct ContentView: View {
                 day.show(DayReply("请先连接支持研究任务的电脑。问题已留在输入框，没有发给聊天模型。"))
             }
         } else if ["研究进度", "查看研究进度", "查看目标", "查看电脑任务"].contains(text.trimmingCharacters(in: .whitespacesAndNewlines)) {
+            model.nextContext = .regular
             model.draft = ""
             day.show(nil)
             tab = 3
@@ -298,6 +307,7 @@ struct ContentView: View {
                 }
             }
         } else if let command = LocalCommand.parse(text) {
+            model.nextContext = .regular
             if case .spending = command { model.draft = "" }
             if case .activityReport = command { model.draft = "" }
             if case .upcoming = command { model.draft = "" }

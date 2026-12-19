@@ -210,6 +210,36 @@ final class AssistantModelTests: XCTestCase {
         XCTAssertNil(requests.last?.embedding_model)
     }
 
+    func testAbandoningAQuestionClearsPermissionButDoesNotOptIntoHistory() async throws {
+        let transport = TestTransport()
+        await transport.rankingModels()
+        let (model, _) = try await makeModel(transport)
+        model.chooseChatModel("ollama/local")
+        let target = try XCTUnwrap(model.hybridTarget)
+        for choice in [AssistantModel.ContextChoice.recall, .hybrid(target)] {
+            model.nextContext = choice
+            model.draft = "旧问题"
+            model.draft += "补充"
+            XCTAssertEqual(model.nextContext, choice)
+            model.draft = " \n"
+            XCTAssertEqual(model.nextContext, .regular)
+            model.draft = "新问题"
+            await model.send()
+            model.nextContext = choice
+            model.pause()
+            XCTAssertEqual(model.nextContext, .regular)
+            try await model.synchronize()
+        }
+        let requests = await transport.requests
+        XCTAssertEqual(requests.count, 2)
+        XCTAssertTrue(requests.allSatisfy { $0.use_memory == nil && $0.embedding_model == nil })
+        model.nextContext = .temporary
+        model.draft = "这次跳过"
+        model.draft = ""
+        model.pause()
+        XCTAssertEqual(model.nextContext, .temporary)
+    }
+
     func testLocalOnlyMemoryFlagSurvivesOfflineSnapshot() async throws {
         let transport = TestTransport()
         let (model, file) = try await makeModel(transport)
