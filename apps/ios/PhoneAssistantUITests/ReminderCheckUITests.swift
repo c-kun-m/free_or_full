@@ -12,12 +12,17 @@ final class ReminderCheckUITests: XCTestCase {
         if !link.isHittable { app.swipeUp() }
         guard link.waitForExistence(timeout: 5) else { return XCTFail("Test guide unavailable") }
         link.tap()
+        for key in ["noticePermission", "alarmPermission"] {
+            let line = app.descendants(matching: .any).matching(identifier: key).firstMatch
+            XCTAssertTrue(line.waitForExistence(timeout: 6), "Missing status \(key)")
+        }
         let button = app.buttons["sample-voiceNotice"]
-        guard button.waitForExistence(timeout: 6) else { return XCTFail("Draft button unavailable") }
         let guide = XCTAttachment(screenshot: app.screenshot())
         guide.name = "Watch test guide"
         guide.lifetime = .keepAlways
         add(guide)
+        if !button.isHittable { app.swipeUp() }
+        guard button.waitForExistence(timeout: 6) else { return XCTFail("Draft button unavailable") }
         button.tap()
         let title = app.textFields["agendaTitle"]
         XCTAssertTrue(title.waitForExistence(timeout: 6))
@@ -32,6 +37,7 @@ final class ReminderCheckUITests: XCTestCase {
         XCTAssertEqual(speak.value as? String, "0")
         XCTAssertFalse(speak.isEnabled)
         app.buttons["取消"].tap()
+        if !button.isHittable { app.swipeUp() }
         XCTAssertTrue(button.waitForExistence(timeout: 5))
     }
 }

@@ -6,6 +6,93 @@ import AlarmKit
 import ActivityKit
 #endif
 
+// A read-only snapshot of settings available to this iPhone app. It does
+// not request authorization, inspect watch data, or schedule any alerts.
+struct ReminderAccess: Equatable, Sendable {
+    enum Permission: String, Sendable {
+        case allowed = "已允许"
+        case undecided = "未询问"
+        case denied = "已关闭"
+        case quiet = "安静送达"
+        case temporary = "临时允许"
+        case unavailable = "不可用"
+        case unknown = "未能确认"
+
+        init(_ status: UNAuthorizationStatus) {
+            switch status {
+            case .notDetermined: self = .undecided
+            case .denied: self = .denied
+            case .authorized: self = .allowed
+            case .provisional: self = .quiet
+            case .ephemeral: self = .temporary
+            @unknown default: self = .unknown
+            }
+        }
+    }
+
+    enum Setting: String, Sendable {
+        case on = "开启"
+        case off = "关闭"
+        case unavailable = "不可用"
+        case unknown = "未能确认"
+
+        init(_ value: UNNotificationSetting) {
+            switch value {
+            case .enabled: self = .on
+            case .disabled: self = .off
+            case .notSupported: self = .unavailable
+            @unknown default: self = .unknown
+            }
+        }
+    }
+
+    let notifications: Permission
+    let sound: Setting
+    let lockScreen: Setting
+    let alarm: Permission
+
+    var configurable: Bool {
+        [.allowed, .temporary, .quiet].contains(notifications)
+    }
+
+    var advice: String {
+        switch notifications {
+        case .undecided: "确认保存第一条通知提醒时，系统才会询问权限。"
+        case .denied: "要试普通通知，请先在设置里允许小管家发送通知。闹钟单独授权。"
+        case .quiet: "当前仅安静送达。要测试声音，请调整通知设置。"
+        case .temporary: "当前授权有时间限制，测试前请重新确认。"
+        case .unavailable, .unknown: "请在 iPhone 设置里核对通知权限。"
+        case .allowed:
+            if sound != .on {
+                "通知声音未确认开启。请先检查声音设置，再试通知朗读。"
+            } else if lockScreen != .on {
+                "锁定屏幕显示未确认开启。请结合隐私需要，检查锁屏显示设置。"
+            } else {
+                "通知权限已允许。静音、专注模式和手表设置仍可能影响实际提示。"
+            }
+        }
+    }
+
+    @MainActor
+    static func read() async -> Self {
+        let settings = await UNUserNotificationCenter.current().notificationSettings()
+        var alarm: Permission = .unavailable
+        #if canImport(AlarmKit)
+        if #available(iOS 26.0, *) {
+            switch AlarmManager.shared.authorizationState {
+            case .authorized: alarm = .allowed
+            case .denied: alarm = .denied
+            case .notDetermined: alarm = .undecided
+            @unknown default: alarm = .unknown
+            }
+        }
+        #endif
+        return Self(notifications: Permission(settings.authorizationStatus),
+                    sound: Setting(settings.soundSetting), lockScreen: Setting(settings.lockScreenSetting),
+                    alarm: alarm)
+    }
+}
+
 final class ForegroundAlerts: NSObject, UNUserNotificationCenterDelegate, @unchecked Sendable {
     static let shared = ForegroundAlerts()
     func userNotificationCenter(_ center: UNUserNotificationCenter,

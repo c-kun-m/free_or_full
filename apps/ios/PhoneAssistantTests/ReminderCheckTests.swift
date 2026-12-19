@@ -4,6 +4,35 @@ import XCTest
 
 @MainActor
 final class ReminderCheckTests: XCTestCase {
+    func testReadinessKeepsAlarmAndNotificationAccessSeparate() {
+        let noAudio = ReminderAccess(notifications: .allowed, sound: .off, lockScreen: .on, alarm: .allowed)
+        XCTAssertTrue(noAudio.configurable)
+        XCTAssertTrue(noAudio.advice.contains("声音"))
+        let noLock = ReminderAccess(notifications: .allowed, sound: .on, lockScreen: .off, alarm: .denied)
+        XCTAssertTrue(noLock.advice.contains("锁定屏幕"))
+        let disabled = ReminderAccess(notifications: .denied, sound: .on, lockScreen: .on, alarm: .allowed)
+        XCTAssertFalse(disabled.configurable)
+        XCTAssertTrue(disabled.advice.contains("单独授权"))
+        let notYet = ReminderAccess(notifications: .undecided, sound: .off, lockScreen: .off, alarm: .unavailable)
+        XCTAssertFalse(notYet.configurable)
+        XCTAssertTrue(notYet.advice.contains("确认保存"))
+        XCTAssertEqual(ReminderAccess.Permission(.provisional), .quiet)
+        XCTAssertEqual(ReminderAccess.Permission(.ephemeral), .temporary)
+        XCTAssertEqual(ReminderAccess.Setting(.notSupported), .unavailable)
+    }
+
+    func testReadingStatusDoesNotAskForPermissionOrSchedule() async {
+        let center = UNUserNotificationCenter.current()
+        let before = await center.notificationSettings().authorizationStatus
+        let original = Set(await center.pendingNotificationRequests().map(\.identifier))
+        let current = await ReminderAccess.read()
+        let after = await center.notificationSettings().authorizationStatus
+        let pending = Set(await center.pendingNotificationRequests().map(\.identifier))
+        XCTAssertEqual(before, after)
+        XCTAssertEqual(current.notifications, ReminderAccess.Permission(before))
+        XCTAssertEqual(original, pending)
+    }
+
     func testW01W02ActualNotificationRequestIsChannelSpecific() throws {
         let now = Date()
         let reminder = ReminderSample.notice.draft(at: now).item

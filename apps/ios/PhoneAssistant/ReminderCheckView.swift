@@ -36,11 +36,40 @@ enum ReminderSample: String, CaseIterable, Identifiable {
 
 struct ReminderCheckView: View {
     @EnvironmentObject private var day: DayModel
+    @Environment(\.scenePhase) private var scene
+    @State private var access: ReminderAccess?
 
     var body: some View {
         List {
             Section("准备") {
                 Text("佩戴并解锁已配对的 Apple Watch，检查连接、通知镜像、声音和专注设置。先用普通通知，再单独测试闹钟。")
+            }
+            Section {
+                if let access {
+                    LabeledContent("普通通知", value: access.notifications.rawValue)
+                        .accessibilityIdentifier("noticePermission")
+                    if access.configurable {
+                        LabeledContent("通知声音", value: access.sound.rawValue)
+                        LabeledContent("锁定屏幕显示", value: access.lockScreen.rawValue)
+                    }
+                    LabeledContent("系统闹钟", value: access.alarm.rawValue)
+                        .accessibilityIdentifier("alarmPermission")
+                    if access.notifications == .denied || access.configurable,
+                       let url = URL(string: UIApplication.openNotificationSettingsURLString) {
+                        Link("打开通知设置", destination: url)
+                    }
+                    if access.alarm == .denied, let url = URL(string: UIApplication.openSettingsURLString) {
+                        Link("打开小管家设置以检查闹钟", destination: url)
+                    }
+                } else {
+                    ProgressView("正在读取 iPhone 设置…")
+                }
+            } header: {
+                Text("当前 iPhone 的权限")
+            } footer: {
+                if let access {
+                    Text(access.advice + " 这里只显示手机设置，手表是否收到需要实际确认。")
+                }
             }
             Section {
                 ForEach(ReminderSample.allCases) { sample in
@@ -71,5 +100,10 @@ struct ReminderCheckView: View {
         }
         .navigationTitle("手表提醒测试")
         .navigationBarTitleDisplayMode(.inline)
+        .task(id: scene) {
+            guard scene == .active else { access = nil; return }
+            let current = await ReminderAccess.read()
+            if !Task.isCancelled { access = current }
+        }
     }
 }
