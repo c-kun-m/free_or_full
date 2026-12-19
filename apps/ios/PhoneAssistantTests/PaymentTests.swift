@@ -273,6 +273,56 @@ final class PaymentTests: XCTestCase {
         print("PAYMENT_IN_MEMORY_MS n=\(times.count) p50=\(times.sorted()[149]) p95=\(times.sorted()[284])")
     }
 
+    func testFullInboxWithTenThousandExpensesOnDisk() async throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appending(path: "inbox.sqlite")
+        let book = DayBook(url: url)
+        let start = Date(timeIntervalSince1970: 1_750_000_000)
+        let batch = start.addingTimeInterval(10_000 * 60)
+        for page in 0..<20 {
+            var group = [Expense]()
+            for i in 0..<500 {
+                let instant = start.addingTimeInterval(Double(page * 500 + i) * 60)
+                group.append(Expense(date: page == 19 ? batch : instant, title: "合成消费", fen: 2_500))
+            }
+            _ = try await book.save(group)
+        }
+        await book.close() // Include the checkpointed WAL in the file size.
+        let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize
+        print("PA_PAYMENT disk10k bytes=\(try XCTUnwrap(size))")
+        // Compare normally spaced transactions and an import where 500
+        // historical payments have the same timestamp. Timing excludes UI.
+        for (label, time) in [("spread", start.addingTimeInterval(1_000 * 60)), ("cluster", batch)] {
+            try await book.setPaymentSource(.wechat, enabled: true)
+            var writes = [Double](), reads = [Double]()
+            for n in 1...DayBook.paymentLimit {
+                var input = paid
+                input.body = "实付 \(n).00 元"
+                let t = DispatchTime.now().uptimeNanoseconds
+                let receipt = try await book.receivePayment(input, now: time)
+                let end = DispatchTime.now().uptimeNanoseconds
+                XCTAssertEqual(receipt, .accepted)
+                writes.append(Double(end - t) / 1e6)
+            }
+            for n in 0...100 {
+                let t = DispatchTime.now().uptimeNanoseconds
+                let snapshot = try await book.paymentInbox()
+                let end = DispatchTime.now().uptimeNanoseconds
+                XCTAssertEqual(snapshot.items.count, DayBook.paymentLimit)
+                XCTAssertEqual(snapshot.items.filter(\.possibleDuplicate).map(\.match.fen), [2_500])
+                XCTAssertEqual(snapshot.batchDraft?.entries.count, 10)
+                if n > 0 { reads.append(Double(end - t) / 1e6) }
+            }
+            reads.sort()
+            writes.sort()
+            print("PA_PAYMENT disk10k \(label) inbox=\(DayBook.paymentLimit) write_ms_p95=\(writes[284]) " +
+                  "read_n=100 read_ms_p50=\(reads[49]) read_ms_p95=\(reads[94]) read_ms_p99=\(reads[98])")
+            try await book.clearPayments()
+        }
+        await book.close()
+    }
+
     func testBatchExcludesRefundsAndDuplicatesAndPreservesSkippedRows() async throws {
         let book = DayBook(url: nil)
         try await book.setPaymentSource(.wechat, enabled: true)
