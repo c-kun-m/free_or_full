@@ -11,6 +11,7 @@ final class PaymentFlowUITests: XCTestCase {
 
     @MainActor
     func testIntentToReviewToTodayTotal() {
+        continueAfterFailure = false
         let app = XCUIApplication()
         app.launch()
         let tab = app.tabBars.buttons["今日"]
@@ -83,5 +84,17 @@ final class PaymentFlowUITests: XCTestCase {
         guard total.waitForExistence(timeout: 6) else { return XCTFail("Today unavailable") }
         XCTAssertTrue(total.label.contains("37.50"), total.label)
         capture(app, "today after saving")
+
+        app.tabBars.buttons["聊天"].tap()
+        let field = app.descendants(matching: .any)["messageInput"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        enter("今天支出简报", in: field)
+        app.buttons["sendMessage"].tap()
+        let brief = app.staticTexts["dayReply"]
+        XCTAssertTrue(brief.waitForExistence(timeout: 6))
+        XCTAssertTrue(brief.label.contains("已记 2 笔，37.50 元"), brief.label)
+        XCTAssertTrue(brief.label.contains("记录不足，无法比较"))
+        XCTAssertFalse(brief.label.contains("%"))
+        capture(app, "payment local report")
     }
 }

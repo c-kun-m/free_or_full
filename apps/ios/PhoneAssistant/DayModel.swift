@@ -150,6 +150,14 @@ final class DayModel: ObservableObject {
             reply = DayReply(text)
         case .expenses(let drafts):
             sheet = ExpenseDraft(entries: drafts, original: original)
+        case .spendingReport(let query):
+            do {
+                let text = try await book.spendingReport(query, at: date)
+                guard latestCommand == id && !Task.isCancelled else { return }
+                reply = DayReply(text, period: query.period, offset: query.offset)
+            } catch {
+                if latestCommand == id { reply = DayReply(error.localizedDescription) }
+            }
         case .spending(let range, let back):
             do {
                 let summary = try await book.spending(range.interval(at: date, offset: back))

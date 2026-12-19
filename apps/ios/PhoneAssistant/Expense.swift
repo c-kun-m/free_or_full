@@ -95,10 +95,13 @@ enum BookPeriod: String, CaseIterable, Identifiable, Sendable {
         case (.day, 0): "今天"
         case (.day, -1): "昨天"
         case (.day, -2): "前天"
+        case (.day, -3): "大前天"
         case (.week, 0): "本周"
         case (.week, -1): "上周"
+        case (.week, -2): "上上周"
         case (.month, 0): "本月"
         case (.month, -1): "上月"
+        case (.month, -2): "上上月"
         default: "这段时间"
         }
     }

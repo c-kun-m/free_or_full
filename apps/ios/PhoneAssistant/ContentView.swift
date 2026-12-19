@@ -309,6 +309,7 @@ struct ContentView: View {
         } else if let command = LocalCommand.parse(text) {
             model.nextContext = .regular
             if case .spending = command { model.draft = "" }
+            if case .spendingReport = command { model.draft = "" }
             if case .activityReport = command { model.draft = "" }
             if case .upcoming = command { model.draft = "" }
             Task { await day.command(command, original: text) }
@@ -428,7 +429,7 @@ private struct WelcomeSection: View {
                     .font(.system(size: 38, weight: .medium)).foregroundStyle(.tint)
                     .accessibilityHidden(true)
                 Text("先从今天开始").font(.title2.bold())
-                Text("输入「午饭 25 元」或「明早八点提醒我带电脑」。记账和行程可以离线使用。")
+                Text("输入「午饭 25 元」「上周支出简报」或「明早八点提醒我带电脑」。记账、查账和行程都能离线使用。")
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Button(action: pair) {
                     Text("配对电脑").frame(maxWidth: .infinity)

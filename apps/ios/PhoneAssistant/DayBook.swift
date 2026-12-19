@@ -293,15 +293,44 @@ actor DayBook {
     }
 
     func spending(_ interval: DateInterval) throws -> Spending {
-        let groups = try connection().read("""
-            SELECT category,count(*),sum(amount) FROM day_entries
-            WHERE kind='expense' AND stamp>=? AND stamp<? GROUP BY category
-            ORDER BY sum(amount) DESC,category
-            """, range(interval)) { row -> Spending.Group in
-            guard let kind = ExpenseKind(rawValue: String(cString: sqlite3_column_text(row, 0))) else { throw BookError.corrupt }
-            return .init(kind: kind, count: Int(sqlite3_column_int64(row, 1)), fen: sqlite3_column_int64(row, 2))
+        try spendingGroups([interval])[0]
+    }
+
+    func spendingReport(_ question: SpendingQuestion, at now: Date,
+                        calendar: Calendar = BookPeriod.calendar) throws -> String {
+        let intervals = question.intervals(at: now, calendar: calendar)
+        return try question.answer(spendingGroups(intervals, through: now))
+    }
+
+    // A single SELECT takes one snapshot, even if another connection imports
+    // records during a comparison. Read only aggregates and never inbox rows.
+    private func spendingGroups(_ intervals: [DateInterval], through date: Date? = nil) throws -> [Spending] {
+        guard (1...2).contains(intervals.count) else { throw BookError.invalid }
+        let end = try date.map { try stamp($0) + 1 } ?? Int64.max
+        var fields = [Field]()
+        let parts = try intervals.enumerated().map { index, interval in
+            fields += [.number(try stamp(interval.start)), .number(min(end, try stamp(interval.end)))]
+            return """
+                SELECT category,count(*),sum(amount),\(index) FROM day_entries
+                WHERE kind='expense' AND stamp>=? AND stamp<? GROUP BY category
+                """
         }
-        return Spending(groups: groups)
+        let sql = parts.joined(separator: " UNION ALL ") + " ORDER BY 4,3 DESC,1"
+        var result = Array(repeating: [Spending.Group](), count: intervals.count)
+        let groups = try connection().read(sql, fields) { row -> (Int, Spending.Group) in
+            guard let kind = ExpenseKind(rawValue: String(cString: sqlite3_column_text(row, 0))) else { throw BookError.corrupt }
+            let fen = sqlite3_column_int64(row, 2)
+            guard fen > 0 else { throw BookError.corrupt }
+            return (Int(sqlite3_column_int(row, 3)),
+                    .init(kind: kind, count: Int(sqlite3_column_int64(row, 1)), fen: fen))
+        }
+        var totals = Array(repeating: Int64(0), count: intervals.count)
+        for (index, value) in groups {
+            guard result.indices.contains(index), value.fen <= Int64.max - totals[index] else { throw BookError.corrupt }
+            result[index].append(value)
+            totals[index] += value.fen
+        }
+        return result.map(Spending.init(groups:))
     }
 
     func overview(_ interval: DateInterval, count: Int) throws -> (Spending, [Expense]) {

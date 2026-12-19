@@ -40,7 +40,7 @@ struct WakeWindow {
         guard enabled, ResearchPrompt.parse(phrase) == nil, OfflineLookup.parse(phrase) == nil,
               let command = LocalCommand.parse(phrase) else { return nil }
         switch command {
-        case .upcoming, .spending, .activityReport: return command
+        case .upcoming, .spending, .spendingReport, .activityReport: return command
         default: return nil
         }
     }

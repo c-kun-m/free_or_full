@@ -9,6 +9,7 @@ enum LocalCommand: Equatable, Sendable {
     case expenses([Expense])
     case correct(ExpenseCorrection)
     case spending(BookPeriod, Int)
+    case spendingReport(SpendingQuestion)
     case clarify(String)
 
     var buttonLabel: String {
@@ -20,7 +21,7 @@ enum LocalCommand: Equatable, Sendable {
         case .upcoming: "查看行程"
         case .expenses: "核对支出"
         case .correct: "更正支出"
-        case .spending: "本机查账"
+        case .spending, .spendingReport: "本机查账"
         case .clarify: "查看提示"
         }
     }
@@ -63,23 +64,21 @@ private enum ExpenseCommands {
         var text = input.trimmingCharacters(in: ends)
             .folding(options: .widthInsensitive, locale: Locale(identifier: "zh_CN"))
         let compact = text.filter { !$0.isWhitespace }
-        let timing = periods.first { compact.contains($0.0) }
-        let asks = ["多少钱","支出多少","花多少","花了多少","消费多少","消费了多少","总支出","账单","花销","支出合计","花费多少","支出统计"]
-        let financial = ["花","付","支出","账单","消费","花销","记账"].contains { compact.contains($0) }
-        let looksLikeQuery = compact.count <= 40 && financial && asks.contains { compact.contains($0) }
+        let asks = ["多少钱","支出多少","花多少","花了多少","消费多少","消费了多少","总支出","账单","花销","支出合计","花费多少","支出统计",
+                    "支出简报","支出报告","消费简报","消费报告","支出了多少","花费了多少","支出是多少","差多少","支出对比"]
+        let financial = ["花","付","支出","账单","消费","花销","记账","退款"].contains { compact.contains($0) }
+        if ["查账单", "查账", "查看支出统计"].contains(compact) { return .spending(.day, 0) }
+        let looksLikeQuery = financial && asks.contains { compact.contains($0) }
         if looksLikeQuery {
-            if ["预算","预计","如果","大概会","应该","怎么","导入","分析","提醒","微信","支付宝"].contains(where: { compact.contains($0) }) {
+            if ["微信", "支付宝", "银行卡"].contains(where: { compact.contains($0) }) {
+                return .clarify("账本还不能按支付渠道筛选。可改问「本月交通支出多少」。本条未发送到电脑。")
+            }
+            if ["预算","预计","如果","大概会","应该","怎么","导入","分析","提醒"].contains(where: { compact.contains($0) }) {
                 return nil
             }
-            guard let timing else {
-                if compact == "查账单" || compact == "查账" || compact == "查看支出统计" { return .spending(.day, 0) }
-                return .clarify("请指定要查看的日期范围，例如「这周花了多少钱」。")
-            }
-            if periods.contains(where: { $0.1 != timing.1 && compact.contains($0.0) }) ||
-                ["多少美元","多少钱能","为什么","谁","什么","买得起"].contains(where: { compact.contains($0) }) {
-                return .clarify("一次可查一天、一周或一个月的支出合计。")
-            }
-            return .spending(timing.1, timing.2)
+            // Every part of the requested scope must be accounted for. An
+            // unknown item or second date must never produce a grand total.
+            return SpendingQuestion.parse(compact, periods: periods)
         }
 
         let led = explicit(text)

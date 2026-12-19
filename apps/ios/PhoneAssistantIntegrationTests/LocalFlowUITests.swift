@@ -3,22 +3,6 @@ import XCTest
 // check-ios-local-ui.py always creates a fresh simulator for this test.
 // Never install this target on a phone or a simulator with a personal library.
 final class LocalFlowUITests: XCTestCase {
-    // A fresh simulator can drop or reorder a burst of non-ASCII keys on the
-    // first keyboard transition. Do not submit a different question as a
-    // test of routing, consent, or remote call counts.
-    @MainActor
-    private func enter(_ question: String, in field: XCUIElement) {
-        field.tap()
-        var expected = ""
-        for character in question {
-            expected.append(character)
-            field.typeText(String(character))
-            let typed = NSPredicate(format: "value == %@", expected)
-            XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: typed, evaluatedWith: field)], timeout: 4),
-                           .completed, "Typed text must exactly match the synthetic question")
-        }
-    }
-
     @MainActor
     private func capture(_ app: XCUIApplication, _ name: String) {
         let shot = XCTAttachment(screenshot: app.screenshot())
