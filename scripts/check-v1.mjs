@@ -253,6 +253,14 @@ async function checkBackground(request){
   console.log('background quota: 2/2, foreground accepted');
 }
 
+if (process.argv.includes('--bench-local-stream')) {
+  assert.deepEqual(process.argv.slice(2),['--bench-local-stream']);
+  const { benchmarkModel } = await import('./bench-local-stream.mjs');
+  const rows = await benchmarkModel(run=>withHost(dir=>native(dir,true),run));
+  await new Promise((done,fail)=>process.stdout.write(JSON.stringify(rows)+'\n',err=>err?fail(err):done()));
+  process.exit(0);
+}
+
 // Isolate the native service for alternating old/new binary measurements.
 // Run each comparison on an otherwise idle host, using PA_DEMO_EXE.
 if (process.argv.includes('--bench-paired')) {

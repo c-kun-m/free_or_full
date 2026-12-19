@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 import eval_agent as runner
 import eval_delivery as delivery
+import eval_stream as stream
 from eval_overlap import OVERLAP_RULES, summarize as overlap_summary
 from eval_semantic import aggregate as aggregate_semantic, archive_results, check_usage, score_trials
 from evalkit.challenges import challenge
@@ -492,6 +493,20 @@ class DeliveryTests(unittest.TestCase):
         delay = out["short"]["ms"]["delivery_ms"]
         self.assertEqual((delay["median_p95"], delay["pooled"]["p95"]), (95, 185))
         self.assertEqual((out["stop"]["n"], out["stop"]["reads"], out["stop"]["versions"]), (300, 300, 900))
+
+    def test_local_model_requires_aligned_samples_and_usage(self):
+        sample = dict(answer="明天", input_tokens=10, output_tokens=3, upstream_ms=5,
+                      delivery_ms=30, first_ms=35, complete_ms=99, reads=1, versions=2)
+        rows = [{**sample, "round": n, "host": h, "id": i, "prompt": i}
+                for n in range(1, 5) for h in ("before", "current") for i in stream.IDS]
+        hosts = ("before", "current")
+        stats = stream.summarize(rows, hosts)
+        self.assertEqual(stats["before"]["input_tokens"], 120)
+        self.assertIn("12/12", stream.report(stats, rows))
+        for key, value in (("round", 3), ("id", "L02"), ("host", "other"), ("prompt", "changed"),
+                           ("first_ms", 99), ("output_tokens", 129), ("reads", True), ("answer", " ")):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                stream.summarize([{**rows[0], key: value}, *rows[1:]], hosts)
 
     def test_reject_missing_duplicates_and_bad_receipts(self):
         rows = self.run_data["events"]

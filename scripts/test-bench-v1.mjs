@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { order, summarize } from './bench-v1.mjs';
+import { readDelivery } from './bench-local-stream.mjs';
 
 function samples(){
   const make = v => ({first:Array(50).fill(10),cancelled:Array(50).fill(v)});
@@ -36,4 +37,34 @@ test('partial, malformed and non-numeric timing samples are rejected',()=>{
     breakIt(data);
     assert.throws(()=>summarize(data));
   }
+});
+
+function simulate(changes={}) {
+  const rows=[
+    {version:1,status:'running',output:''},
+    {version:2,status:'running',output:' '},
+    {version:4,status:'succeeded',output:' 蓝色'}
+  ];
+  const clock=[1,8,13];
+  const events=[1,2,3,4];
+  const trial={index:0,text:' 蓝色',firstChunk:10,input:25,output:3,...changes};
+  return readDelivery(trial,async()=>({id:'turn',...rows.shift()}),async()=>{
+    const version=events.shift();
+    return {payload:{version,chat_id:'turn',status:version===4?'succeeded':'running'}};
+  },()=>clock.shift());
+}
+
+test('counts a decoded nonblank answer and drains events overtaken by GET',async()=>{
+  const row=await simulate();
+  assert.equal(row.reads,2);
+  assert.equal(row.versions,4);
+  assert.equal(row.first_ms,12);
+  assert.equal(row.delivery_ms,3);
+  assert.equal(row.complete_ms,12);
+});
+
+test('rejects lost text, impossible timing and missing provider usage',async()=>{
+  await assert.rejects(simulate({text:' 蓝色。'}));
+  await assert.rejects(simulate({firstChunk:14}));
+  await assert.rejects(simulate({input:0}));
 });
