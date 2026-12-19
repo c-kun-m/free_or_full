@@ -17,9 +17,12 @@ struct DayReply: Identifiable, Equatable {
     let period: BookPeriod?
     let offset: Int
     let allowAutomaticRead: Bool
+    let report: SpendingReport?
 
-    init(_ text: String, period: BookPeriod? = nil, offset: Int = 0, allowAutomaticRead: Bool = true) {
+    init(_ text: String, period: BookPeriod? = nil, offset: Int = 0, allowAutomaticRead: Bool = true,
+         report: SpendingReport? = nil) {
         self.allowAutomaticRead = allowAutomaticRead
+        self.report = report
         self.text = text
         self.period = period
         self.offset = offset
@@ -152,9 +155,9 @@ final class DayModel: ObservableObject {
             sheet = ExpenseDraft(entries: drafts, original: original)
         case .spendingReport(let query):
             do {
-                let text = try await book.spendingReport(query, at: date)
+                let report = try await book.spendingReport(query, at: date)
                 guard latestCommand == id && !Task.isCancelled else { return }
-                reply = DayReply(text, period: query.period, offset: query.offset)
+                reply = DayReply(report.text, period: query.period, offset: query.offset, report: report)
             } catch {
                 if latestCommand == id { reply = DayReply(error.localizedDescription) }
             }

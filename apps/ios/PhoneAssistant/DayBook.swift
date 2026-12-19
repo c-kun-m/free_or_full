@@ -297,9 +297,10 @@ actor DayBook {
     }
 
     func spendingReport(_ question: SpendingQuestion, at now: Date,
-                        calendar: Calendar = BookPeriod.calendar) throws -> String {
+                        calendar: Calendar = BookPeriod.calendar) throws -> SpendingReport {
         let intervals = question.intervals(at: now, calendar: calendar)
-        return try question.answer(spendingGroups(intervals, through: now))
+        return try SpendingReport(question, intervals: intervals, groups: spendingGroups(intervals, through: now),
+                                  at: now, timeZone: calendar.timeZone)
     }
 
     // A single SELECT takes one snapshot, even if another connection imports

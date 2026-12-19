@@ -96,5 +96,14 @@ final class PaymentFlowUITests: XCTestCase {
         XCTAssertTrue(brief.label.contains("记录不足，无法比较"))
         XCTAssertFalse(brief.label.contains("%"))
         capture(app, "payment local report")
+        app.buttons["expandSpendingReport"].tap()
+        let narrative = app.staticTexts["spendingNarrative"]
+        XCTAssertTrue(narrative.waitForExistence(timeout: 6))
+        XCTAssertTrue(narrative.label.contains("已记 2 笔，37.50 元"))
+        XCTAssertEqual(app.staticTexts["reportAmount"].label, "合计 37.50 元")
+        XCTAssertTrue(app.descendants(matching: .any)["reportNoRecords"].firstMatch.exists)
+        capture(app, "spending details")
+        app.buttons["closeSpendingReport"].tap()
+        XCTAssertTrue(brief.waitForExistence(timeout: 4))
     }
 }

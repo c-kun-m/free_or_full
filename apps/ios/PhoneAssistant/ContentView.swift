@@ -15,6 +15,7 @@ struct ContentView: View {
     @State private var dictationPrefix = ""
     @State private var showPairing = false
     @State private var photoTarget: PhotoDestination?
+    @State private var spendingReport: SpendingReport?
     @State private var delegated: ResearchPrompt?
 
     private var conversations: [ChatTurnRecord] {
@@ -207,6 +208,7 @@ struct ContentView: View {
             else if old != nil && next == nil && voice.automatic && voice.isSpeaking { voice.stopSpeaking() }
         }
         .onChange(of: day.reply) { _, reply in
+            if spendingReport?.id != reply?.report?.id { spendingReport = nil }
             if let reply, reply.allowAutomaticRead && readReplies && canRead { read(reply.text) }
         }
         .onChange(of: voice.captured) { old, capture in
@@ -249,6 +251,7 @@ struct ContentView: View {
         .sheet(item: $photoTarget) { target in
             ImageQuestion(target: target, narrate: readReplies).environmentObject(model)
         }
+        .sheet(item: $spendingReport) { SpendingReportView(report: $0) }
         .alert("助手提示", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) {
             Button("知道了") { model.error = nil }
         } message: { Text(model.error ?? "") }
@@ -328,7 +331,11 @@ struct ContentView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("本机处理").font(.caption).foregroundStyle(.secondary)
                         Text(reply.text).font(.callout).lineLimit(7).textSelection(.enabled).accessibilityIdentifier("dayReply")
-                        if let period = reply.period {
+                        if let report = reply.report {
+                            Button("展开简报", systemImage: "chart.bar") { spendingReport = report }
+                                .font(.subheadline)
+                                .accessibilityIdentifier("expandSpendingReport")
+                        } else if let period = reply.period {
                             Button("查看明细") { day.choose(period, offset: reply.offset); tab = 1 }
                                 .font(.subheadline)
                         }

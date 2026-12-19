@@ -1,6 +1,6 @@
 import SwiftUI
 
-private extension ExpenseKind {
+extension ExpenseKind {
     var tint: Color {
         switch self {
         case .food: .orange

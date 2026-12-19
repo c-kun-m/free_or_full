@@ -15,7 +15,7 @@ struct SpendingQuestion: Equatable, Sendable {
     var category: ExpenseKind?
     let detail: Detail
 
-    private var reference: Int? {
+    fileprivate var reference: Int? {
         switch detail {
         case .category: nil
         case .brief: offset - 1
@@ -90,12 +90,13 @@ struct SpendingQuestion: Equatable, Sendable {
         ([offset] + [reference].compactMap { $0 }).map { period.interval(at: now, offset: $0, calendar: calendar) }
     }
 
-    func answer(_ summaries: [Spending]) throws -> String {
-        guard summaries.count == (reference == nil ? 1 : 2) else { throw BookError.corrupt }
-        let selected = summaries.map { summary in
-            guard let category else { return summary }
-            return Spending(groups: summary.groups.filter { $0.kind == category })
-        }
+    func select(_ summary: Spending) -> Spending {
+        guard let category else { return summary }
+        return Spending(groups: summary.groups.filter { $0.kind == category })
+    }
+
+    func answer(_ selected: [Spending]) throws -> String {
+        guard selected.count == (reference == nil ? 1 : 2) else { throw BookError.corrupt }
         let current = selected[0]
         let label = period.label(offset)
         func describe(_ data: Spending, _ index: Int) -> String {
@@ -134,11 +135,47 @@ struct SpendingQuestion: Equatable, Sendable {
             }
             if detail == .brief, category == nil, let top = current.groups.first {
                 let leaders = current.groups.prefix { $0.fen == top.fen }
-                text += leaders.count == 1 ? "\(top.kind.rawValue)最多，\(Yuan.display(top.fen))。" :
-                    "\(leaders.count) 类并列最高，各 \(Yuan.display(top.fen))。"
+                if current.groups.count == 1 {
+                    text += "全部记在「\(top.kind.rawValue)」分类。"
+                } else {
+                    text += leaders.count == 1 ? "\(top.kind.rawValue)最多，\(Yuan.display(top.fen))。" :
+                        "\(leaders.count) 类并列最高，各 \(Yuan.display(top.fen))。"
+                }
             }
-            if offset == 0 || reference == 0 { text += "当前周期尚未结束。" }
+            if current.count > 0 && previous.count > 0 && (offset == 0 || reference == 0) {
+                text += "当前周期尚未结束。"
+            }
         }
         return text
+    }
+}
+
+// The expanded view and narration share exactly the same amounts and local
+// date boundaries. Never re-fetch a possibly newer ledger for the detail.
+struct SpendingReport: Identifiable, Equatable, Sendable {
+    struct Row: Identifiable, Equatable, Sendable {
+        let label: String
+        let interval: DateInterval
+        let totals: Spending
+        var id: Date { interval.start }
+    }
+    let id = UUID()
+    let created: Date
+    let timeZone: TimeZone
+    let rows: [Row]
+    let text: String
+
+    init(_ question: SpendingQuestion, intervals: [DateInterval], groups: [Spending],
+         at now: Date, timeZone: TimeZone) throws {
+        let offsets = [question.offset] + [question.reference].compactMap { $0 }
+        guard offsets.count == intervals.count, offsets.count == groups.count else { throw BookError.corrupt }
+        created = now
+        self.timeZone = TimeZone(identifier: timeZone.identifier) ?? timeZone
+        let selected = groups.map(question.select)
+        text = try question.answer(selected)
+        rows = offsets.indices.map { i in
+            let title = question.period.label(offsets[i]) + (question.category?.rawValue ?? "")
+            return Row(label: title, interval: intervals[i], totals: selected[i])
+        }
     }
 }

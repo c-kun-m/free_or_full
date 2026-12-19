@@ -81,21 +81,29 @@ final class SpendingReportTests: XCTestCase {
             XCTAssertEqual(outcome, .accepted)
         }
         let q = try question("上月支出简报")
-        let result = try await book.spendingReport(q, at: now, calendar: calendar)
+        let snapshot = try await book.spendingReport(q, at: now, calendar: calendar)
+        let result = snapshot.text
+        XCTAssertEqual(snapshot.rows.map(\.interval), [DateInterval(start: february, end: march),
+                                                       DateInterval(start: january, end: february)])
+        XCTAssertEqual(snapshot.rows.map(\.totals.fen), [228_000, 180_000])
+        XCTAssertEqual(snapshot.timeZone.identifier, "Asia/Shanghai")
         XCTAssertEqual(result, "上月已记 2 笔，2280 元。上上月已记 1 笔，1800 元。上月比上上月多 480 元，环比增加26.67%。2 类并列最高，各 1140 元。")
         let pending = try await book.paymentCount()
         XCTAssertEqual(pending, 2)
         var changed = rows[2]
         changed.fen = 1_070
         _ = try await book.save([changed])
-        let update = try await book.spendingReport(q, at: now, calendar: calendar)
+        let update = try await book.spendingReport(q, at: now, calendar: calendar).text
+        XCTAssertEqual(snapshot.rows.first?.totals.fen, 228_000)
         XCTAssertTrue(update.contains("1150.70 元"))
         XCTAssertTrue(update.contains("少 649.30 元，环比减少36.07%"))
         XCTAssertTrue(update.contains("餐饮最多"))
         try await book.remove(rows[3])
         let typed = try await book.spendingReport(question("上个月餐饮支出多少"), at: now, calendar: calendar)
-        XCTAssertEqual(typed, "上月餐饮暂无记录。")
-        let running = try await book.spendingReport(question("这个月支出简报"), at: now, calendar: calendar)
+        XCTAssertEqual(typed.text, "上月餐饮暂无记录。")
+        XCTAssertEqual(typed.rows.count, 1)
+        XCTAssertEqual(typed.rows.first?.totals.groups, [])
+        let running = try await book.spendingReport(question("这个月支出简报"), at: now, calendar: calendar).text
         XCTAssertTrue(running.contains("本月截至现在已记 2 笔，8.55 元。"))
         XCTAssertTrue(running.contains("当前周期尚未结束"))
         XCTAssertFalse(running.contains("%"))
@@ -115,7 +123,7 @@ final class SpendingReportTests: XCTestCase {
             Expense(date: today, title: "样本", fen: 1, kind: .food)
         ])
         func read(_ prompt: String) async throws -> String {
-            try await book.spendingReport(question(prompt), at: now, calendar: calendar)
+            try await book.spendingReport(question(prompt), at: now, calendar: calendar).text
         }
         let compared = try await read("今天比昨天多花了多少钱")
         XCTAssertTrue(compared.contains("今天比昨天少 9.99 元"))
@@ -130,5 +138,81 @@ final class SpendingReportTests: XCTestCase {
         XCTAssertFalse(noPrevious.contains("%"))
         let monday = try await read("上周支出简报")
         XCTAssertTrue(monday.contains("上周已记 2 笔，10 元"))
+    }
+
+    func testRatesAgainstAnIndependentIntegerOracle() throws {
+        let report = try question("上周支出简报")
+        func total(_ value: Int64) -> Spending {
+            Spending(groups: [.init(kind: .daily, count: 1, fen: value)])
+        }
+        var state: UInt64 = 501
+        func amount() -> Int64 {
+            state = state &* 6_364_136_223_846_793_005 &+ 1
+            return Int64(state % 999_999) + 1
+        }
+        var pairs: [(Int64, Int64)] = [(1, 1), (1, 3), (4, 3), (20_001, 20_000),
+                                       (20_000_001, 20_000_000), (Yuan.maximum, 1), (1, Yuan.maximum)]
+        for _ in 0..<1000 { pairs.append((amount(), amount())) }
+        for (now, previous) in pairs {
+            let answer = try report.answer([total(now), total(previous)])
+            if now == previous {
+                XCTAssertTrue(answer.contains("已记金额相同。"))
+                XCTAssertFalse(answer.contains("%"))
+                continue
+            }
+            // Compute the percentage in hundredths with integer division,
+            // independently of the Decimal calculation used for presentation.
+            let points = (abs(now - previous) * 10_000 + previous/2) / previous
+            var value = String(points / 100)
+            if points % 100 != 0 {
+                value += "." + String(points / 10 % 10)
+                if points % 10 != 0 { value += String(points % 10) }
+            }
+            if points == 0 { value = "不足 0.01" }
+            let expected = "环比" + (now > previous ? "增加" : "减少") + value + "%"
+            XCTAssertTrue(answer.contains(expected), "\(answer) expected \(expected)")
+        }
+        print("PA_SCOPE checked_rates=\(pairs.count)")
+    }
+
+    func testDiskReportUsesAllTenThousandRowsWithoutMaterializingEntries() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let book = DayBook(url: folder.appending(path: "summary.sqlite"))
+        let calendar = BookPeriod.calendar
+        let today = try at(2026, 1, 5, in: calendar)
+        let start = try at(2025, 11, 1, in: calendar)
+        let second = try at(2025, 12, 1, in: calendar)
+        for page in 0..<20 {
+            var items: [Expense] = []
+            for n in 0..<500 {
+                let i = page * 500 + n
+                let cycle = i < 5_000 ? start : second
+                let date = cycle.addingTimeInterval(Double(i) * 10)
+                items.append(Expense(date: date, title: "不可带到回答", fen: i < 5_000 ? 2 : 3,
+                                     kind: i % 2 == 0 ? .food : .other))
+            }
+            _ = try await book.save(items)
+        }
+        let q = try question("上个月支出简报")
+        var reads = [Double]()
+        for n in 0...100 {
+            let t = DispatchTime.now().uptimeNanoseconds
+            let answer = try await book.spendingReport(q, at: today, calendar: calendar).text
+            let end = DispatchTime.now().uptimeNanoseconds
+            XCTAssertEqual(answer, "上月已记 5000 笔，150 元。上上月已记 5000 笔，100 元。上月比上上月多 50 元，环比增加50%。2 类并列最高，各 75 元。")
+            if n > 0 { reads.append(Double(end - t)/1e6) }
+        }
+        let day = DayModel(book: book)
+        await day.command(.spendingReport(q), original: "上个月支出简报", at: today)
+        XCTAssertEqual(day.reply?.period, .month)
+        XCTAssertEqual(day.reply?.offset, -1)
+        XCTAssertTrue(day.reply?.text.contains("环比增加50%") == true)
+        XCTAssertEqual(day.reply?.report?.text, day.reply?.text)
+        XCTAssertEqual(day.reply?.report?.rows.map(\.totals.count), [5_000, 5_000])
+        XCTAssertTrue(day.expenses.isEmpty)
+        reads.sort()
+        print("PA_SCOPE disk10k n=100 ms_p50=\(reads[49]) ms_p95=\(reads[94]) ms_p99=\(reads[98])")
+        await book.close()
     }
 }
