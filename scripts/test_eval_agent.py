@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 import eval_agent as runner
 from eval_overlap import OVERLAP_RULES, summarize as overlap_summary
-from eval_semantic import aggregate as aggregate_semantic, check_usage, score_trials
+from eval_semantic import aggregate as aggregate_semantic, archive_results, check_usage, score_trials
 from evalkit.challenges import challenge
 from evalkit.contrasts import contrasts
 from evalkit.rescore import audit, replay
@@ -516,6 +516,40 @@ class SemanticTests(unittest.TestCase):
         meta["query_tokens"] = 1
         with self.assertRaises(ValueError):
             check_usage(bypass)
+
+    def test_expand_only_on_better_coverage(self):
+        row = self.lexical()
+        row.update(variant="E", sent=[{}]*4)
+        row["retrieval"].update(lexical_count=4, matching_count=4, covers_lexical=True)
+        check_usage(row)
+        row["retrieval"].update(matching_count=5, covers_lexical=False)
+        check_usage(row)
+        row["retrieval"]["covers_lexical"] = True
+        with self.assertRaises(ValueError):
+            check_usage(row)
+        dense = {**self.dense(), "variant": "E"}
+        dense["retrieval"].update(pool=5, eligible=[{}]*5, documents=5, calls=6, lexical_count=4,
+                                  lexical_ms=.4, matching_count=5, covers_lexical=True)
+        check_usage(dense)
+        for key, value in (("covers_lexical", 1), ("covers_lexical", False),
+                           ("matching_count", 4), ("matching_count", 7), ("lexical_count", 3)):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                check_usage({**dense, "retrieval": {**dense["retrieval"], key: value}})
+
+    def test_archive_requires_whole_matrix(self):
+        name = "TestEvaluationArchive/X01_B3_related3"
+        trial = {**self.dense(), "id": "X01", "variant": "B3", "retrieval": None, "test": name,
+                 "split": "related3", "attempt": 1, "seed": 601, "temperature": .2, "needs": 1,
+                 "tools": 0, "leaks": 0, "output": "证据不足", "terminal": "succeeded", "finish": "stop"}
+        run = dict(exit=0, parse_errors=0, events=[trial], tests={name: {"status": "pass"}})
+        with self.assertRaisesRegex(ValueError, "missing archive"):
+            archive_results(run)
+        with self.assertRaisesRegex(ValueError, "unknown or failed"):
+            archive_results({**run, "events": [trial, trial]})
+        with self.assertRaisesRegex(ValueError, "invalid calls"):
+            archive_results({**run, "events": [{**trial, "calls": True}]})
+        with self.assertRaisesRegex(ValueError, "unexpected B3"):
+            archive_results({**run, "events": [{**trial, "retrieval": {}}]})
 
     def test_separates_query_and_preparation_cost(self):
         rows = [dict(**e, terminal="succeeded", needs=1, abstained=False, grounded=True, status="pass", failure_at=None)

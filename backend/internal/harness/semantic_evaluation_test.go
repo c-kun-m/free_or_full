@@ -129,15 +129,43 @@ func emptyRetrieval(route string) map[string]any {
 }
 
 func (v *vectorClient) selectEvidence(t *testing.T, store *memory.Store, query, history string, temporary bool, check func([]string)) ([]string, map[string]any) {
+	return v.selectFrom(t, store, query, history, temporary, check, nil)
+}
+
+func (v *vectorClient) selectFrom(t *testing.T, store *memory.Store, query, history string, temporary bool, check func([]string), fallback []string) ([]string, map[string]any) {
 	t.Helper()
 	if temporary {
 		return nil, emptyRetrieval("bypass")
 	}
 	stats := emptyRetrieval("dense")
 	start := time.Now()
-	pool, err := memory.EvaluationRecent(store.DB, "a")
+	eligible := func() ([]string, error) {
+		if fallback != nil {
+			return memory.EvaluationMatching(store.DB, "a", query)
+		}
+		return memory.EvaluationRecent(store.DB, "a")
+	}
+	pool, err := eligible()
 	if err != nil {
 		t.Fatal(err)
+	}
+	if fallback != nil {
+		// Never replace a lexical result with an unrelated pool. First require
+		// that the expanded search covers all snippets B3 intended to send.
+		covered := true
+		for _, snippet := range fallback {
+			if !slices.ContainsFunc(pool, func(body string) bool { return strings.Contains(body, snippet) }) {
+				covered = false
+				break
+			}
+		}
+		stats["matching_count"] = len(pool)
+		stats["covers_lexical"] = covered
+		if !covered || len(pool) <= len(fallback) {
+			stats["route"] = "lexical"
+			stats["online_ms"] = float64(time.Since(start).Microseconds()) / 1000
+			return fallback, stats
+		}
 	}
 	check(pool)
 	stats["pool"] = len(pool)
@@ -176,7 +204,7 @@ func (v *vectorClient) selectEvidence(t *testing.T, store *memory.Store, query, 
 	if err = rankBySimilarity(docs, q); err != nil {
 		t.Fatal(err)
 	}
-	current, err := memory.EvaluationRecent(store.DB, "a")
+	current, err := eligible()
 	if err != nil || !slices.Equal(pool, current) {
 		t.Fatal("eligible pool changed")
 	}
@@ -202,6 +230,10 @@ func (v *vectorClient) selectEvidence(t *testing.T, store *memory.Store, query, 
 // to the answer, topic identifier or evidence labels. The full cost of the
 // lexical path is counted even when dense ranking replaces its output.
 func onCrowding(dense evalReranker) evalReranker {
+	return useIfFull(func([]string) evalReranker { return dense })
+}
+
+func useIfFull(selectFor func([]string) evalReranker) evalReranker {
 	return func(t *testing.T, store *memory.Store, query, history string, temporary bool, check func([]string)) ([]string, map[string]any) {
 		t.Helper()
 		if temporary {
@@ -217,7 +249,7 @@ func onCrowding(dense evalReranker) evalReranker {
 		ms := float64(time.Since(start).Microseconds()) / 1000
 		sent, stats := selected, emptyRetrieval("lexical")
 		if len(selected) == 4 {
-			sent, stats = dense(t, store, query, history, false, check)
+			sent, stats = selectFor(selected)(t, store, query, history, false, check)
 		}
 		stats["lexical_count"], stats["lexical_ms"] = len(selected), ms
 		stats["online_ms"] = stats["online_ms"].(float64) + ms

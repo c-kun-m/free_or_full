@@ -20,6 +20,8 @@ MEMORY = ("A", "B1", "B2", "B3", "C", "D", "none", "oracle")
 def semantic_rows(path, summary):
     from eval_semantic import validate_events
     run = json.loads((path / "results.json").read_text(encoding="utf-8"))
+    if run.get("variant") not in ("C", "D"):
+        raise ValueError("the comparison accepts only C or D with the main memory questions")
     if (run["paid_requests"] != 0 or run["threads"] != summary["model"]["threads"]
             or run["server_sha256"] != summary["model"]["server_sha256"]
             or run["language"]["file_sha256"] != summary["model"]["file_sha256"]

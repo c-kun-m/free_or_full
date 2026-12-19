@@ -105,14 +105,14 @@ func runLocalMemoryWith(t *testing.T, c memoryCase, split, variant string, rank 
 	var control []string
 	var meta map[string]any
 	if rank != nil {
-		if variant != "C" && variant != "D" {
+		if variant != "C" && variant != "D" && variant != "E" {
 			t.Fatal("unexpected selector")
 		}
 		var eligible []evalSpan
 		control, meta = rank(t, store, c.Query, c.History, c.Temporary, func(body []string) { eligible = observeSpans(t, c, body, false) })
 		meta["eligible"] = eligible
 		observeSpans(t, c, control, false)
-	} else if variant == "C" || variant == "D" {
+	} else if variant == "C" || variant == "D" || variant == "E" {
 		t.Fatal("missing semantic selector")
 	} else if variant == "oracle" {
 		control = oracleEvidence(t, c)

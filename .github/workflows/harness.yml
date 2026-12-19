@@ -44,7 +44,7 @@ jobs:
         run: |
           go mod verify
           go vet -tags 'evalmodel evalperf evalsemantic' ./...
-          go test -count=1 -tags 'evalmodel evalsemantic' -run '^TestSemantic' ./internal/harness
+          go test -count=1 -tags 'evalmodel evalsemantic' -run '^TestSemantic' ./internal/harness ./internal/memory
           go test -count=1 ./...
       - uses: actions/setup-python@v5
         with:

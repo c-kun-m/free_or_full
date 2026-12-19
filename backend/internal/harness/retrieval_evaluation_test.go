@@ -243,7 +243,7 @@ func (p *retrievalProbe) Generate(ctx context.Context, in Input, emit func(strin
 	}
 	if !p.temporary {
 		switch p.strategy {
-		case "none", "oracle", "C", "D":
+		case "none", "oracle", "C", "D", "E":
 			p.raw, p.sent = initial, p.control
 		default:
 			p.raw, p.sent, err = evaluateSelector(p.strategy, p.query, p.history, initial, p.lookup)
