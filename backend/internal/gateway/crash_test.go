@@ -132,19 +132,7 @@ func TestGatewayCrashWriter(t *testing.T) {
 		// Exercise a new physical connection between persisting the first
 		// image answer and acknowledging its cancellation. The second image
 		// will be interrupted by the actual process exit below.
-		conn, err := c.api.db.DB.Conn(t.Context())
-		if err != nil {
-			t.Fatal(err)
-		}
-		err = conn.Raw(func(any) error { return driver.ErrBadConn })
-		_ = conn.Close()
-		if !errors.Is(err, driver.ErrBadConn) {
-			t.Fatal("connection not replaced")
-		}
-		var level int
-		if err := c.api.db.DB.QueryRow("PRAGMA synchronous").Scan(&level); err != nil || level != 2 {
-			t.Fatal("lost FULL synchronization before cancellation", err)
-		}
+		replaceTestConnection(t, c.api.db)
 	}
 	c.call("POST", "/v1/chats/"+proof.Stopped.ID+"/cancel", nil, 200, &proof.Stopped)
 	start(crashImage(t, prompt), &proof.Active)
@@ -164,6 +152,29 @@ func TestGatewayCrashWriter(t *testing.T) {
 		t.Fatal("receipt failed")
 	}
 	os.Exit(73)
+}
+
+func replaceTestConnection(t *testing.T, store *storage.Store) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	defer cancel()
+	conn, err := store.DB.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = conn.Raw(func(any) error { return driver.ErrBadConn })
+	_ = conn.Close()
+	if !errors.Is(err, driver.ErrBadConn) {
+		t.Fatal("connection not replaced")
+	}
+	for _, setting := range []struct{ key, want string }{
+		{"journal_mode", "wal"}, {"synchronous", "2"}, {"locking_mode", "exclusive"}, {"foreign_keys", "1"},
+	} {
+		var value string
+		if err := store.DB.QueryRowContext(ctx, "PRAGMA "+setting.key).Scan(&value); err != nil || value != setting.want {
+			t.Fatal("connection changed persistence settings", setting.key, err)
+		}
+	}
 }
 
 func TestAbruptImageRestart(t *testing.T) {

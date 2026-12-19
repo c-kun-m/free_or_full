@@ -40,6 +40,19 @@ class SoakReportTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check(self.rows, cycles,interval)
 
+    def test_replacement_count_and_time_match_the_window(self):
+        rows=deepcopy(self.rows)
+        for row,values in zip(rows,[[],[1.5],[2,3.1],[]],strict=True):
+            row['replacements_ms']=values
+        self.assertEqual(check(rows,56,12000,16)['replacements'],dict(count=3,median_ms=2,maximum_ms=3.1))
+        for freq in (0,True,2,57,-8,24,64):
+            with self.assertRaises(ValueError):
+                check(rows,56,12000,freq)
+        for field in (None,[],[True],[float('nan')],[0],[84],[2,2]):
+            rows[1]['replacements_ms']=field
+            with self.assertRaises(ValueError):
+                check(rows,56,12000,16)
+
     def test_inconsistent_counts(self):
         for key in self.rows[0]['counts']:
             rows = deepcopy(self.rows)

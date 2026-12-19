@@ -78,13 +78,14 @@ func (soakModel) Generate(ctx context.Context, in harness.Input, emit func(strin
 }
 
 type soakClient struct {
-	t       *testing.T
-	server  *httptest.Server
-	token   string
-	sockets [3]*websocket.Conn
-	cursor  int64
-	image   []byte
-	stats   soakStats
+	t              *testing.T
+	server         *httptest.Server
+	token          string
+	sockets        [3]*websocket.Conn
+	cursor         int64
+	image          []byte
+	stats          soakStats
+	afterImageText func(int)
 }
 
 type soakStats struct {
@@ -212,6 +213,9 @@ func (c *soakClient) cycle(index int) float64 {
 		}
 		if e.Payload.Status == "running" {
 			if (slot == 3 || slot == 7) && version == 2 {
+				if slot == 7 && c.afterImageText != nil {
+					c.afterImageText(index + 1)
+				}
 				c.request(ctx, "POST", "/v1/chats/"+rec.ID+"/cancel", nil, 200, nil)
 			}
 			continue
@@ -286,6 +290,20 @@ func TestGatewaySoak(t *testing.T) {
 	defer server.Close()
 	defer stop()
 	c := soakClient{t: t, server: server, image: testJPEG(t, 512)}
+	replacements := []float64{}
+	if value := os.Getenv("PA_SOAK_REPLACE_EVERY"); value != "" {
+		every, err := strconv.Atoi(value)
+		if err != nil || every < 8 || every > steps || every%8 != 0 {
+			t.Fatal("invalid fault interval")
+		}
+		c.afterImageText = func(count int) {
+			if count%every == 0 {
+				started := time.Now()
+				replaceTestConnection(t, db)
+				replacements = append(replacements, float64(time.Since(started).Microseconds())/1000)
+			}
+		}
+	}
 	defer func() {
 		for _, ws := range c.sockets {
 			if ws != nil {
@@ -335,11 +353,16 @@ func TestGatewaySoak(t *testing.T) {
 				bytes += info.Size()
 			}
 			slices.Sort(samples)
-			report, _ := json.Marshal(map[string]any{"id": "soak", "elapsed_s": int(time.Since(start).Seconds()), "counts": c.stats,
+			sample := map[string]any{"id": "soak", "elapsed_s": int(time.Since(start).Seconds()), "counts": c.stats,
 				"goroutines": runtime.NumGoroutine(), "heap_bytes": memory.HeapAlloc, "db_bytes": bytes, "db_connections": db.DB.Stats().OpenConnections,
-				"n": len(samples), "p95_ms": samples[(len(samples)*95-1)/100], "max_ms": samples[len(samples)-1]})
+				"n": len(samples), "p95_ms": samples[(len(samples)*95-1)/100], "max_ms": samples[len(samples)-1]}
+			if c.afterImageText != nil {
+				sample["replacements_ms"] = replacements
+			}
+			report, _ := json.Marshal(sample)
 			t.Logf("PA_EVAL %s", report)
 			samples = samples[:0]
+			replacements = replacements[:0]
 		}
 	}
 	var check string
