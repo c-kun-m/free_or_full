@@ -17,6 +17,37 @@ import (
 
 const testEmbedding = "ollama/local-embedding"
 
+func TestRankedNotesOnlyTrimsClearlySeparatedSingleFacts(t *testing.T) {
+	items := []string{"primary", "secondary", "other"}
+	score := func(x float64) []float64 { return []float64{x, math.Sqrt(1 - x*x)} }
+	vectors := func(first, second, third float64) [][]float64 {
+		return [][]float64{score(1), score(first), score(second), score(third)}
+	}
+	for _, c := range []struct {
+		query  string
+		scores [][]float64
+		want   int
+	}{
+		{"最后一场电影几点开始？", vectors(.84, .70, .68), 1},
+		{"我在哪里集合?", vectors(.80, .795, .79), 2},
+		{"我在哪里集合？", vectors(.86, .8, .55), 2},
+		{"在哪里集合？几点开始？", vectors(.84, .70, .68), 2},
+		{"哪里集合，带哪些用品？", vectors(.84, .70, .68), 2},
+		{"游泳课和烘焙课分别几点开始？", vectors(.84, .70, .68), 2},
+		{"哪个计划更好？", vectors(.84, .70, .68), 2},
+		{"请帮我写一份读书报告", vectors(.84, .70, .68), 2},
+		{"集合地点", vectors(.84, .70, .68), 2},
+		{"投票站在哪里？", vectors(.82, .82, .60), 2},
+		{"投票站在哪里？", vectors(.82, .61, .61), 0},
+		{"投票站在哪里？", vectors(.82, -.01, -.03), 0},
+	} {
+		got := rankedNotes(c.query, items, c.scores)
+		if !slices.Equal(got, items[:c.want]) {
+			t.Errorf("wrong selection for %s: %v", c.query, got)
+		}
+	}
+}
+
 type fakeRanker struct {
 	inputCapture
 	calls atomic.Int32

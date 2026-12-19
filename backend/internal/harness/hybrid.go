@@ -26,7 +26,7 @@ func (rt *Runtime) EmbeddingModel() string {
 }
 
 const embeddingBudget = 1200 * time.Millisecond
-const queryInstruction = "Instruct: Given the user's current question, retrieve personal notes that directly answer it.\nQuery: "
+const queryInstruction = "Instruct: Find personal notes answering this question.\nQuery: "
 
 func (rt *Runtime) recallHybrid(ctx context.Context, owner, query string, history []Message) ([]string, string, error) {
 	return rt.recallWithBudget(ctx, owner, query, history, embeddingBudget)
@@ -142,8 +142,8 @@ func (rt *Runtime) recallWithBudget(ctx context.Context, owner, query string, hi
 	if err != nil || !stillValid() {
 		return recheck()
 	}
-	out := semanticTopTwo(candidates, vectors)
-	if len(out) != 2 {
+	out := rankedNotes(query, candidates, vectors)
+	if len(out) == 0 {
 		return recheck()
 	}
 	return out, "reranked", nil
@@ -151,7 +151,7 @@ func (rt *Runtime) recallWithBudget(ctx context.Context, owner, query string, hi
 
 // The local provider normalizes embeddings. Stable ties keep the original
 // lexical rank. Invalid, uninformative or non-positive results fall back.
-func semanticTopTwo(candidates []string, vectors [][]float64) []string {
+func rankedNotes(query string, candidates []string, vectors [][]float64) []string {
 	if len(vectors) != len(candidates)+1 || len(vectors[0]) < 2 {
 		return nil
 	}
@@ -187,5 +187,28 @@ func semanticTopTwo(candidates []string, vectors [][]float64) []string {
 	if len(ranked) < 3 || ranked[1].similarity <= 0 || ranked[1].similarity <= ranked[2].similarity {
 		return nil
 	}
+	// For a single, specific question only, a distant second result can
+	// distract the answer model. Never trim a close tie, comparison or list.
+	gap := ranked[0].similarity - ranked[1].similarity
+	if gap >= 0.02 && gap > ranked[1].similarity-ranked[2].similarity && singleFact(query) {
+		return []string{ranked[0].text}
+	}
 	return []string{ranked[0].text, ranked[1].text}
+}
+
+func singleFact(query string) bool {
+	if strings.Count(query, "?")+strings.Count(query, "？") != 1 || strings.ContainsAny(query, "、，,；;和与") {
+		return false
+	}
+	for _, term := range []string{"哪些", "多少次", "几个", "多种", "所有", "全部", "总结", "分析", "分别", "比较", "对比", "列出", "以及", "还有", "一起", "总共", "合计", "计划", "建议", "步骤", "或者", "还是"} {
+		if strings.Contains(query, term) {
+			return false
+		}
+	}
+	for _, term := range []string{"哪里", "哪儿", "在哪", "哪个", "哪种", "哪本", "哪天", "哪位", "是谁", "几点", "几月", "几号", "什么时候", "叫什么", "什么颜色", "多少钱"} {
+		if strings.Contains(query, term) {
+			return true
+		}
+	}
+	return false
 }
