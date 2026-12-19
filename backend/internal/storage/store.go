@@ -12,7 +12,8 @@ import (
 	"sync"
 	"time"
 
-	_ "github.com/ncruces/go-sqlite3/driver"
+	"github.com/ncruces/go-sqlite3"
+	sqlitedriver "github.com/ncruces/go-sqlite3/driver"
 )
 
 type Store struct {
@@ -44,8 +45,19 @@ func (s *Store) publishLocked() {
 	s.pending = false
 }
 
+// These settings belong to the physical connection. Even a one-connection
+// pool can discard a faulty driver connection and transparently open another.
+// Keep schema creation and interrupted-work recovery at process startup only.
+func initializeConnection(conn *sqlite3.Conn) error {
+	return conn.Exec(`
+      PRAGMA locking_mode=EXCLUSIVE;
+      PRAGMA journal_mode=WAL;
+      PRAGMA synchronous=FULL;
+      PRAGMA foreign_keys=ON;`)
+}
+
 func Open(path string) (*Store, error) {
-	db, err := sql.Open("sqlite3", path)
+	db, err := sqlitedriver.Open(path, initializeConnection)
 	if err != nil {
 		return nil, err
 	}
@@ -54,10 +66,6 @@ func Open(path string) (*Store, error) {
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
 	_, err = db.Exec(`
-      PRAGMA locking_mode=EXCLUSIVE;
-      PRAGMA journal_mode=WAL;
-      PRAGMA synchronous=FULL;
-      PRAGMA foreign_keys=ON;
       CREATE TABLE IF NOT EXISTS devices (
         id TEXT PRIMARY KEY, name TEXT NOT NULL, digest BLOB UNIQUE NOT NULL, revoked INTEGER NOT NULL DEFAULT 0
       );

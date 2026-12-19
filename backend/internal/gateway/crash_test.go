@@ -3,6 +3,7 @@ package gateway
 import (
 	"bytes"
 	"context"
+	"database/sql/driver"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -127,6 +128,24 @@ func TestGatewayCrashWriter(t *testing.T) {
 	stopped := crashImage(t, "手动停止")
 	stopped.RequestID = "photo-stopped"
 	start(stopped, &proof.Stopped)
+	if os.Getenv("PA_TEST_CRASH_CONNECTION") == "replace" {
+		// Exercise a new physical connection between persisting the first
+		// image answer and acknowledging its cancellation. The second image
+		// will be interrupted by the actual process exit below.
+		conn, err := c.api.db.DB.Conn(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = conn.Raw(func(any) error { return driver.ErrBadConn })
+		_ = conn.Close()
+		if !errors.Is(err, driver.ErrBadConn) {
+			t.Fatal("connection not replaced")
+		}
+		var level int
+		if err := c.api.db.DB.QueryRow("PRAGMA synchronous").Scan(&level); err != nil || level != 2 {
+			t.Fatal("lost FULL synchronization before cancellation", err)
+		}
+	}
 	c.call("POST", "/v1/chats/"+proof.Stopped.ID+"/cancel", nil, 200, &proof.Stopped)
 	start(crashImage(t, prompt), &proof.Active)
 	c.call("GET", "/v1/events/history", nil, 200, &proof)
@@ -148,6 +167,15 @@ func TestGatewayCrashWriter(t *testing.T) {
 }
 
 func TestAbruptImageRestart(t *testing.T) {
+	testAbruptRestart(t, "original")
+}
+
+func TestAbruptRestartAfterConnectionFault(t *testing.T) {
+	testAbruptRestart(t, "replace")
+}
+
+func testAbruptRestart(t *testing.T, connection string) {
+	t.Helper()
 	for _, prompt := range []string{"等待首字", "已有文字"} {
 		t.Run(prompt, func(t *testing.T) {
 			dir := t.TempDir()
@@ -159,7 +187,7 @@ func TestAbruptImageRestart(t *testing.T) {
 			defer cancel()
 			child := exec.CommandContext(ctx, exe, "-test.run=^TestGatewayCrashWriter$")
 			child.Dir = dir
-			child.Env = append(os.Environ(), "PA_TEST_CRASH_WRITER=1")
+			child.Env = append(os.Environ(), "PA_TEST_CRASH_WRITER=1", "PA_TEST_CRASH_CONNECTION="+connection)
 			data, _ := json.Marshal(prompt)
 			child.Stdin = bytes.NewReader(data)
 			raw, err := child.Output()
