@@ -140,6 +140,54 @@ func crowded(t *testing.T) (*Runtime, *memory.Store, *fakeRanker, []memory.Entry
 	return rt, store, model, notes
 }
 
+func TestHybridAcrossCommonWordArchive(t *testing.T) {
+	rt, store, p, notes := crowded(t)
+	_, err := store.DB.Exec(`UPDATE memories SET body='收藏 '||body WHERE state='confirmed';
+		INSERT INTO memories(id,owner,category,body,state,version,updated,topic,stance) VALUES
+		('claim1','a','memory','收藏 茶园 one','confirmed',1,'2025-01-01','claim','one'),
+		('claim2','a','memory','收藏 茶园 two','confirmed',1,'2025-01-01','claim','two');
+		INSERT INTO memory_terms(owner,term,id) SELECT owner,'收藏',id FROM memories WHERE state='confirmed';
+		INSERT INTO memory_terms(owner,term,id) SELECT owner,'茶园',id FROM memories WHERE topic='claim';
+		WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<768)
+		INSERT INTO memories(id,owner,category,body,state,version,updated)
+		SELECT 'filler-'||x,'a','memory','记录 '||x,'confirmed',1,'2024-01-01' FROM n;
+		INSERT INTO memory_terms(owner,term,id) SELECT owner,'记录',id FROM memories WHERE id LIKE 'filler-%';`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	query := "收藏 茶园 记录"
+	p.rank = func(_ context.Context, texts []string, valid func() bool) ([][]float64, error) {
+		if !valid() || len(texts) != 7 || texts[0] != queryInstruction+query {
+			t.Fatal("unexpected archive batch", texts)
+		}
+		for _, note := range notes {
+			if !slices.Contains(texts, "收藏 "+note.Text) {
+				t.Fatal("wrong archive note", texts)
+			}
+		}
+		return rankNotes(texts), nil
+	}
+	for _, q := range []string{"茶园 记录", "记录"} {
+		if _, route, err := rt.recallHybrid(t.Context(), "a", q, nil); err != nil || route != "lexical" || p.calls.Load() != 0 {
+			t.Fatal("no strictly proved prefix", route, err)
+		}
+	}
+	got, route, err := rt.recallHybrid(t.Context(), "a", query, nil)
+	if err != nil || route != "reranked" || len(got) != 2 || p.calls.Load() != 1 {
+		t.Fatal(route, err, got)
+	}
+	valid := rt.memoryGuard(t.Context(), "a", query, nil, true, route, got)
+	if !valid() {
+		t.Fatal("eligible note blocked")
+	}
+	if _, err = store.DB.Exec("UPDATE memories SET private=1 WHERE id=?", notes[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if valid() || p.calls.Load() != 1 {
+		t.Fatal("private note sent or extra batch dispatched")
+	}
+}
+
 func TestHybridOneBatchAndStrictOptIn(t *testing.T) {
 	rt, _, p, _ := crowded(t)
 	p.rank = func(_ context.Context, batch []string, valid func() bool) ([][]float64, error) {
