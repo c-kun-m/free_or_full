@@ -1,0 +1,215 @@
+package harness
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"phoneassistant/internal/memory"
+	"phoneassistant/internal/storage"
+)
+
+const testEmbedding = "ollama/local-embedding"
+
+type fakeRanker struct {
+	inputCapture
+	calls atomic.Int32
+	rank  func(context.Context, []string, func() bool) ([][]float64, error)
+}
+
+func (p *fakeRanker) EmbeddingModel() string { return testEmbedding }
+func (p *fakeRanker) EmbedLocal(ctx context.Context, batch []string, valid func() bool) ([][]float64, error) {
+	p.calls.Add(1)
+	return p.rank(ctx, batch, valid)
+}
+
+func rankNotes(batch []string) [][]float64 {
+	vectors := make([][]float64, len(batch))
+	for i, s := range batch {
+		score := 0.1
+		if i == 0 || strings.Contains(s, "最早") {
+			score = 1
+		}
+		if strings.Contains(s, "备用") {
+			score = 0.8
+		}
+		vectors[i] = []float64{score, math.Sqrt(1 - score*score)}
+	}
+	return vectors
+}
+
+func crowded(t *testing.T) (*Runtime, *memory.Store, *fakeRanker, []memory.Entry) {
+	t.Helper()
+	model := &fakeRanker{inputCapture: make(inputCapture, 8)}
+	rt, store := evaluationRuntime(t, model, "ollama/chat", "openai/test")
+	seed := func(owner, text string, private bool) memory.Entry {
+		item, err := store.Save(owner, "", memory.Edit{Text: "茶园 " + text, Profile: &memory.Profile{Kind: "fact", Certainty: "explicit", Private: private}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return item
+	}
+	seed("b", "other_owner", false)
+	seed("a", "private_item", true)
+	marked := seed("a", "local_only_item", false)
+	if _, err := store.DB.Exec("UPDATE memories SET local_only=1 WHERE id=?", marked.ID); err != nil {
+		t.Fatal(err)
+	}
+	removed := seed("a", "gone", false)
+	if _, err := store.Remove("a", removed.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	var notes []memory.Entry
+	for _, s := range []string{"最早去南门", "备用去西门", "有红茶", "可以散步", "可以停车", "午后休息"} {
+		notes = append(notes, seed("a", s, false))
+	}
+	return rt, store, model, notes
+}
+
+func TestHybridOneBatchAndStrictOptIn(t *testing.T) {
+	rt, _, p, _ := crowded(t)
+	p.rank = func(_ context.Context, batch []string, valid func() bool) ([][]float64, error) {
+		if !valid() || len(batch) != 7 || batch[0] != queryInstruction+"茶园" {
+			t.Error("unexpected request", batch)
+		}
+		for _, s := range []string{"other_owner", "private_item", "local_only_item", "gone"} {
+			if strings.Contains(strings.Join(batch, " "), s) {
+				t.Error("eligibility violation", s)
+			}
+		}
+		return rankNotes(batch), nil
+	}
+	cmd := storage.Command{Prompt: "茶园", ModelID: "ollama/chat", EmbeddingModel: testEmbedding, UseMemory: true, RequestID: "rank-1"}
+	for i, change := range []func(*storage.Command){
+		func(c *storage.Command) { c.Temporary = true },
+		func(c *storage.Command) { c.UseMemory = false },
+		func(c *storage.Command) { c.ModelID = "openai/test" },
+		func(c *storage.Command) { c.EmbeddingModel = "ollama/missing" },
+	} {
+		bad := cmd
+		change(&bad)
+		if _, err := rt.Submit("a", "chat", bad); !errors.Is(err, ErrInvalid) {
+			t.Fatal(i, err)
+		}
+	}
+	run := func(cmd storage.Command) storage.Record {
+		record, err := rt.Submit("a", "chat", cmd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		final := waitRecord(t, rt, record.ID, 3*time.Second)
+		if final.Status != "succeeded" {
+			t.Fatal(final.Status)
+		}
+		return final
+	}
+	ranked := run(cmd)
+	if ranked.RecallRoute != "reranked" || !strings.Contains(ranked.Output, "最早") || !strings.Contains(ranked.Output, "备用") ||
+		strings.Contains(ranked.Output, "午后") {
+		t.Fatal("incorrect reranking", ranked.Output, ranked.RecallRoute)
+	}
+	if replay := run(cmd); replay.ID != ranked.ID {
+		t.Fatal("retry launched duplicate job")
+	}
+	cmd.EmbeddingModel = ""
+	if _, err := rt.Submit("a", "chat", cmd); !errors.Is(err, ErrConflict) {
+		t.Fatal("retry removed authorization", err)
+	}
+	cmd.RequestID = "default"
+	plain := run(cmd)
+	if plain.RecallRoute != "" || strings.Contains(plain.Output, "最早") || !strings.Contains(plain.Output, "午后") {
+		t.Fatal("default changed", plain.Output)
+	}
+	for i, q := range []string{"不相干的内容", "茶园和车站分别在哪", "茶园" + strings.Repeat("甲", 513)} {
+		cmd.RequestID = fmt.Sprintf("short-%d", i)
+		cmd.Prompt, cmd.EmbeddingModel = q, testEmbedding
+		if got := run(cmd); got.RecallRoute != "lexical" {
+			t.Fatal("unexpected route", q, got.RecallRoute)
+		}
+	}
+	if p.calls.Load() != 1 {
+		t.Fatal("unexpected number of embedding batches", p.calls.Load())
+	}
+}
+
+func TestHybridRechecksConsentAndHandlesFailure(t *testing.T) {
+	for _, scenario := range []string{"withdraw-before", "withdraw-during", "timeout", "cancel", "unavailable", "invalid", "tie"} {
+		t.Run(scenario, func(t *testing.T) {
+			rt, store, p, notes := crowded(t)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			p.rank = func(call context.Context, texts []string, valid func() bool) ([][]float64, error) {
+				switch scenario {
+				case "withdraw-before", "withdraw-during":
+					if _, err := store.Remove("a", notes[5].ID, false); err != nil {
+						t.Fatal(err)
+					}
+					if scenario == "withdraw-before" {
+						if valid() {
+							t.Fatal("stale batch uploaded")
+						}
+						return nil, ErrConflict
+					}
+					// Simulate an upstream which returns results after withdrawal.
+					return rankNotes(texts), nil
+				case "timeout":
+					<-call.Done()
+					return rankNotes(texts), nil
+				case "cancel":
+					cancel()
+					return nil, call.Err()
+				case "unavailable":
+					return nil, errors.New("offline")
+				case "invalid":
+					return [][]float64{{1, 2}}, nil
+				case "tie":
+					vectors := rankNotes(texts)
+					for i := range vectors {
+						vectors[i] = []float64{1, 0}
+					}
+					return vectors, nil
+				}
+				panic("unknown case")
+			}
+			timeout := time.Second
+			if scenario == "timeout" {
+				timeout = 50 * time.Millisecond
+			}
+			out, route, err := rt.recallWithBudget(ctx, "a", "茶园", nil, timeout)
+			if scenario == "cancel" {
+				if !errors.Is(err, context.Canceled) || len(out) != 0 {
+					t.Fatal("cancelled retrieval leaked", err, out)
+				}
+				return
+			}
+			if err != nil || route != "fallback" || p.calls.Load() != 1 || len(out) != 4 {
+				t.Fatal(route, err, out)
+			}
+			if strings.HasPrefix(scenario, "withdraw") && strings.Contains(strings.Join(out, ","), "午后") {
+				t.Fatal("deleted note sent", out)
+			}
+		})
+	}
+}
+func TestHybridBudgetAndUpdatedPrivacy(t *testing.T) {
+	rt, store, p, notes := crowded(t)
+	p.rank = func(context.Context, []string, func() bool) ([][]float64, error) {
+		t.Fatal("unsafe embedding")
+		return nil, nil
+	}
+	for _, stmt := range []string{"priority=5", "priority=1,private=1", "private=0,local_only=1"} {
+		if _, err := store.DB.Exec("UPDATE memories SET "+stmt+" WHERE id=?", notes[5].ID); err != nil {
+			t.Fatal(err)
+		}
+		out, route, err := rt.recallHybrid(t.Context(), "a", "茶园", nil)
+		if err != nil || route != "lexical" || !slices.Contains(out, "茶园 午后休息") {
+			t.Fatal(stmt, route, err, out)
+		}
+	}
+}

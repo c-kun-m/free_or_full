@@ -57,7 +57,7 @@ func (r receipt) counts() (harness.Usage, bool) {
 func (c *Client) GenerateMetered(ctx context.Context, in harness.Input, emit func(string) error) (harness.Usage, error) {
 	var unknown harness.Usage
 	if !slices.Contains(c.models, in.Model) || len(in.Prompt) > 24000 || !utf8.ValidString(in.Prompt) ||
-		in.ToolResult != "" || len(in.History) != 0 || strings.TrimSpace(in.Prompt) == "" || emit == nil {
+		in.ImageJPEG != nil || in.ToolResult != "" || len(in.History) != 0 || strings.TrimSpace(in.Prompt) == "" || emit == nil {
 		return unknown, harness.ErrInvalid
 	}
 	if err := ctx.Err(); err != nil {

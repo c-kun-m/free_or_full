@@ -28,6 +28,8 @@ const (
 type Client struct {
 	http                              *http.Client
 	models, background                []string
+	vision                            []string
+	embedding                         string
 	openAIKey, geminiKey, deepSeekKey string
 }
 
@@ -86,8 +88,26 @@ func New(open, google, ollama, deep string, getEnv func(string) string) (*Client
 	return c, nil
 }
 
-func (c *Client) Models() []string     { return slices.Clone(c.models) }
-func (c *Client) Background() []string { return slices.Clone(c.background) }
+func (c *Client) Models() []string       { return slices.Clone(c.models) }
+func (c *Client) Background() []string   { return slices.Clone(c.background) }
+func (c *Client) VisionModels() []string { return slices.Clone(c.vision) }
+
+// ConfigureVision is called before the client is published to the runtime.
+// A chat model never inherits permission to receive photos implicitly.
+func (c *Client) ConfigureVision(names string) error {
+	var enabled []string
+	if names != "" {
+		for _, name := range strings.Split(names, ",") {
+			id := "ollama/" + strings.TrimSpace(name)
+			if !slices.Contains(c.models, id) || slices.Contains(enabled, id) {
+				return errors.New("--ollama-vision must be a distinct subset of --ollama-local")
+			}
+			enabled = append(enabled, id)
+		}
+	}
+	c.vision = enabled
+	return nil
+}
 
 var upstream = &harness.Fault{Code: 502, Message: "模型连接或响应异常，请核对电脑上的模型配置"}
 var incomplete = &harness.Fault{Code: 502, Message: "模型未完整返回回答，已停止且未自动重试"}
@@ -112,7 +132,7 @@ func (c *Client) post(ctx context.Context, endpoint string, body any) (io.ReadCl
 		req.Header.Set("Authorization", "Bearer "+c.openAIKey)
 	case strings.HasPrefix(endpoint, gemini):
 		req.Header.Set("x-goog-api-key", c.geminiKey)
-	case endpoint == local+"show", endpoint == local+"chat":
+	case endpoint == local+"show", endpoint == local+"chat", endpoint == local+"embed":
 	default:
 		return nil, upstream
 	}
@@ -145,19 +165,24 @@ func (c *Client) post(ctx context.Context, endpoint string, body any) (io.ReadCl
 
 // Reject remote aliases prior to sending any prompt. The operator must also
 // run a trusted local Ollama daemon in offline mode.
-func (c *Client) checkLocal(ctx context.Context, name string) error {
+func (c *Client) checkLocal(ctx context.Context, name, capability string) error {
 	r, err := c.post(ctx, local+"show", map[string]string{"model": name})
 	if err != nil {
 		return err
 	}
 	defer r.Close()
 	var info struct {
-		Host     string         `json:"remote_host"`
-		Remote   string         `json:"remote_model"`
-		Metadata map[string]any `json:"model_info"`
+		Host         string         `json:"remote_host"`
+		Remote       string         `json:"remote_model"`
+		Metadata     map[string]any `json:"model_info"`
+		Capabilities []string       `json:"capabilities"`
 	}
-	if json.NewDecoder(io.LimitReader(r, 4<<20)).Decode(&info) != nil || info.Host != "" || info.Remote != "" || len(info.Metadata) == 0 {
+	data, readErr := io.ReadAll(io.LimitReader(r, (4<<20)+1))
+	if readErr != nil || len(data) > 4<<20 || json.Unmarshal(data, &info) != nil || info.Host != "" || info.Remote != "" || len(info.Metadata) == 0 {
 		return &harness.Fault{Code: 502, Message: "未能确认该模型在电脑本地运行，请检查 Ollama 设置"}
+	}
+	if capability != "" && !slices.Contains(info.Capabilities, capability) {
+		return &harness.Fault{Code: 502, Message: "此本地模型未声明所需能力，请检查模型和 Ollama 版本"}
 	}
 	return nil
 }
@@ -168,9 +193,17 @@ func (c *Client) Generate(ctx context.Context, in harness.Input, emit func(strin
 		return empty, harness.ErrInvalid
 	}
 	kind, name, _ := strings.Cut(in.Model, "/")
+	capability := ""
+	if in.ImageJPEG != nil {
+		if kind != "ollama" || !slices.Contains(c.vision, in.Model) || len(in.History) != 0 ||
+			len(in.ImageJPEG) == 0 || len(in.ImageJPEG) > harness.MaxImageBytes {
+			return empty, harness.ErrInvalid
+		}
+		capability = "vision"
+	}
 	messages := append(slices.Clone(in.History), harness.Message{Role: "user", Content: in.Prompt})
 	var endpoint string
-	var body any
+	var body map[string]any
 	switch kind {
 	case "deepseek":
 		endpoint = deepSeek
@@ -190,11 +223,14 @@ func (c *Client) Generate(ctx context.Context, in harness.Input, emit func(strin
 		}
 		body = map[string]any{"contents": contents, "generationConfig": map[string]int{"maxOutputTokens": maxTokens}}
 	case "ollama":
-		if err := c.checkLocal(ctx, name); err != nil {
+		if err := c.checkLocal(ctx, name, capability); err != nil {
 			return empty, err
 		}
 		endpoint = local + "chat"
 		body = map[string]any{"model": name, "messages": messages, "stream": true, "options": map[string]int{"num_predict": maxTokens}}
+		if in.ImageJPEG != nil {
+			body["messages"] = []map[string]any{{"role": "user", "content": in.Prompt, "images": [][]byte{in.ImageJPEG}}}
+		}
 	default:
 		return empty, harness.ErrInvalid
 	}

@@ -59,9 +59,34 @@ func New(ctx context.Context, db *storage.Store, rt *harness.Runtime) (*API, str
 		if rt.Demo() {
 			name = "Go · 模拟环境"
 		}
-		send(w, 200, map[string]any{"protocol_version": 1, "project_name": name, "assistant": map[string]any{"configured": true, "framework": "native", "demo": rt.Demo(), "chat_models": rt.ChatModels(), "memory": true, "stop_by_request": true, "expense_sync": true, "device_revoke": true, "device_id": owner}})
+		info := map[string]any{"configured": true, "framework": "native", "demo": rt.Demo(), "chat_models": rt.ChatModels(), "memory": true, "stop_by_request": true, "expense_sync": true, "device_revoke": true, "device_id": owner}
+		if names := rt.VisionModels(); len(names) > 0 {
+			info["vision_models"] = names
+		}
+		if name := rt.EmbeddingModel(); name != "" {
+			info["embedding_model"] = name
+		}
+		send(w, 200, map[string]any{"protocol_version": 1, "project_name": name, "assistant": info})
 		return nil
 	})
+	if len(rt.VisionModels()) > 0 {
+		// Bound concurrent uploads and pixel decoding before the model queue.
+		slots := make(chan struct{}, 2)
+		a.route("POST /v2/image-chats", func(w http.ResponseWriter, r *http.Request, owner string) error {
+			select {
+			case slots <- struct{}{}:
+				defer func() { <-slots }()
+			default:
+				return harness.ErrBusy
+			}
+			var req harness.ImageRequest
+			if !decode(r, &req) {
+				return harness.ErrInvalid
+			}
+			rec, err := rt.SubmitImage(r.Context(), owner, req)
+			return reply(w, 202, rec, err)
+		})
+	}
 	for _, path := range []string{"GET /v1/snapshot", "GET /v1/tasks"} {
 		a.route(path, func(w http.ResponseWriter, r *http.Request, owner string) error {
 			v, err := db.Snapshot(owner)
@@ -170,6 +195,8 @@ func (a *API) allow(r *http.Request, owner string) bool {
 		switch r.Pattern {
 		case revokeRoute:
 			key, limit = "revoke:"+owner, 5
+		case "POST /v2/image-chats":
+			key, limit = "images:"+owner, 12
 		case "GET /v2/changes", "POST /v2/changes", "POST /v2/operations":
 			key, limit = "book:"+owner, 240
 		case "GET /v1/chats/{id}", "GET /v1/tasks/{id}":
@@ -196,11 +223,15 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fail(w, 429, "Too many requests")
 		return
 	}
-	if r.ContentLength > 65536 {
+	limit := int64(65536)
+	if r.Method == http.MethodPost && r.URL.Path == "/v2/image-chats" && len(a.rt.VisionModels()) > 0 {
+		limit += 4 * ((harness.MaxImageBytes + 2) / 3)
+	}
+	if r.ContentLength > limit {
 		fail(w, 413, "Request too large")
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 65536)
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	a.mux.ServeHTTP(w, r)
 }
 

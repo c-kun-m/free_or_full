@@ -208,8 +208,8 @@ def ios_rows(log):
         matches = re.findall(r"Test Case '-\[PhoneAssistantTests\.ReceiptTests testScreenshotDownsamplingAndVision\]' (passed|failed|skipped)", text)
         ocr.update(status={"passed": "pass", "failed": "fail", "skipped": "blocked"}.get(
             matches[0] if len(matches) == 1 else "", "grader_error"), log_sha256=hash_file(log))
-    return [ocr] + [{"id": code, "status": "unsupported", "layer": "chat", "real_inference": False,
-                    "reason": "通用对话没有图片输入，OCR 成绩另列"} for code in VISUAL]
+    return [ocr] + [{"id": code, "status": "not_run", "layer": "chat", "real_inference": False,
+                    "reason": "本脚本单测模型和 OCR，正式图片请求由 eval_local_features.py 独立评测"} for code in VISUAL]
 
 
 def performance(run):
@@ -388,8 +388,8 @@ def run(args):
                 "utc": now.isoformat(), "schema": 2, "paid_requests": 0, "timezone": "UTC",
                 "fixtures": {p.name: hash_file(p) for p in sorted(FIXTURE.parent.iterdir())
                              if p.suffix in (".png", ".json")},
-                "selectors_sha256": hash_file(FIXTURE.parents[2]/"selection_test.go"),
-                "ties_sha256": hash_file(FIXTURE.parents[2]/"selection_ties_test.go"),
+                "selectors_sha256": hash_file(FIXTURE.parents[2]/"selection.go"),
+                "ties_sha256": hash_file(FIXTURE.parents[2]/"selection_ties.go"),
                 "retrieval_repeats": args.repeats, "model": None, "vision_model": None}
     calibration = calibrate()
     challenges = challenge()

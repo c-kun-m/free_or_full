@@ -98,7 +98,7 @@ func version() string {
 			}
 		}
 	}
-	return "Phone Assistant 0.6.0 " + runtime.GOOS + "/" + runtime.GOARCH + rev
+	return "Phone Assistant 0.7.0 " + runtime.GOOS + "/" + runtime.GOARCH + rev
 }
 
 func run(ctx context.Context, args []string, out io.Writer) error {
@@ -114,6 +114,8 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	google := options.String("gemini", "", "Comma-separated chat models (GEMINI_API_KEY)")
 	deep := options.String("deepseek", "", "Comma-separated chat models, e.g. deepseek-flash (DEEPSEEK_API_KEY)")
 	local := options.String("ollama-local", "", "Local-only Ollama models for chat and analysis")
+	vision := options.String("ollama-vision", "", "Opt in to one-photo questions for a subset of --ollama-local")
+	embedding := options.String("ollama-embedding", "", "Opt in to per-question local memory reranking with one installed embedding model")
 	daily := options.Int64("deepseek-daily-fen", 0, "CNY billing only: shared background daily cap in fen, also requires monthly cap")
 	monthly := options.Int64("deepseek-monthly-fen", 0, "CNY billing only: shared background monthly cap in fen")
 	usd := options.String("usd-models", "", "Comma-separated pinned background API IDs, with openai/ or gemini/ prefix")
@@ -183,7 +185,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return errors.New("unexpected positional argument")
 	}
 	if *demo {
-		if *open != "" || *google != "" || *local != "" || *deep != "" || limits.Library || limits.Paid() || limits.USDModels != "" || caps != (budget.ToolCaps{}) {
+		if *open != "" || *google != "" || *local != "" || *vision != "" || *embedding != "" || *deep != "" || limits.Library || limits.Paid() || limits.USDModels != "" || caps != (budget.ToolCaps{}) {
 			return errors.New("--demo cannot be combined with live models")
 		}
 	} else {
@@ -192,6 +194,17 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		client, err = providers.New(*open, *google, *local, *deep, os.Getenv)
 		if err != nil {
 			return err
+		}
+		if err := client.ConfigureVision(*vision); err != nil {
+			return err
+		}
+		if *embedding != "" {
+			if *local == "" {
+				return errors.New("--ollama-embedding requires --ollama-local")
+			}
+			if err := client.ConfigureEmbedding(*embedding); err != nil {
+				return err
+			}
 		}
 	}
 	if limits.Paid() && !slices.Contains(client.Models(), budget.Flash) {

@@ -183,8 +183,6 @@ func observeSpans(t *testing.T, c memoryCase, fragments []string, local bool) []
 	return out
 }
 
-type lookupFacts func(string) ([]string, error)
-
 func measuredRecall(strategy, query, history string, temp bool, lookup lookupFacts) ([]string, []string, error) {
 	if temp {
 		return nil, nil, nil

@@ -115,6 +115,7 @@ type Command struct {
 	Prompt         string `json:"prompt"`
 	ModelID        string `json:"model_id,omitempty"`
 	UseMemory      bool   `json:"use_memory,omitempty"`
+	EmbeddingModel string `json:"embedding_model,omitempty"`
 	Temporary      bool   `json:"temporary,omitempty"`
 	ConversationID string `json:"conversation_id"`
 }
@@ -132,7 +133,9 @@ type Task struct {
 	Approval  *Approval `json:"approval"`
 }
 type Chat struct {
-	TaskIDs []string `json:"task_ids"`
+	TaskIDs     []string `json:"task_ids"`
+	HasImage    bool     `json:"has_image,omitempty"`
+	RecallRoute string   `json:"recall_route,omitempty"`
 }
 type Record struct {
 	Command

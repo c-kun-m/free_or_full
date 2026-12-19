@@ -3,8 +3,8 @@
 package memory
 
 import (
+	"context"
 	"database/sql"
-	"encoding/json"
 	"strings"
 )
 
@@ -24,27 +24,15 @@ func EvaluationRecent(db *sql.DB, owner string) ([]string, error) {
 // rank a partial posting list: if 512 postings are insufficient, keep B3.
 // Count only IDs here. No body crosses the normal eligibility boundary.
 func EvaluationMatching(db *sql.DB, owner, query string) ([]string, error) {
-	tokens := terms(strings.TrimSpace(query), 64)
-	if len(tokens) == 0 {
-		return nil, nil
-	}
-	keys, err := json.Marshal(tokens)
+	pool, err := rankingPool(context.Background(), db, owner, query, true)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := db.Query(`WITH hits AS MATERIALIZED (
-        SELECT t.id FROM json_each(?2) words CROSS JOIN memory_terms t
-        WHERE t.owner=?1 AND t.term=words.value LIMIT 513
-    ), shortlist AS (
-        SELECT id,count(*) AS score FROM hits WHERE (SELECT count(*) FROM hits)<=512 GROUP BY id
-    )
-    SELECT m.body FROM shortlist s CROSS JOIN memories m ON m.id=s.id
-    WHERE m.owner=?1 AND `+eligibleSQL+`
-    ORDER BY s.score DESC,m.priority DESC,m.updated DESC,m.rowid DESC LIMIT 16`, owner, string(keys), false)
-	if err != nil {
-		return nil, err
+	var results []string
+	for _, item := range pool {
+		results = append(results, item.Text)
 	}
-	return evaluationBodies(rows)
+	return results, nil
 }
 
 func evaluationBodies(rows *sql.Rows) ([]string, error) {

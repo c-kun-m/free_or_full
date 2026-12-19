@@ -26,6 +26,11 @@ func TestStartupValidationBeforeSideEffects(t *testing.T) {
 	for _, args := range [][]string{
 		{"--version", "--demo"}, {"--unknown"}, {"--demo", "trailing"},
 		{"--demo", "--deepseek", "deepseek-flash"}, {"--demo", "--research-dir", "."},
+		{"--demo", "--ollama-vision", "eye"}, {"--demo", "--ollama-embedding", "rank"},
+		{"--ollama-local", "chat", "--ollama-vision", "eye"},
+		{"--ollama-local", "chat", "--ollama-vision", "chat,chat"},
+		{"--ollama-local", "chat", "--ollama-embedding", "remote:cloud"},
+		{"--ollama-local", "chat", "--ollama-embedding", "one,two"},
 		{"--demo", "--usd-daily-cents", "1"}, {"--demo", "--web-daily", "4"},
 		{"--demo", "--codex-bin", "dummy"}, {"--demo", "--deepseek-daily-fen", "500"},
 		{"--deepseek", "deepseek-flash"}, {"--ollama-local", "tiny", "--deepseek-daily-fen", "500", "--deepseek-monthly-fen", "3000"},
@@ -47,7 +52,7 @@ func TestStartupValidationBeforeSideEffects(t *testing.T) {
 		}
 	}
 	var b bytes.Buffer
-	if err := run(t.Context(), []string{"--version"}, &b); err != nil || !strings.HasPrefix(b.String(), "Phone Assistant 0.6.0 ") {
+	if err := run(t.Context(), []string{"--version"}, &b); err != nil || !strings.HasPrefix(b.String(), "Phone Assistant 0.7.0 ") {
 		t.Fatal("incorrect version output")
 	}
 }

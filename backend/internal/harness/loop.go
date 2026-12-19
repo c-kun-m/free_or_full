@@ -16,6 +16,8 @@ type Message struct {
 type Input struct {
 	Model, Prompt, ToolResult string
 	History                   []Message
+	// Exclusively for explicitly authorized, one-shot local vision requests.
+	ImageJPEG []byte `json:"-"`
 }
 
 // Usage reports upstream billable token counts. Zero values mean missing evidence.
