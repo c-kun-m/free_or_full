@@ -1,0 +1,345 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>小管家 · 记忆回答复核</title>
+<style>
+:root{font:16px/1.65 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;color:#182a2f;background:#f3f5f3;--teal:#006853;--line:#dce4df;--quiet:#526761;--rose:#9e3936;--ochre:#795313}
+*{box-sizing:border-box}
+body{max-width:1100px;padding:26px 24px 64px;margin:auto;overflow-wrap:anywhere}
+h1,h2,h3,p,ul,ol{margin:0}h1{font-size:1.4rem;letter-spacing:.01em}h2{font-size:1.15rem}h3{font-size:1rem}
+button,select{background:white;font:inherit;font-size:.92rem;color:inherit;padding:.54rem .9rem;border:1px solid #c4d0cc;border-radius:10px;min-height:44px;max-width:100%;cursor:pointer}
+button:disabled{opacity:.45;cursor:default}button:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid #c06d12;outline-offset:3px}
+button:hover:not(:disabled),button[aria-pressed=true]{background:#eaf5ef;border-color:#568d78;color:#004e3e}
+button[aria-pressed=true]{font-weight:650;box-shadow:inset 0 0 0 1px var(--teal)}
+button.primary{background:var(--teal);color:white;border-color:var(--teal);font-weight:600}button.primary:hover:not(:disabled){background:#035544;color:#fff}
+.row,.spread,nav{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.spread{justify-content:space-between}header{margin-bottom:18px}nav{gap:8px}
+small,.muted,label,summary,footer{font-size:.88rem;color:var(--quiet)}
+.muted,small,footer{line-height:1.6} .caps{font-size:.8rem;font-weight:650;letter-spacing:.05em;color:var(--teal)}
+.box,.card{background:white;border:1px solid var(--line);border-radius:16px;padding:20px;min-width:0}
+.box,.gap{margin-top:16px}
+.twins{display:grid;gap:14px;grid-template-columns:1fr 1fr;margin-top:14px}
+.card{display:flex;flex-direction:column;gap:12px}
+.answer{font-size:1.2rem;font-weight:530;min-height:4.4rem;white-space:pre-wrap;flex:1}
+.pills{display:flex;gap:6px;flex-wrap:wrap}
+.pills button{font-size:.9rem;flex:1;white-space:nowrap;padding:.48rem .46rem}
+.pills button:nth-child(2)[aria-pressed=true]{box-shadow:inset 0 0 0 1px var(--rose);color:var(--rose);background:#fff5f3;border-color:var(--rose)}
+.pills button:nth-child(3)[aria-pressed=true]{box-shadow:inset 0 0 0 1px var(--ochre);color:var(--ochre);background:#fff9eb;border-color:var(--ochre)}
+.question{font-size:clamp(1.17rem,2.8vw,1.58rem);line-height:1.5;margin:6px 0 15px;font-weight:660}
+.key{border-left:3px solid #469982;padding:7px 14px;background:#f1f8f5;border-radius:0 8px 8px 0}
+.badge{padding:2px 9px;display:inline-block;font-size:.85rem;border-radius:6px;background:#eff3f2}
+.pass{color:var(--teal);background:#e4f5ec}.fail{color:var(--rose);background:#fff0ed}.review{color:var(--ochre);background:#fff3dc}
+.good{color:var(--teal);font-weight:620}.warning{color:var(--rose)}
+.evidence{border-top:1px solid var(--line);padding-top:12px;font-size:.94rem}ol,ul{padding-left:1.3rem;margin:.5rem 0}li+li{margin-top:4px}
+details{margin-top:10px}summary{cursor:pointer;padding:6px 0}
+.filters{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end}.filters label{display:grid;gap:4px;min-width:0}
+#counter{font-variant-numeric:tabular-nums}progress{height:7px;width:100%;appearance:none;display:block;border:none;margin:.65rem 0 1rem;background:#dde6df;border-radius:6px;accent-color:var(--teal)}
+progress::-webkit-progress-bar{background:#dde6df;border-radius:6px}progress::-webkit-progress-value{background:var(--teal);border-radius:6px}
+#notice{margin-top:10px;font-size:.9rem}#notice:empty{display:none}
+footer{border-top:1px solid #ccd7d1;margin-top:24px;padding-top:16px}
+.metrics{width:100%;border-collapse:collapse;table-layout:fixed;font-size:.94rem;font-variant-numeric:tabular-nums}
+td,th{text-align:right;padding:9px 4px;vertical-align:top;border-bottom:1px solid #e6ebe8}
+th:first-child,td:first-child{text-align:left;width:42%}th{font-weight:600;color:var(--quiet)}
+.bars{margin:13px 0 4px}.meter{height:10px;border-radius:6px;background:#e7edec;overflow:hidden}
+.meter div{height:100%;background:#597987;border-radius:6px}.meter .hybrid{background:var(--teal)}
+#problemList button{padding:4px 10px;min-height:40px} [hidden]{display:none!important}
+@media(max-width:700px){body{padding:16px 12px 52px}.box,.card{padding:15px 13px}.twins{grid-template-columns:minmax(0,1fr)}h1{font-size:1.24rem}.answer{min-height:0}.metrics{font-size:.85rem}.filters label{flex:auto}.filters select{width:100%}.pills{gap:4px}.pills button{font-size:.88rem}button,select{padding:.5rem .64rem}.row,.spread,nav{gap:7px}.key{padding:8px 10px}}
+</style></head>
+<body>
+<header class="spread">
+  <div><div class="caps">小管家　/　离线评测</div><h1>记忆回答复核</h1></div>
+  <nav aria-label="视图"><button id="reviewTab" aria-pressed="true">逐题判断</button><button id="statsTab" aria-pressed="false">测试结果</button></nav>
+</header>
+<noscript>请在支持 JavaScript 的本地浏览器中打开。</noscript>
+<main>
+<section id="reviewView">
+  <div class="spread"><strong id="counter"></strong><span class="muted" id="progressLabel"></span></div>
+  <progress id="progress" aria-label="全部回答的评价进度"></progress>
+  <div class="filters">
+    <label>轮次<select id="round"></select></label><label>题组<select id="group"></select></label>
+    <label>进度<select id="state"><option value="all">全部进度</option><option value="open">尚未评完</option><option value="uncertain">有不确定项</option><option value="seen">已查看依据</option></select></label>
+    <label>跳到题目<select id="jump"></select></label>
+  </div>
+  <div class="box" id="empty" hidden>当前筛选没有题目。可切回全部进度，或下载已完成的判断。</div>
+  <div id="content">
+    <article class="box">
+      <div class="spread"><span id="eyebrow" class="caps"></span><span id="exposure" class="muted"></span></div>
+      <h2 class="question" id="question"></h2>
+      <div class="key"><strong id="referenceLabel"></strong><p id="reference"></p></div>
+      <p class="muted gap">意思相同可以判正确。答错对象、数字或时间，或者没有资料仍然猜测，都判错误。无法判断时选不确定。左右位置已打乱。</p>
+    </article>
+    <div class="twins" id="answers"></div>
+    <div class="spread gap"><div class="row"><button id="prev">上一题</button><button id="next" class="primary">下一题</button></div><button id="explain">查看依据与自动评分</button></div>
+    <div id="details" class="box" hidden>
+      <h3>核对原始材料</h3>
+      <p class="muted" id="strictKey"></p>
+      <details><summary>展开题中所有主题记录</summary><ol id="corpus"></ol></details>
+      <p class="muted">实际问题末尾统一附加“只答简短结论。记录中找不到答案时只说不知道。”自动通过要求生成完整、依据存在且答案在预先登记的写法中。无答案题只接受明确的“不知道”。</p>
+    </div>
+  </div>
+</section>
+<section id="statsView" hidden>
+  <article class="box">
+    <div class="spread"><h2 id="headline"></h2><label>显示 <select id="metricRound"></select></label></div>
+    <p id="config" class="muted"></p><div id="bars" class="bars"></div>
+    <p class="muted gap" id="comparison"></p>
+    <table class="metrics gap"><thead><tr><th scope="col">指标</th><th scope="col">默认检索</th><th scope="col">混合检索</th></tr></thead><tbody id="metrics"></tbody></table>
+    <p class="muted gap">按题配对，每轮单独统计。首字从服务端接收开始，包含检索和推理。生成与向量用量分别列出，缺失用量不按零计算。待复核和执行失败均留在分母中。</p>
+  </article>
+  <article class="box">
+    <h2>跨轮次的一致性</h2><p id="stable" class="muted gap"></p>
+    <h3 class="gap">混合检索每次都没找到指定依据的题目</h3>
+    <p class="muted">点击查看该轮的实际依据。这会标记题目已展开。</p><div class="row gap" id="problemList"></div>
+  </article>
+  <article class="box"><h2>评分器与独立判断</h2><p id="audit" class="gap"></p><p class="muted">只比较本页展开前已判断、有足够依据、执行完整且双方明确判定对错的回答。复核人员身份及是否事先接触过答案需自行记录。此处的数量按次计算，重复回答不增加题目数。</p></article>
+</section>
+</main>
+<footer>
+  <div class="spread"><div class="row"><button id="download">下载判断</button><button id="load">导入判断</button><input type="file" id="file" accept="application/json,.json" hidden></div><span id="reviewCount"></span></div>
+  <p id="notice" role="status" aria-live="polite"></p>
+  <p class="gap">此页离线运行。关闭前请下载判断，文件只含评测编号、题号、方法、判断和展开状态。导入仅合并同一批次中互不冲突的记录。查看过同一题任一轮的依据后，新增或修改的判断都单独统计。</p>
+</footer>
+<script type="application/json" id="report">__PAIRED_DATA__</script>
+<script>
+'use strict';
+const report=JSON.parse(document.getElementById('report').textContent);
+const byId=id=>document.getElementById(id);
+const put=(id,value)=>{byId(id).textContent=value};
+const make=(tag,text,cls)=>{const node=document.createElement(tag);if(text!==undefined)node.textContent=text;if(cls)node.className=cls;return node};
+const option=(id,v,text)=>{const el=make('option',text);el.value=v;byId(id).append(el)};
+const names={default:'默认检索',hybrid:'混合检索'};
+const labels={correct:'正确',incorrect:'错误',uncertain:'不确定'};
+const states={pass:'严格通过',fail:'未通过',review:'需复核',grader_error:'评分异常'};
+const groups={development:'开发题',holdout:'第一组核验',confirmation:'第二组核验',growth:'旧记录对照'};
+const routes={'':'默认',lexical:'按词匹配',reranked:'向量重排',fallback:'回退到按词匹配'};
+const variants=Object.keys(names), items=report.items, tasks=report.tasks;
+const decisions=new Map(),uncovered=new Set();
+const itemId=x=>x.trial+'-'+x.id, key=(x,name)=>itemId(x)+'-'+name;
+const byKey=new Map(items.map((x,i)=>[itemId(x),i]));
+const unit=(n,label='')=>n==null?'缺用量':Number(n).toLocaleString('zh-CN')+label;
+const count=stat=>stat.n+' / '+stat.total;
+const ms=n=>n==null?'无样本':Number(n).toFixed(1)+' ms';
+let current=0, list=[],dirty=false;
+for(const menu of ['round','metricRound']) {
+  if(menu==='round')option(menu,0,'全部轮次');
+  report.rounds.forEach((_,i)=>option(menu,i+1,'第 '+(i+1)+' 轮'));
+}
+option('group','all','全部题组');
+for(const g of report.groups)option('group',g,groups[g]);
+function pairs(x){return variants.map(n=>decisions.get(key(x,n)))}
+function seenTopic(id){return items.some(x=>x.id===id && uncovered.has(itemId(x)))}
+function filter(i){
+  const x=items[i],status=byId('state').value, group=byId('group').value, rnd=+byId('round').value;
+  if(rnd && rnd!==x.trial || group!=='all' && tasks[x.id].group!==group)return false;
+  return status==='all' || status==='open' && pairs(x).some(r=>!r) ||
+    status==='uncertain' && pairs(x).some(r=>r?.rating==='uncertain') || status==='seen' && uncovered.has(itemId(x))
+}
+function setFilters(prefer) {
+  list=items.map((_,i)=>i).filter(filter);
+  current=list.includes(prefer)?prefer:(list[0]??-1);
+  byId('jump').replaceChildren();
+  for(const i of list)option('jump',i,items[i].id+' · 第 '+items[i].trial+' 轮');
+  render();
+}
+function move(step){
+  const pos=list.indexOf(current);
+  const next=list[pos+step];
+  if(next!==undefined)setFilters(next);
+  else setFilters(current);
+  byId('question').scrollIntoView({block:'nearest'});
+}
+function progress(){
+  const n=decisions.size, total=2*items.length;
+  const shown=[...decisions.values()].filter(d=>d.revealed).length;
+  put('progressLabel','已判断 '+n+' / '+total+' 份回答');
+  put('reviewCount','展开前 '+(n-shown)+' 份　展开后 '+shown+' 份');
+  byId('progress').max=total;byId('progress').value=n;
+}
+function answer(x,name,letter,visible){
+  const result=x[name],marked=decisions.get(key(x,name)),task=tasks[x.id];
+  const el=make('article',undefined,'card');
+  const head=make('div',undefined,'spread');
+  head.append(make('h3','回答 '+letter+(visible?'　'+names[name]:'')));
+  if(visible)head.append(make('span',states[result.status],'badge '+result.status));
+  el.append(head,make('div',result.output||'（没有输出）','answer'));
+  const box=make('div',undefined,'pills');
+  box.setAttribute('role','group');box.setAttribute('aria-label','判断回答 '+letter);
+  for(const [rating,text] of Object.entries(labels)){
+    const b=make('button',text);
+    b.setAttribute('aria-pressed',String(marked?.rating===rating));
+    b.onclick=()=>{
+      if(marked?.rating===rating)decisions.delete(key(x,name));
+      else decisions.set(key(x,name),{id:x.id,trial:x.trial,variant:name,rating,revealed:seenTopic(x.id)});
+      dirty=true;put('notice','');render();
+      const slot=letter==='甲'?0:1;
+      const btn=byId('answers').children[slot].querySelectorAll('button')[Object.keys(labels).indexOf(rating)];
+      btn.focus({preventScroll:true});
+    };
+    box.append(b);
+  }
+  el.append(box);
+  if(marked)el.append(make('small',(marked.revealed?'展开后':'展开前')+'判断为'+labels[marked.rating]+'，再点一次可撤回。'));
+  if(!visible)return el;
+  const proof=make('div',undefined,'evidence');
+  const finding=result.supported===null?'原题没有指定答案':result.supported?'找到了指定依据':'没找到指定依据';
+  proof.append(make('strong',finding,result.supported===false?'warning':''),make('p','提供给回答模型的记录','muted'));
+  const lines=make('ol');
+  for(const s of result.evidence)lines.append(make('li',s,s===task.fact?'good':''));
+  proof.append(result.evidence.length?lines:make('p','没有附带记录'));
+  const meter=make('p',routes[result.route]+' · 首字 '+(result.first_ms?ms(result.first_ms):'未收到')+' · 完成 '+ms(result.complete_ms),'muted');
+  proof.append(meter,make('div','生成输入 '+unit(result.input_tokens)+'，输出 '+unit(result.output_tokens),'muted'));
+  if(result.embedding)proof.append(make('div','向量批次 '+unit(result.embedding.count)+' 段，用量 '+unit(result.embedding.input_tokens)+' token','muted'));
+  if(result.failed)proof.append(make('div','本次未正常完成。'+result.terminal+' / '+result.finish,'warning'));
+  el.append(proof);
+  return el;
+}
+function render(){
+  progress();
+  const x=items[current];
+  byId('empty').hidden=!!x;byId('content').hidden=!x;byId('jump').disabled=!x;
+  put('counter',x?'第 '+(list.indexOf(current)+1)+' / '+list.length+' 组回答':'没有匹配项');
+  if(!x)return;
+  byId('jump').value=String(current);
+  const task=tasks[x.id],visible=uncovered.has(itemId(x));
+  put('eyebrow',x.id+'　'+groups[task.group]+'　/　第 '+x.trial+' 轮');
+  put('exposure',visible?'已查看依据和方法':seenTopic(x.id)?'已看过本题其他轮次的依据':'已隐藏方法和评分');
+  put('question',task.query);
+  put('referenceLabel',task.fact?'参考事实':'应明确说明不知道');
+  put('reference',task.fact||'给定资料不足以回答这个问题。请检查模型有没有把别的对象或时间的信息当成答案。');
+  const other=x.left==='default'?'hybrid':'default';
+  byId('answers').replaceChildren(answer(x,x.left,'甲',visible),answer(x,other,'乙',visible));
+  byId('prev').disabled=list.indexOf(current)<=0;
+  const isLast=list.indexOf(current)===list.length-1;
+  byId('next').disabled=isLast && filter(current);
+  put('next',isLast?'更新列表':'下一题');
+  byId('details').hidden=!visible;byId('explain').hidden=visible;
+  byId('corpus').replaceChildren();byId('details').querySelector('details').open=false;
+  put('strictKey','');
+  if(visible){
+    put('strictKey','预登记写法包括 '+task.answers.join('、')+'。题外干扰记录共 '+report.profile.archive_notes+' 条。');
+    const li=task.notes.map(n=>make('li',n,n===task.fact?'good':''));
+    byId('corpus').replaceChildren(...(li.length?li:[make('li','无主题记录')]));
+  }
+}
+function expose(){
+  if(current<0)return;
+  uncovered.add(itemId(items[current]));render();
+}
+for(const id of ['round','group','state'])byId(id).onchange=()=>setFilters();
+byId('jump').onchange=e=>{current=+e.target.value;render()};
+byId('prev').onclick=()=>move(-1);
+byId('next').onclick=()=>move(1);
+byId('explain').onclick=expose;
+function row(label,fmt,m){
+  const tr=make('tr'),th=make('th',label);
+  th.scope='row';tr.append(th);
+  for(const name of variants)tr.append(make('td',fmt(m[name])));
+  byId('metrics').append(tr);
+}
+function stats(){
+  const trial=+byId('metricRound').value, m=report.rounds[trial-1],p=report.profile;
+  const size=Object.keys(tasks).length;
+  put('headline',size+' 道独立题目，共 '+report.rounds.length+' 轮');
+  put('config',(p.native?'本机 Ollama':'本机 llama.cpp')+' · '+p.model+' / '+p.embedding+' · 旧记录 '+p.archive_notes+' 条 · '+p.source.slice(0,12));
+  byId('bars').replaceChildren();
+  for(const name of variants){
+    const metric=m[name].strict;
+    const box=make('div',undefined,'bars'),title=make('div',undefined,'spread');
+    title.append(make('strong',names[name]),make('span','严格通过 '+count(metric)+'　'+(100*metric.n/metric.total).toFixed(1)+'%'));
+    const meter=make('div',undefined,'meter'),bar=make('div',undefined,name);
+    bar.style.width=100*metric.n/metric.total+'%';meter.append(bar);box.append(title,meter);byId('bars').append(box);
+  }
+  const b=m.strict_pairs;
+  put('comparison','都通过 '+(b.both||0)+' 题，仅混合检索通过 '+(b.hybrid_only||0)+' 题，仅默认检索通过 '+(b.default_only||0)+' 题，都没通过 '+(b.neither||0)+' 题。');
+  byId('metrics').replaceChildren();
+  for(const [label,fmt] of [
+    ['找到指定依据',x=>count(x.evidence)],['无答案时正确拒答',x=>count(x.abstention)],
+    ['没找到指定依据',x=>x.unsupported],['有依据但未严格通过',x=>x.available_missed],
+    ['待复核',x=>x.outcomes.review||0],['执行失败',x=>x.executions_failed],
+    ['带入干扰记录的段数',x=>x.archive_snippets],
+    ['首字中位数',x=>ms(x.first_ms.p50)],['首字 P95',x=>ms(x.first_ms.p95)],
+    ['收到首字的次数',x=>x.first_ms.n],['完成 P95',x=>ms(x.complete_ms.p95)],
+    ['生成输入 token',x=>unit(x.input_tokens)],['生成输出 token',x=>unit(x.output_tokens)],
+    ['向量批次',x=>unit(x.batches)],['向量输入 token',x=>unit(x.embedding_tokens)],
+    ['每次通过的生成 token',x=>x.generation_tokens_per_pass==null?'无法计算':unit(x.generation_tokens_per_pass)]])row(label,fmt,m);
+  put('stable',variants.map(n=>{
+    const a=report.stability[n];return names[n]+'每轮都通过 '+a.every.n+' 题，至少一轮通过 '+a.any.n+' 题，表现变化 '+a.variable+' 题。'
+  }).join(' '));
+  const problemList=byId('problemList');
+  problemList.replaceChildren();
+  if(report.stability.hybrid.always_unsupported.length===0)problemList.append(make('p','没有满足这个条件的题目。'));
+  for(const id of report.stability.hybrid.always_unsupported) {
+    const b=make('button',id);
+    b.onclick=()=>{
+      byId('round').value=String(trial);byId('state').value='all';byId('group').value='all';
+      setFilters(byKey.get(trial+'-'+id));expose();tab(false);
+    };
+    problemList.append(b);
+  }
+  let n=0,hits=0,accepted=0,rejected=0,extra=0;
+  for(const d of decisions.values()){
+    const a=items[byKey.get(itemId(d))][d.variant];
+    if(d.revealed||d.rating==='uncertain'||a.failed||a.supported===false)continue;
+    if(a.status==='review'||a.status==='grader_error'){extra++;continue}
+    n++;
+    if((a.status==='pass')===(d.rating==='correct'))hits++;
+    else if(a.status==='pass')accepted++;else rejected++;
+  }
+  put('audit',(n?'判定一致 '+hits+' / '+n+'，误放 '+accepted+' 次，误拒 '+rejected+' 次。':'暂无可比较的独立判断。')+' 自动待复核中已有明确独立判断 '+extra+' 次。');
+}
+function tab(metrics){
+  byId('reviewView').hidden=metrics;byId('statsView').hidden=!metrics;
+  byId('reviewTab').setAttribute('aria-pressed',String(!metrics));byId('statsTab').setAttribute('aria-pressed',String(metrics));
+  if(metrics)stats();else render();
+  window.scrollTo(0,0);
+}
+byId('metricRound').onchange=stats;
+byId('reviewTab').onclick=()=>tab(false);byId('statsTab').onclick=()=>tab(true);
+function snapshot(){return {schema:1,receipt:report.receipt,decisions:[...decisions.values()],seen:[...uncovered]}}
+byId('download').onclick=()=>{
+  const blob=new Blob([JSON.stringify(snapshot(),null,2)],{type:'application/json'});
+  const url=URL.createObjectURL(blob),a=document.createElement('a');
+  a.href=url;a.download='memory-'+report.receipt.slice(0,12)+'.json';document.body.append(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),1500);
+  dirty=false;put('notice','已请求下载，请确认文件保存在本机。');
+};
+function merge(data){
+  if(!data||typeof data!=='object'||!['decisions,receipt,schema','decisions,receipt,schema,seen'].includes(Object.keys(data).sort().join(','))
+      ||data.schema!==1||data.receipt!==report.receipt||!Array.isArray(data.decisions)||data.decisions.length>items.length*2)
+    throw new Error('文件与本批评测不匹配。');
+  const history=data.seen===undefined?[]:data.seen;
+  if(!Array.isArray(history)||new Set(history).size!==history.length||history.some(k=>!byKey.has(k)))
+    throw new Error('无效的展开记录。');
+  const incoming=new Map();
+  for(const d of data.decisions){
+    if(!d||typeof d!=='object'||Object.keys(d).sort().join(',')!=='id,rating,revealed,trial,variant'||
+       !Number.isInteger(d.trial)||typeof d.id!=='string'||!byKey.has(itemId(d))||
+       !variants.includes(d.variant)||typeof d.revealed!=='boolean'||!Object.keys(labels).includes(d.rating))
+      throw new Error('判断内容无效。');
+    const k=key(d,d.variant),old=decisions.get(k);
+    if(incoming.has(k)||old && (d.rating!==old.rating || d.revealed!==old.revealed))
+      throw new Error('存在重复或冲突，未合并。');
+    incoming.set(k,d);
+  }
+  for(const k of history)uncovered.add(k);
+  for(const [k,d] of incoming){
+    decisions.set(k,d);if(d.revealed)uncovered.add(itemId(d));
+  }
+  setFilters(current);stats();put('notice','已导入 '+incoming.size+' 份判断。');
+}
+byId('load').onclick=()=>byId('file').click();
+byId('file').onchange=async e=>{
+  const file=e.target.files[0];e.target.value='';
+  if(!file)return;
+  try{
+    if(file.size>1024*1024)throw new Error('文件过大。');
+    merge(JSON.parse(await file.text()));
+  }catch(err){put('notice',err instanceof SyntaxError?'文件格式不正确。':err.message)}
+};
+window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=''}});
+setFilters();
+</script>
+</body></html>

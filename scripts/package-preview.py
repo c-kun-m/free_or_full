@@ -96,6 +96,7 @@ def sources(revision):
             if stat.S_ISLNK(member.external_attr >> 16) or (PurePosixPath(name).suffix not in ALLOWED
                                                               and name not in {'.gitattributes', '.gitignore',
                                                                                'scripts/evalkit/inspection.html',
+                                                                               'scripts/evalkit/paired_memory.html',
                                                                                'docs/V06_DEVICE_TEST.html'}):
                 raise ValueError(f'unexpected source file {name}')
             data = z.read(member)
