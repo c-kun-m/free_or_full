@@ -58,8 +58,10 @@ final class PaymentConfirmationTests: XCTestCase {
             }
         }
         XCTAssertEqual(matched, 200)
-        let p95 = timings.map { $0.sorted()[94] / 1000 }
-        print("PA_PAYMENT parser_p95_us_each_99=\(p95)")
+        let p95 = timings.map { $0.sorted()[94] }
+        print("PA_PAYMENT parser_p95_ns_each_99=\(p95)")
+        // Detect the repeated-space regression with headroom for slow CI.
+        XCTAssertLessThan(p95[3], max(100_000_000, p95[2] * 20))
     }
 
     // Frozen after the first 95 examples, before running this second group.

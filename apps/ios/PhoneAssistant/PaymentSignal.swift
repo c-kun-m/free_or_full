@@ -88,6 +88,11 @@ enum PaymentFilter {
     // different from "如需消费". Summaries cannot identify a single debit.
     private static let notAPayment = try! NSRegularExpression(
         pattern: #"(?:没(?:有)?|未|暂不|无法|拒绝|正在(?:申请)?|应|免|请勿|可|建议|准备|计划|将(?:要|会)?|拟|待|需(?:要)?|如需|每笔?|累计|合计|总计|共计?|(?:本|上|下|今|昨)(?:日|天|周|月|年)度?(?:累计|合计|共)?)(?:支付|付款|扣款|支出|消费|实付|退款)"#)
+    private static let excluded = try! NSRegularExpression(
+        pattern: forbidden.map { NSRegularExpression.escapedPattern(for: $0) }.joined(separator: "|"))
+    private static let paidStatus = try! NSRegularExpression(pattern: completed)
+    private static let refundStatus = try! NSRegularExpression(pattern: refund)
+    private static let debitStatus = try! NSRegularExpression(pattern: debit)
     private static let wechatHeaders: Set<String> = ["微信支付", "微信支付凭证", "微信支付通知", "微信支付助手"]
 
     static func parse(_ input: PaymentSignal) -> PaymentParse {
@@ -112,22 +117,24 @@ enum PaymentFilter {
 
     private static func classify(_ text: String, source: PaymentSource) -> PaymentParse {
         let compact = text.filter { !$0.isWhitespace }
+        let all = NSRange(text.startIndex..., in: text)
+        let words = NSRange(compact.startIndex..., in: compact)
         guard !text.unicodeScalars.contains(where: { $0.properties.generalCategory == .format }),
-              !forbidden.contains(where: compact.contains),
-              foreign.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) == nil,
-              notAPayment.firstMatch(in: compact, range: NSRange(compact.startIndex..., in: compact)) == nil else {
+              excluded.firstMatch(in: compact, range: words) == nil,
+              foreign.firstMatch(in: text, range: all) == nil,
+              notAPayment.firstMatch(in: compact, range: words) == nil else {
             return .ignored
         }
         let hasRefund = text.contains("退款")
-        guard !hasRefund || text.range(of: refund, options: .regularExpression) != nil else { return .ignored }
-        guard hasRefund || text.range(of: debit, options: .regularExpression) != nil else { return .ignored }
+        let status = hasRefund ? refundStatus : debitStatus
+        guard status.firstMatch(in: text, range: all) != nil else { return .ignored }
 
         // A free-standing "transaction amount" could be an unpaid order,
         // authorization, balance or refund. Require an affirmative status.
-        let paid = text.range(of: completed, options: .regularExpression) != nil
+        let paid = paidStatus.firstMatch(in: text, range: all) != nil
         guard !hasRefund || !paid else { return .ambiguous }
         let pattern = hasRefund ? refunded : (paid ? successful : ordinary)
-        let hits = pattern.matches(in: text, range: NSRange(text.startIndex..., in: text))
+        let hits = pattern.matches(in: text, range: all)
         guard !hits.isEmpty else { return .missingAmount }
         guard hits.count == 1, let hit = hits.first,
               let verb = Range(hit.range(at: 1), in: text),
