@@ -33,6 +33,24 @@ final class PaymentFlowUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS '37.50'")).firstMatch.exists)
         XCTAssertFalse(app.buttons["再记一笔"].exists)
         capture(app, "payment review")
+        let amount = app.textFields.matching(identifier: "expenseAmount").firstMatch
+        guard amount.waitForExistence(timeout: 5), let text = amount.value as? String else {
+            return XCTFail("No editable payment amount")
+        }
+        amount.tap()
+        amount.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: text.count) + "6")
+        save.tap()
+        let warning = app.alerts["更正后可能重复"]
+        guard warning.waitForExistence(timeout: 6) else { return XCTFail("Missing edited duplicate check") }
+        XCTAssertTrue(warning.buttons["确认是不同消费并保存"].exists)
+        capture(app, "payment edited duplicate")
+        warning.buttons["返回核对"].tap()
+        XCTAssertTrue(warning.waitForNonExistence(timeout: 4))
+        app.buttons["取消"].tap()
+        XCTAssertTrue(save.waitForNonExistence(timeout: 6))
+        guard batch.waitForExistence(timeout: 6) else { return XCTFail("Unconfirmed draft was lost") }
+        batch.tap()
+        guard save.waitForExistence(timeout: 6) else { return XCTFail("Unable to reopen draft") }
         save.tap()
         XCTAssertTrue(save.waitForNonExistence(timeout: 6))
         XCTAssertTrue(batch.waitForNonExistence(timeout: 6))

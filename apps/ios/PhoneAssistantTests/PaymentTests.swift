@@ -322,4 +322,100 @@ final class PaymentTests: XCTestCase {
         let rows = try await book.list(Expense.self)
         XCTAssertEqual(rows.count, 1)
     }
+
+    func testCorrectedCandidateCannotSilentlyRepeatAnExistingExpense() async throws {
+        let book = DayBook(url: nil)
+        let now = Date(timeIntervalSince1970: 1_770_000_000)
+        _ = try await book.save([Expense(date: now, title: "已登记", fen: 2_000)])
+        try await book.setPaymentSource(.wechat, enabled: true)
+        _ = try await book.receivePayment(paid, now: now.addingTimeInterval(120))
+        let before = try await book.paymentInbox()
+        let draft = try XCTUnwrap(before.items.first?.draft)
+        var entry = try XCTUnwrap(draft.entries.first)
+        entry.fen = 2_000
+        do {
+            try await DayModel(book: book).save([entry], from: draft)
+            XCTFail("A corrected debit at the two-minute boundary was saved without a warning")
+        } catch let warning as PaymentOverlap {
+            XCTAssertEqual(warning.risks.map(\.source), [.ledger])
+            let rows = try await book.list(Expense.self)
+            let count = try await book.paymentCount()
+            XCTAssertEqual(rows.count, 1)
+            XCTAssertEqual(count, 1)
+            var approved = draft
+            approved.paymentReview?.confirmedEdits = warning
+            try await DayModel(book: book).save([entry], from: approved)
+            let finished = try await book.list(Expense.self)
+            XCTAssertEqual(finished.count, 2)
+        }
+    }
+
+    func testBatchCannotSilentlyCreateTwoMatchingAmounts() async throws {
+        let book = DayBook(url: nil)
+        try await book.enableMirror(binding: "test-device")
+        try await book.setPaymentSource(.wechat, enabled: true)
+        try await book.setPaymentSource(.bank, enabled: true)
+        _ = try await book.receivePayment(paid)
+        _ = try await book.receivePayment(bank)
+        let before = try await book.paymentInbox()
+        let draft = try XCTUnwrap(before.batchDraft)
+        var edited = draft.entries
+        for i in edited.indices { edited[i].fen = 1_750 }
+        do {
+            try await DayModel(book: book).save(edited, from: draft)
+            XCTFail("Conflicting edits within a batch were saved without a warning")
+        } catch let warning as PaymentOverlap {
+            XCTAssertEqual(warning.risks.map(\.source), [.batch])
+            let rows = try await book.list(Expense.self)
+            let count = try await book.paymentCount()
+            let status = try await book.mirrorStatus()
+            XCTAssertTrue(rows.isEmpty)
+            XCTAssertEqual(count, 2)
+            XCTAssertEqual(status.pending, 0)
+            var approved = draft
+            approved.paymentReview?.confirmedEdits = warning
+            var different = edited
+            for i in different.indices { different[i].fen += 1 }
+            do {
+                try await DayModel(book: book).save(different, from: approved)
+                XCTFail("A previous consent covered different amounts")
+            } catch let next as PaymentOverlap { XCTAssertNotEqual(next, warning) }
+            try await DayModel(book: book).save(edited, from: approved)
+            let finalStatus = try await book.mirrorStatus()
+            let left = try await book.paymentCount()
+            XCTAssertEqual(finalStatus.pending, 2)
+            XCTAssertEqual(left, 0)
+        }
+    }
+
+    func testCorrectionsUsePendingItemsAndTimeWindow() async throws {
+        let book = DayBook(url: nil)
+        let now = Date(timeIntervalSince1970: 1_760_000_000)
+        try await book.setPaymentSource(.wechat, enabled: true)
+        try await book.setPaymentSource(.bank, enabled: true)
+        _ = try await book.receivePayment(paid, now: now)
+        _ = try await book.receivePayment(bank, now: now.addingTimeInterval(1))
+        let first = try await book.paymentInbox()
+        let draft = try XCTUnwrap(first.batchDraft)
+        var entry = try XCTUnwrap(draft.entries.first { $0.fen == 1_250 })
+        entry.fen = 2_500
+        do {
+            try await DayModel(book: book).save([entry], from: draft)
+            XCTFail("Skipped item was ignored in the duplicate search")
+        } catch let warning as PaymentOverlap {
+            XCTAssertEqual(warning.risks.map(\.source), [.inbox])
+        }
+        entry.date = now.addingTimeInterval(121)
+        try await DayModel(book: book).save([entry], from: draft)
+        let remaining = try await book.paymentInbox()
+        let last = try XCTUnwrap(remaining.items.first?.draft)
+        var other = try XCTUnwrap(last.entries.first)
+        other.date = now.addingTimeInterval(2)
+        do {
+            try await DayModel(book: book).save([other], from: last)
+            XCTFail("A time-only change bypassed the warning")
+        } catch let warning as PaymentOverlap {
+            XCTAssertEqual(warning.risks.map(\.source), [.ledger])
+        }
+    }
 }

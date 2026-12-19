@@ -27,6 +27,7 @@ struct ExpenseEditor: View {
     @State private var issue: String?
     @State private var history = [Expense]()
     @State private var confirmDelete = false
+    @State private var overlap: PaymentOverlap?
 
     init(draft: ExpenseDraft) {
         self.draft = draft
@@ -110,6 +111,17 @@ struct ExpenseEditor: View {
                         .accessibilityIdentifier("saveExpenses")
                 }
             }
+            .alert("更正后可能重复", isPresented: Binding(
+                get: { overlap != nil },
+                set: { if !$0 { overlap = nil } }
+            ), presenting: overlap) { warning in
+                Button("返回核对", role: .cancel) {}
+                Button("确认是不同消费并保存") {
+                    Task { await save(accepting: warning) }
+                }
+            } message: { warning in
+                Text(warning.message)
+            }
             .confirmationDialog("删除这笔支出和更正历史？此操作无法恢复。", isPresented: $confirmDelete, titleVisibility: .visible) {
                 Button("确认删除", role: .destructive) {
                     guard let entry = draft.entries.first else { return }
@@ -122,11 +134,16 @@ struct ExpenseEditor: View {
         }
     }
 
-    private func save() async {
+    private func save(accepting confirmation: PaymentOverlap? = nil) async {
+        issue = nil
+        var reviewed = draft
+        reviewed.paymentReview?.confirmedEdits = confirmation
         do {
-            try await day.save(entries, from: draft)
+            try await day.save(entries, from: reviewed)
             if let original = draft.original, model.draft == original { model.draft = "" }
             dismiss()
+        } catch let warning as PaymentOverlap {
+            overlap = warning
         } catch { issue = error.localizedDescription }
     }
 }

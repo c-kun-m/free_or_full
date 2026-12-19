@@ -32,6 +32,34 @@ struct PaymentStats: Sendable, Equatable {
 struct PaymentReview: Sendable {
     let ids: Set<UUID>
     var duplicateWarningShown = false
+    var confirmedEdits: PaymentOverlap?
+}
+
+// A confirmation applies to exactly these proposed amounts, times and
+// conflicts. Neither the warning nor its acceptance is persisted.
+struct PaymentOverlap: LocalizedError, Equatable, Sendable {
+    struct Value: Equatable, Sendable {
+        let id: UUID
+        let fen: Int64
+        let instant: Int64
+
+        func matches(_ other: Self) -> Bool {
+            id != other.id && fen == other.fen && abs(instant - other.instant) <= 120_000
+        }
+    }
+    enum Source: Equatable, Sendable { case batch, inbox, ledger }
+    struct Risk: Equatable, Sendable {
+        let source: Source
+        let proposed: UUID
+        let other: Value
+    }
+    let values: [Value]
+    let risks: [Risk]
+    var errorDescription: String? { "更正后可能出现重复扣款记录，请核对。" }
+    var message: String {
+        let amounts = Set(risks.map(\.other.fen)).sorted().map(Yuan.display).joined(separator: "、")
+        return "\(amounts) 在两分钟内有相同金额的支出或线索。请确认这些是不同消费。继续会保存本次核对的 \(values.count) 笔支出。"
+    }
 }
 
 struct PaymentItem: Sendable, Identifiable, Equatable {
@@ -234,7 +262,53 @@ extension DayBook {
             guard let original = snapshot.items.first(where: { $0.id == item.id }),
                   original.match.direction == .debit,
                   !original.possibleDuplicate || review.duplicateWarningShown else { throw BookError.changed }
+        }
+        try checkPaymentEdits(conn, expenses: expenses, snapshot: snapshot, review: review)
+        for item in expenses {
             try closePayment(conn, id: item.id, debitOnly: true)
+        }
+    }
+
+    private func checkPaymentEdits(_ conn: BookConnection, expenses: [Expense],
+                                   snapshot: PaymentInbox, review: PaymentReview) throws {
+        let submitted = Set(expenses.map(\.id))
+        let changed = Set(expenses.compactMap { entry -> UUID? in
+            guard let old = snapshot.items.first(where: { $0.id == entry.id }),
+                  old.match.fen != entry.fen || old.date != entry.date else { return nil }
+            return entry.id
+        })
+        guard !changed.isEmpty else { return }
+        let values = try expenses.map { PaymentOverlap.Value(id: $0.id, fen: $0.fen, instant: try stamp($0.date)) }
+        // Rows skipped in the editor remain in the inbox. Rows being saved
+        // together must be compared using their new values, not old amounts.
+        let pending = try snapshot.items.filter { $0.match.direction == .debit && !submitted.contains($0.id) }
+            .map { PaymentOverlap.Value(id: $0.id, fen: $0.match.fen, instant: try stamp($0.date)) }
+        var risks: [PaymentOverlap.Risk] = []
+        for (i, value) in values.enumerated() {
+            for other in values.dropFirst(i + 1) where value.matches(other) {
+                risks.append(.init(source: .batch, proposed: value.id, other: other))
+            }
+            guard changed.contains(value.id) else { continue }
+            for other in pending where value.matches(other) {
+                risks.append(.init(source: .inbox, proposed: value.id, other: other))
+            }
+            let existing = try conn.read("""
+                SELECT id,stamp FROM day_entries WHERE kind='expense' AND amount=?
+                    AND stamp BETWEEN ? AND ? ORDER BY stamp DESC,id DESC LIMIT 1
+                """, [.number(value.fen), .number(value.instant - 120_000),
+                      .number(value.instant + 120_000)]) { row -> PaymentOverlap.Value in
+                guard let id = UUID(uuidString: String(cString: sqlite3_column_text(row, 0))) else {
+                    throw BookError.corrupt
+                }
+                return .init(id: id, fen: value.fen, instant: sqlite3_column_int64(row, 1))
+            }
+            if let other = existing.first {
+                risks.append(.init(source: .ledger, proposed: value.id, other: other))
+            }
+        }
+        if !risks.isEmpty {
+            let warning = PaymentOverlap(values: values, risks: risks)
+            guard warning == review.confirmedEdits else { throw warning }
         }
     }
 
