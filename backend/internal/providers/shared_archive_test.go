@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"phoneassistant/internal/benchclock"
 	"phoneassistant/internal/harness"
 	"phoneassistant/internal/memory"
 	"phoneassistant/internal/storage"
@@ -116,11 +117,14 @@ func (p *SyntheticProbe) take(t *testing.T) TrialData {
 	return data
 }
 
-func trialDuration(start time.Time) float64 {
-	return float64(time.Since(start).Nanoseconds()) / 1e6
+// Use the same monotonic microsecond clock as the archive microbenchmarks.
+// On Windows a short no-match query can run within one time.Since tick.
+func (a *archiveTrial) elapsed(start float64) float64 {
+	return (a.now() - start) / 1e3
 }
 
 type archiveTrial struct {
+	now     func() float64
 	client  *Client
 	probe   *SyntheticProbe
 	runtime *harness.Runtime
@@ -144,7 +148,7 @@ func (a *archiveTrial) embed(t *testing.T, texts []string) ([][]float64, *TrialC
 }
 
 func (a *archiveTrial) build(t *testing.T, texts []string) {
-	start := time.Now()
+	start := a.now()
 	var batches []*TrialCall
 	for group := range slices.Chunk(texts, 16) {
 		vecs, call := a.embed(t, group)
@@ -153,7 +157,7 @@ func (a *archiveTrial) build(t *testing.T, texts []string) {
 			a.index = append(a.index, encodeTrial(group[i], vec))
 		}
 	}
-	trialLog(t, map[string]any{"id": "index", "count": len(a.index), "dimensions": len(a.index[0].full), "batches": batches, "build_ms": trialDuration(start)})
+	trialLog(t, map[string]any{"id": "index", "count": len(a.index), "dimensions": len(a.index[0].full), "batches": batches, "build_ms": a.elapsed(start)})
 }
 
 type selection struct {
@@ -168,42 +172,42 @@ func (a *archiveTrial) retrieve(t *testing.T, prompt string) ([]selection, strin
 	ctx := t.Context()
 	topic, instruction := harness.EvaluationTopic(prompt)
 	lookup := func(name, q string) selection {
-		start := time.Now()
+		start := a.now()
 		notes, err := memory.RecallLocalContext(ctx, a.db.DB, "phone", q)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return selection{name: name, texts: notes, took: trialDuration(start)}
+		return selection{name: name, texts: notes, took: a.elapsed(start)}
 	}
 	plain := lookup("default", prompt)
 	focus := lookup("focus", topic)
-	start := time.Now()
+	start := a.now()
 	notes, route, err := a.runtime.EvaluationHybrid(ctx, "phone", prompt)
 	if err != nil {
 		t.Fatal(err)
 	}
-	hybrid := selection{name: "hybrid", texts: notes, took: trialDuration(start), rank: a.probe.take(t).Rank}
+	hybrid := selection{name: "hybrid", texts: notes, took: a.elapsed(start), rank: a.probe.take(t).Rank}
 
 	// Share the exact query vector across index variants to isolate the
 	// effect of the representation. Charge its cost once to each user.
-	start = time.Now()
+	start = a.now()
 	vecs, receipt := a.embed(t, []string{instruction})
 	q := make([]float32, len(vecs[0]))
 	for i, x := range vecs[0] {
 		q[i] = float32(x)
 	}
-	queryMS := trialDuration(start)
+	queryMS := a.elapsed(start)
 	search := func(name string, packed bool) selection {
-		start := time.Now()
+		start := a.now()
 		hits := searchTrial(a.index, q, packed)
-		scan := trialDuration(start)
+		scan := a.elapsed(start)
 		return selection{name: name, texts: hits, took: queryMS + scan, rank: receipt, scan: scan}
 	}
 	dense := search("dense", false)
 	packed := search("packed", true)
-	start = time.Now()
+	start = a.now()
 	hits := fuseTrial(focus.texts, packed.texts)
-	fusion := selection{name: "fusion", texts: hits, took: packed.took + focus.took + trialDuration(start), rank: receipt}
+	fusion := selection{name: "fusion", texts: hits, took: packed.took + focus.took + a.elapsed(start), rank: receipt}
 	selective := focus
 	if len(focus.texts) == 0 || len(focus.texts) >= 4 {
 		selective = fusion
@@ -218,16 +222,16 @@ func (a *archiveTrial) generate(t *testing.T, prompt string, s selection, row ma
 	defer cancel()
 	in := harness.Input{Model: a.client.Models()[0], Prompt: harness.EvaluationPrompt(prompt, s.texts, s.name != "default")}
 	var answer strings.Builder
-	start := time.Now()
+	start := a.now()
 	var first float64
 	response, err := a.client.Generate(ctx, in, func(token string) error {
 		if first == 0 && strings.TrimSpace(token) != "" {
-			first = trialDuration(start)
+			first = a.elapsed(start)
 		}
 		answer.WriteString(token)
 		return nil
 	})
-	row["answer_ms"] = trialDuration(start)
+	row["answer_ms"] = a.elapsed(start)
 	data := a.probe.take(t)
 	if data.Rank != nil || data.Chat != nil && !slices.Equal(data.Evidence, s.texts) {
 		t.Fatal("evidence differs at chat request")
@@ -264,7 +268,7 @@ func TestSharedArchive(t *testing.T) {
 	db := openTrialStore(t, texts)
 	rt := harness.NewLive(db, p, p.Models())
 	defer rt.Close()
-	a := archiveTrial{client: p, probe: probe, runtime: rt, db: db, answers: os.Getenv("PA_SHARED_ANSWERS") == "yes"}
+	a := archiveTrial{now: benchclock.New(), client: p, probe: probe, runtime: rt, db: db, answers: os.Getenv("PA_SHARED_ANSWERS") == "yes"}
 	a.build(t, texts)
 	for i, q := range questions {
 		prompt := q.Query + "只答简短结论。记录中找不到答案时只说不知道。"
