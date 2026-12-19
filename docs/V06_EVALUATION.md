@@ -39,6 +39,7 @@ python -B scripts/eval_agent.py --perf --repeats 100 --threads 4 --llama-server 
 python -B scripts/eval_overlap.py --threads 4 --llama-server .local/bench-model/llama-server.exe --model .local/bench-model/local.gguf --output .local/collision
 python -B scripts/eval_semantic.py --threads 4 --llama-server .local/bench-model/llama-server.exe --model .local/bench-model/local.gguf --embedding-model .local/bench-model/embedding.gguf --output .local/dense
 python -B scripts/eval_semantic.py --threads 4 --llama-server .local/bench-model/llama-server.exe --model .local/bench-model/local.gguf --embedding-model .local/bench-model/embedding.gguf --on-crowding --output .local/routed
+python -B scripts/eval_semantic.py --threads 4 --llama-server .local/bench-model/llama-server.exe --model .local/bench-model/local.gguf --embedding-model .local/bench-model/embedding.gguf --older-facts --output .local/older
 ```
 
 第一条加入 `--ios-log` 后可以同时核对 O01。若只测文本，去掉 `--vision-model` 和 `--projector`。若只测图，保留 `--llama-server` 和上述视觉文件，去掉 `--model` 和 `--memory-answers`。Mac 或 Linux 可替换为对应系统的本地可执行文件。线程、模型、指令集与量化版本都会影响速度及输出。
@@ -47,7 +48,8 @@ python -B scripts/eval_semantic.py --threads 4 --llama-server .local/bench-model
 |---|---:|---|
 | `eval_agent.py` 完整版 | 192 | 简报 2 题 × 4 种方法 × 3 次，图表同样 24 次，记忆 24 题 × 6 种方法。另有 96 条独立检索判定和 7 条状态或能力记录 |
 | `eval_overlap.py` 加模型 | 48 | `answers.json` 记录 8 个主题 × 2 个拥挤程度 × 3 种方法。`trials.json` 还比较了优先级和每个中间阶段 |
-| `eval_semantic.py` 每次 | 40 | `results.json` 记录 24 道记忆题和 16 道同主题题。向量模型按候选文档和问题分开计数，每题至多 16 加 1 次，临时会话为零 |
+| `eval_semantic.py` 的 C 或 D 每次 | 40 | `results.json` 记录 24 道记忆题和 16 道同主题题。向量模型按候选文档和问题分开计数，每题至多 16 加 1 次，临时会话为零 |
+| `eval_semantic.py --older-facts` | 48 | `results.json` 和 `report.md` 比较 B3、D 和 E。8 个旧问题 × 2 种干扰程度 × 3 种方法。与 `--on-crowding` 互斥，结果单独保存 |
 
 ### 为什么要分开报告
 
@@ -65,9 +67,10 @@ python -B scripts/eval_semantic.py --threads 4 --llama-server .local/bench-model
 | B3 | 保留并列最高分且内容不同的片段 | 不能挽回没进入候选的事实 |
 | C | 从同设备允许使用的至多 16 条记录中，按归一化向量点积取两段，不设相似度门槛 | 无答案也可能带入无关内容，旧记录还会落出 16 条范围 |
 | D | 先跑 B3，准备发送 4 条时才改走 C，计入两步开销 | 同义改写如果没有挤满候选，不会触发 |
+| E | B3 满 4 条时按词项扩展至最多 16 条有权限的候选，覆盖原片段且条数增加才重排。若索引累计命中超过 512 条就保留 B3 | 高频词或不同表述可能无法扩展。只做了旧记录压力测试 |
 | none / oracle | 不给记忆 / 只给人工标明的有效原始证据 | 仅用于判断模型是否依赖记忆，以及给齐资料后的上限 |
 
-B1、B2 在 12 道开发题后固定。`selection_test.go` 的 SHA-256 为 `45ee785e012d11c7a27742336ee6a5fe05808af23e24008c34116649c149e350`。另 12 道用于初次验证。后加的 B3、C、D 已经见过这套结果，`holdout` 只表示历史划分。新增同主题题同样不能再当未知题。正式替换前需要新题和更大库的独立结果。
+B1、B2 在 12 道开发题后固定。`selection_test.go` 的 SHA-256 为 `45ee785e012d11c7a27742336ee6a5fe05808af23e24008c34116649c149e350`。另 12 道用于初次验证。后加的 B3、C、D、E 已经见过这套结果，`holdout` 只表示历史划分。新增同主题题同样不能再当未知题。正式替换前需要新题和更大库的独立结果。
 
 ## 在浏览器里逐题比较
 
@@ -77,7 +80,7 @@ B1、B2 在 12 道开发题后固定。`selection_test.go` 的 SHA-256 为 `45ee
 python -B scripts/review_eval.py inspect .local/main .local/compare.html --semantic .local/dense --semantic .local/routed
 ```
 
-只跑过主评测时，去掉两个 `--semantic` 参数即可。语义输入会复查题目、模型、推理程序、线程数、来源片段和调用次数。页面只纳入共同的 M01–M24，额外的同主题压力题在各次实验的 `report.md` 中单列。页面不需要外部脚本或网络服务，所有回答按纯文本显示。
+只跑过主评测时，去掉两个 `--semantic` 参数即可。语义输入会复查题目、模型、推理程序、线程数、来源片段和调用次数。页面只纳入共同的 M01–M24，额外的同主题压力题在各次实验的 `report.md` 中单列。`--older-facts` 的结果不包含主问题，不能传给 `--semantic`。页面不需要外部脚本或网络服务，所有回答按纯文本显示。
 
 ## 怎样复查评分器和成本
 
@@ -101,7 +104,8 @@ python -B scripts/review_eval.py estimate .local/main --currency CNY --input-pri
 go -C backend mod verify
 go -C backend vet -tags "evalperf evalmodel evalsemantic" ./...
 go -C backend test -count=1 -shuffle=on ./...
-go -C backend test -count=1 -tags "evalmodel evalsemantic" -run "^TestSemantic" ./internal/harness
+go -C backend test -count=1 -tags "evalmodel evalsemantic" -run "^TestSemantic" ./internal/harness ./internal/memory
+go -C backend test -tags evalsemantic -run "^$" -bench "^BenchmarkSemanticWindow$" -benchtime=100x -count=3 -cpu=1 ./internal/memory
 go -C backend test -race -count=1 ./...
 go -C backend test -run "^$" -bench "^Benchmark(Memory|LargeArchive|SingleOwnerArchive)$" -benchtime=100x -count=3 -cpu=1 -timeout=20m ./internal/memory
 ```
