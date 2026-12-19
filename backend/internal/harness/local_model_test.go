@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -33,21 +34,59 @@ type localTrial struct {
 		Input  int `json:"prompt_tokens"`
 		Output int `json:"completion_tokens"`
 	}
-	Finish string
-	Calls  int
+	Finish       string
+	Calls        int
+	System       string
+	MaxTokens    int
+	ChoiceOnly   bool
+	chartPNG     []byte
+	extractChart bool
+	streamDone   bool
+}
+
+// Reaching the declared token limit is a failed answer with valid evidence.
+// Missing the end-of-stream event or a tool call is an infrastructure error.
+func (m *localTrial) measured(status string, tools int) bool {
+	return tools == 0 && m.Calls == 1 && m.streamDone && m.First > 0 &&
+		((status == "succeeded" && m.Finish == "stop") || (status == "failed" && m.Finish == "length"))
 }
 
 func (m *localTrial) Generate(ctx context.Context, in Input, emit func(string) error) (Response, error) {
 	m.Calls++
-	if m.Calls != 1 || len(in.History) > 0 || in.ToolResult != "" || in.Model != "eval/local" {
+	if m.Calls != 1 || len(in.History) > 2 || in.ToolResult != "" || in.Model != "eval/local" {
 		return Response{}, errors.New("unexpected context or extra call")
 	}
-	payload, err := json.Marshal(map[string]any{
-		"model": "evaluation", "messages": []Message{{Role: "user", Content: in.Prompt}},
-		"temperature": 0.2, "seed": m.Seed, "max_tokens": 768,
+	var messages []Message
+	if m.System != "" {
+		messages = append(messages, Message{Role: "system", Content: m.System})
+	}
+	messages = append(messages, in.History...)
+	messages = append(messages, Message{Role: "user", Content: in.Prompt})
+	fields := map[string]any{
+		"model": "evaluation", "messages": messages,
+		"temperature": 0.2, "seed": m.Seed, "max_tokens": m.MaxTokens,
 		"stream": true, "stream_options": map[string]bool{"include_usage": true},
 		"cache_prompt": false, "chat_template_kwargs": map[string]bool{"enable_thinking": false},
-	})
+	}
+	if m.ChoiceOnly {
+		fields["grammar"] = "root ::= \"A\" | \"B\""
+	}
+	if m.extractChart {
+		fields["grammar"] = chartGrammar
+	}
+	if len(m.chartPNG) > 0 {
+		// Only the pinned chart fixture is added at the provider boundary.
+		// Normal chat commands and persisted records contain no image input.
+		if m.System != "" || len(in.History) > 0 || in.Prompt != chartPrompt(m.extractChart) || m.ChoiceOnly {
+			return Response{}, errors.New("unexpected chart context")
+		}
+		fields["messages"] = []any{map[string]any{"role": "user", "content": []any{
+			map[string]any{"type": "image_url", "image_url": map[string]string{
+				"url": "data:image/png;base64," + base64.StdEncoding.EncodeToString(m.chartPNG)}},
+			map[string]any{"type": "text", "text": in.Prompt},
+		}}}
+	}
+	payload, err := json.Marshal(fields)
 	if err != nil {
 		return Response{}, err
 	}
@@ -79,6 +118,7 @@ func (m *localTrial) Generate(ctx context.Context, in Input, emit func(string) e
 		}
 		data = strings.TrimSpace(data)
 		if data == "[DONE]" {
+			m.streamDone = true
 			if m.Finish != "stop" || m.First == 0 {
 				return Response{}, errors.New("incomplete model answer")
 			}
@@ -127,7 +167,7 @@ func modelTrial(t *testing.T, seed int) *localTrial {
 	if err != nil || port < 1024 || port > 65535 || len(key) < 32 {
 		t.Fatal("run with scripts/eval_agent.py and a local model")
 	}
-	return &localTrial{Port: port, Key: key, Seed: seed}
+	return &localTrial{Port: port, Key: key, Seed: seed, MaxTokens: 768}
 }
 
 func TestEvaluationLocalReports(t *testing.T) {
@@ -136,6 +176,14 @@ func TestEvaluationLocalReports(t *testing.T) {
 
 func TestEvaluationGuidedReports(t *testing.T) {
 	evaluateReports(t, "guided")
+}
+
+func TestEvaluationCalculatedReports(t *testing.T) {
+	evaluateReports(t, "calculated")
+}
+
+func TestEvaluationControlledReports(t *testing.T) {
+	evaluateReports(t, "controlled")
 }
 
 func evaluateReports(t *testing.T, variant string) {
@@ -154,12 +202,28 @@ func evaluateReports(t *testing.T, variant string) {
 		for _, q := range brief.Questions {
 			t.Run(fmt.Sprintf("%s_%d", q.ID, round), func(t *testing.T) {
 				m := modelTrial(t, 600+round)
-				rt, _ := evaluationRuntime(t, m, "eval/local")
+				var provider Provider = m
+				control := controlledBrief{model: m}
+				if variant == "controlled" {
+					provider = &control
+					m.MaxTokens = 12
+					m.ChoiceOnly = true
+				}
+				rt, _ := evaluationRuntime(t, provider, "eval/local")
 				cmd := storage.Command{RequestID: q.ID, ModelID: "eval/local", Prompt: brief.Material + "\n\n" + q.Prompt}
+				m.Start = time.Now()
+				calculations := 0
 				if variant == "guided" {
 					cmd.Prompt += "\n" + brief.Guide
 				}
-				m.Start = time.Now()
+				if variant == "calculated" {
+					result, err := calculateBrief(brief.Material)
+					if err != nil {
+						t.Fatal(err)
+					}
+					calculations++
+					cmd.Prompt += "\n程序按原表计算的指标与字段检查结果\n" + result + "\n" + brief.Guide
+				}
 				rec, err := rt.Submit("a", "chat", cmd)
 				if err != nil {
 					t.Fatal(err)
@@ -168,13 +232,13 @@ func evaluateReports(t *testing.T, variant string) {
 				elapsed := time.Since(m.Start)
 				rt.Close() // includes waiting for the provider goroutine
 				evalLog(t, map[string]any{
-					"variant": variant,
-					"id":      q.ID, "attempt": round, "seed": m.Seed, "fixture": brief.Version, "temperature": 0.2,
+					"variant": variant, "calculator_calls": calculations + control.calculations, "recommendation": control.choice,
+					"id": q.ID, "attempt": round, "seed": m.Seed, "fixture": brief.Version, "temperature": 0.2,
 					"elapsed_ms": float64(elapsed.Microseconds()) / 1000, "first_ms": float64(m.First.Microseconds()) / 1000,
 					"calls": m.Calls, "input_tokens": m.Usage.Input, "output_tokens": m.Usage.Output,
 					"terminal": final.Status, "finish": m.Finish, "output": final.Output, "tools": len(final.TaskIDs),
 				})
-				if final.Status != "succeeded" || m.Calls != 1 || len(final.TaskIDs) != 0 {
+				if !m.measured(final.Status, len(final.TaskIDs)) {
 					t.Error("model trial failed")
 				}
 			})
