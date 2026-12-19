@@ -135,8 +135,12 @@ func start(t *testing.T, dir, mode string, extra ...string) *running {
 		s.done <- err
 	}()
 	lines := bufio.NewScanner(r)
+	durableDemo := false
 	for lines.Scan() {
 		line := lines.Text()
+		if line == "SQLite: journal=wal synchronous=2" {
+			durableDemo = true
+		}
 		if strings.HasPrefix(line, "Pairing code (one use, 5 minutes): ") {
 			s.code = strings.TrimPrefix(line, "Pairing code (one use, 5 minutes): ")
 		}
@@ -150,6 +154,9 @@ func start(t *testing.T, dir, mode string, extra ...string) *running {
 	}
 	if lines.Err() != nil {
 		t.Fatal(lines.Err())
+	}
+	if durableDemo != (mode == "demo") {
+		t.Fatal("unexpected demo persistence mode")
 	}
 	if s.code == "" || !strings.HasPrefix(s.address, "https://127.0.0.1:") || len(s.pin) != 64 {
 		t.Fatal("incomplete pairing output")

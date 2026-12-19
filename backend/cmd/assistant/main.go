@@ -306,7 +306,18 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	srv := &http.Server{Handler: api, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: 90 * time.Second,
 		TLSConfig: &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}}
 	if *demo {
+		// Observe the actual pinned connection after all initialization.
+		// The paired benchmark checks this before timing either host.
+		var journal string
+		var synchronous int
+		if err := db.DB.QueryRow("PRAGMA journal_mode").Scan(&journal); err != nil {
+			return err
+		}
+		if err := db.DB.QueryRow("PRAGMA synchronous").Scan(&synchronous); err != nil {
+			return err
+		}
 		fmt.Fprintln(out, "Phone Assistant · OFFLINE DEMO · no external actions")
+		fmt.Fprintf(out, "SQLite: journal=%s synchronous=%d\n", journal, synchronous)
 	} else {
 		fmt.Fprintln(out, "Phone Assistant · LIVE · configured cloud chat may incur API charges")
 		for _, s := range jobs.ToolSpecs() {

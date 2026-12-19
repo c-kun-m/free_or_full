@@ -46,6 +46,20 @@ async function waitFor(check: () => boolean | Promise<boolean>) {
 }
 
 describe('LangChain assistant and native chat protocol', () => {
+  it('observes the legacy worker after startup and only allows stronger synchronization', async () => {
+    const {store} = await setup();
+    type Profile = {journal: string; initial: number; synchronous: number};
+    const profile = (requireFull = false) => store.call<Profile>('persistence', {requireFull});
+    const initial = await profile();
+    expect(initial.journal).toBe('wal');
+    expect(initial.initial).toBe(initial.synchronous);
+    expect(initial.initial).toBeGreaterThanOrEqual(1);
+    const raised = await profile(true);
+    expect(raised.initial).toBe(initial.initial);
+    expect(raised.synchronous).toBe(Math.max(initial.initial, 2));
+    const unchanged = await profile();
+    expect(unchanged.synchronous).toBe(raised.synchronous);
+  });
   it('runs the actual LangChain loop for normal conversation without starting Codex', async () => {
     const { send, chats, device, engine } = await setup((store, tasks) => new LangChainAssistant(new FakeToolCallingModel(), store, tasks));
     const first = (await send('hello', '你好，记住项目叫松树。')).json();

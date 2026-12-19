@@ -30,6 +30,15 @@ INSERT OR IGNORE INTO schema_version VALUES (2);
 const recentChats = device => db.prepare('SELECT data FROM chats WHERE device_id = ? ORDER BY rowid DESC LIMIT 100')
   .all(device).map(row => JSON.parse(row.data));
 const operations = {
+  // Internal diagnostics only. Read after initialization on this worker's
+  // own connection. A comparison may opt into stronger durability, never
+  // request a weaker setting. No protocol route accepts this operation.
+  persistence: ({ requireFull }) => {
+    const read = name => db.pragma(name, { simple: true });
+    const initial = read('synchronous');
+    if (requireFull === true && initial < 2) db.pragma('synchronous = FULL');
+    return { journal: read('journal_mode'), initial, synchronous: read('synchronous') };
+  },
   deviceAdd: ({ id, hash, name }) => db.prepare('INSERT INTO devices(id, token_hash, name) VALUES (?,?,?)').run(id, hash, name).changes,
   deviceGet: ({ hash }) => db.prepare('SELECT id, name FROM devices WHERE token_hash = ? AND revoked = 0').get(hash) ?? null,
   taskGet: ({ id, device }) => {

@@ -8,6 +8,23 @@ const metrics = ['first', 'cancelled'];
 const hosts = ['legacy', 'native'];
 export const order = round => round % 2 === 1 ? [...hosts] : [...hosts].reverse();
 
+// Pin the original legacy configuration for the acceptance series. A second,
+// clearly labelled diagnostic may raise the legacy connection to FULL.
+// Never pool those results or accept them as an alternative release gate.
+export function recordPersistence(profile, host, setting) {
+  assert.ok(hosts.includes(host));
+  assert.ok(['original','full-diagnostic'].includes(profile.mode));
+  assert.equal(setting?.journal,'wal');
+  const {initial,synchronous}=setting;
+  assert.ok(Number.isInteger(initial) && initial>=1 && initial<=3);
+  const level=host==='legacy' && profile.mode==='original'?initial:2;
+  assert.equal(synchronous,level);
+  assert.ok(synchronous>=initial);
+  if(host==='native')assert.equal(initial,2);
+  if(profile[host])assert.deepEqual(profile[host],setting);
+  else profile[host]={journal:'wal',initial,synchronous};
+}
+
 function median(values) {
   const s = [...values].sort((a,b) => a-b);
   return (s[Math.floor((s.length-1)/2)]+s[Math.floor(s.length/2)])/2;
@@ -62,7 +79,7 @@ export function summarize(rounds) {
 
 // Write only the synthetic timing arrays. Keep partially completed rounds
 // for diagnosis. No summary or pass is produced if either service fails.
-export async function pairedBenchmark(output, sample) {
+export async function pairedBenchmark(output, sample, persistence) {
   await mkdir(output);
   const rounds=[];
   const save = (name,value) => writeFile(join(output,name),JSON.stringify(value,null,2)+'\n',{flag:'wx'});
@@ -71,12 +88,16 @@ export async function pairedBenchmark(output, sample) {
     const samples={};
     for (const host of sequence) samples[host]=[await sample(host),await sample(host)];
     const entry={round,sequence,samples};
+    if(persistence){
+      assert.ok(persistence.native && persistence.legacy);
+      entry.persistence=structuredClone(persistence);
+    }
     await save('round-'+String(round).padStart(2,'0')+'.json',entry);
     rounds.push(entry);
     console.log('Measured paired round',round,'of 10, first host',sequence[0]);
   }
   const result = summarize(rounds);
   await save('summary.json',{schema:1,node:process.version,platform:process.platform,arch:process.arch,
-    connections:50,unit:'ms',rounds:rounds.length,...result});
+    connections:50,unit:'ms',rounds:rounds.length,persistence,...result});
   for(const key of metrics) console.log(key,result[key].medianP95);
 }

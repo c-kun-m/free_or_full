@@ -13,7 +13,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import WebSocket from 'ws';
 import selfsigned from 'selfsigned';
 import { createApp } from '../dist/apps/companion/src/server.js';
-import { pairedBenchmark } from './bench-v1.mjs';
+import { pairedBenchmark, recordPersistence } from './bench-v1.mjs';
 
 const cases = JSON.parse(await readFile(new URL('../packages/contracts/v1/cases.json', import.meta.url)));
 const exe = resolve(process.env.PA_DEMO_EXE ?? (process.platform === 'win32' ? '.local/assistant.exe' : '.local/assistant'));
@@ -22,7 +22,7 @@ const deadline = (event, ms = 8000) => new Promise((accept, reject) => {
   event.then(accept, reject).finally(() => clearTimeout(timer));
 });
 
-async function legacy(dir) {
+async function legacy(dir, comparison) {
   let decide;
   const engine = {
     async run(input, hooks) {
@@ -60,8 +60,12 @@ async function legacy(dir) {
       }
     })
   });
-  const url = await service.app.listen({ host: '127.0.0.1', port: 0 });
-  return { url, ca: tls.cert, code: service.pairingCode, stop: () => service.app.close() };
+  try {
+    const persistence = comparison ? await service.store.call('persistence',
+      {requireFull: comparison==='full-diagnostic'}) : null;
+    const url = await service.app.listen({ host: '127.0.0.1', port: 0 });
+    return { url, ca: tls.cert, code: service.pairingCode, persistence, stop: () => service.app.close() };
+  } catch(error) { await service.app.close(); throw error; }
 }
 
 async function native(dir, live = false) {
@@ -88,7 +92,9 @@ async function native(dir, live = false) {
     }));
     const cert = new X509Certificate(await readFile(join(dir,live ? 'live-identity.pem' : 'demo-identity.pem')));
     assert.equal(cert.fingerprint256.replaceAll(':','').toLowerCase(), banner.match(/SHA-256: (\w+)/)[1]);
-    return { url: banner.match(/Address: (https:\/\/\S+)/)[1], code: banner.match(/minutes\): (\w+)/)[1], ca: cert.toString(), stop };
+    const mode = banner.match(/SQLite: journal=(\w+) synchronous=(\d+)/);
+    const persistence=mode?{journal:mode[1],initial:Number(mode[2]),synchronous:Number(mode[2])}:null;
+    return { url: banner.match(/Address: (https:\/\/\S+)/)[1], code: banner.match(/minutes\): (\w+)/)[1], ca: cert.toString(), persistence, stop };
   } catch (error) { await stop(); throw error; }
 }
 
@@ -129,7 +135,7 @@ async function withHost(start, fn) {
     const { token, device_id } = await request('/v1/pairings/claim',claim,201);
     headers.authorization = 'Bearer '+token;
     await request('/v1/pairings/claim',claim,401);
-    return await fn(request, open, device_id);
+    return await fn(request, open, device_id, host.persistence);
   } finally {
     for (const ws of connections) ws.terminate();
     agent.destroy();
@@ -263,12 +269,19 @@ if (process.argv.includes('--bench-local-stream')) {
 
 // Isolate the native service for alternating old/new binary measurements.
 // Run each comparison on an otherwise idle host, using PA_DEMO_EXE.
-if (process.argv.includes('--bench-paired')) {
+if (process.argv.includes('--bench-paired') || process.argv.includes('--bench-paired-full')) {
   const flags=process.argv.slice(2);
-  assert.ok(flags.length===2 && flags[0]==='--bench-paired' && flags[1] && !flags[1].startsWith('-'),
-    'Use --bench-paired <new-output-folder> alone');
-  for (const start of [legacy,native]) await withHost(start,verify);
-  await pairedBenchmark(resolve(flags[1]), host=>withHost(host==='legacy'?legacy:native,sample));
+  assert.ok(flags.length===2 && ['--bench-paired','--bench-paired-full'].includes(flags[0]) && flags[1] && !flags[1].startsWith('-'),
+    'Use --bench-paired or --bench-paired-full with one new output folder');
+  const persistence={mode:flags[0]==='--bench-paired'?'original':'full-diagnostic'};
+  const run=(host,fn)=>withHost(host==='legacy'?dir=>legacy(dir,persistence.mode):native,
+    (request,open,device,profile)=>{
+      recordPersistence(persistence,host,profile);
+      return fn(request,open,device);
+    });
+  for (const host of ['legacy','native']) await run(host,verify);
+  console.log('Observed SQLite settings',persistence);
+  await pairedBenchmark(resolve(flags[1]),host=>run(host,sample),persistence);
   process.exit(0);
 }
 const nativeBenchOnly=process.argv.includes('--bench-native');

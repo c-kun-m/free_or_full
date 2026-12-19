@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { order, summarize } from './bench-v1.mjs';
+import { order, recordPersistence, summarize } from './bench-v1.mjs';
 import { readDelivery } from './bench-local-stream.mjs';
 
 function samples(){
@@ -10,6 +10,25 @@ function samples(){
     samples:{legacy:[make(2),make(2)],native:[make(2.2),make(2.2)]},
   }));
 }
+test('storage probe keeps the original gate distinct from a matched FULL diagnostic',()=>{
+  const initial={journal:'wal',initial:1,synchronous:1};
+  const full={journal:'wal',initial:2,synchronous:2};
+  for (const mode of ['original','full-diagnostic']){
+    const probe={mode};
+    recordPersistence(probe,'native',full);
+    const expected=mode==='original'?initial:{...initial,synchronous:2};
+    recordPersistence(probe,'legacy',expected);
+    recordPersistence(probe,'legacy',expected);
+    assert.deepEqual(probe,{mode,native:full,legacy:expected});
+    assert.throws(()=>recordPersistence(probe,'legacy',full));
+    for(const bad of [null,{...full,journal:'delete'},initial,{...full,synchronous:1},{...full,initial:1}]){
+      assert.throws(()=>recordPersistence({mode},'native',bad));
+    }
+    assert.throws(()=>recordPersistence({mode},'legacy',{...full,synchronous:1}));
+  }
+  assert.throws(()=>recordPersistence({mode:'full-diagnostic'},'legacy',initial));
+  assert.throws(()=>recordPersistence({mode:'original'},'legacy',{...initial,synchronous:2}));
+});
 test('alternates starts, calculates P95 before pooling and enforces the unrounded limit',()=>{
   const data=samples();
   assert.deepEqual(data.slice(0,2).map(x=>x.sequence),[['legacy','native'],['native','legacy']]);
