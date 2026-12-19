@@ -108,6 +108,9 @@ func otherPeriod(query, item string) bool {
 // A provider may spend time waiting for /api/show. Recheck consent at
 // dispatch without sending another batch or calling a model a second time.
 func (rt *Runtime) memoryGuard(ctx context.Context, owner, query string, history []Message, local bool, route string, facts []string) func() bool {
+	if route != "" {
+		query = retrievalTopic(query)
+	}
 	return func() bool {
 		if ctx.Err() != nil {
 			return false
@@ -139,8 +142,10 @@ func (rt *Runtime) memoryGuard(ctx context.Context, owner, query string, history
 }
 
 func (rt *Runtime) recallWithBudget(ctx context.Context, owner, query string, history []Message, budget time.Duration) ([]string, string, error) {
+	raw := query
+	query = retrievalTopic(query)
 	base, err := rt.hybridLexical(ctx, owner, query, history)
-	if err != nil || len(base) != 4 || ctx.Err() != nil || utf8.RuneCountInString(query) > 512 || memory.Sensitive(query) {
+	if err != nil || len(base) != 4 || ctx.Err() != nil || utf8.RuneCountInString(raw) > 512 || memory.Sensitive(raw) {
 		return base, "lexical", err
 	}
 	// A comparison or multi-part question may need all four facts.
