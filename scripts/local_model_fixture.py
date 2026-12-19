@@ -1,10 +1,12 @@
 """Opt-in, isolated simulator fixture. It never connects to a running model."""
 import base64
 import contextlib
+import errno
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import itertools
 import json
 import socket
+import sys
 import threading
 import time
 
@@ -32,9 +34,24 @@ class ExclusiveLoopback(ThreadingHTTPServer):
         pass
 
 
+def _exclusive_server(handler):
+    # Darwin may keep a recently closed fixture in TIME_WAIT for about a
+    # minute. Retry the bind, never a connect or SO_REUSEPORT. The host must
+    # stay stopped until the fixture has the port exclusively.
+    deadline = time.monotonic() + (65 if sys.platform == 'darwin' else 0)
+    while True:
+        try:
+            return ExclusiveLoopback(('127.0.0.1', 11434), handler)
+        except OSError as exc:
+            remaining = deadline - time.monotonic()
+            if exc.errno != errno.EADDRINUSE or remaining <= 0:
+                raise RuntimeError('Local model fixture needs an unused loopback port 11434. No existing daemon was contacted.') from None
+            time.sleep(min(1, remaining))
+
+
 @contextlib.contextmanager
 def local_bridge(respond):
-    """Bind before launching the test host. A port conflict is a hard failure."""
+    """Acquire the exclusive port before launching the test host."""
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
             pass
@@ -62,11 +79,7 @@ def local_bridge(respond):
                 self.wfile.write(json.dumps(obj, ensure_ascii=False).encode('utf-8') + b'\n')
                 self.wfile.flush()
 
-    try:
-        server = ExclusiveLoopback(('127.0.0.1', 11434), Handler)
-    except OSError:
-        raise RuntimeError('Local model fixture needs an unused loopback port 11434. No existing daemon was contacted.') from None
-    with server:
+    with _exclusive_server(Handler) as server:
         thread = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': 0.05}, daemon=True)
         thread.start()
         try:

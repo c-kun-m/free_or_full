@@ -1,12 +1,14 @@
 """Adversarial checks of local vision, memory grading and the test-only adapter."""
 import contextlib
 from copy import deepcopy
+import errno
 import json
 import math
 import unittest
 from unittest.mock import patch
 
 import eval_local_features as runner
+import local_model_fixture as fixture
 from evalkit.calibration import VISIBLE, OBSCURED
 from local_model_fixture import local_bridge, SimulatorModels
 
@@ -118,6 +120,26 @@ class LocalFeatureTests(unittest.TestCase):
             with local_bridge(SimulatorModels().respond):
                 self.fail('port should not have been acquired')
         client.assert_not_called()
+
+    def test_darwin_fixture_only_retries_exclusive_bind_and_honors_deadline(self):
+        busy = OSError(errno.EADDRINUSE, 'busy')
+        with patch.object(fixture.sys, 'platform', 'darwin'), \
+                patch.object(fixture, 'ExclusiveLoopback') as bind, \
+                patch.object(fixture, 'time') as clock, \
+                patch('socket.create_connection') as dial:
+            acquired = object()
+            clock.monotonic.side_effect = [1, 2, 3, 4, 69, 5, 6]
+            bind.side_effect = [busy, acquired, busy, busy, PermissionError(errno.EACCES, 'denied')]
+            self.assertIs(fixture._exclusive_server(None), acquired)
+            with self.assertRaises(RuntimeError):
+                fixture._exclusive_server(None)
+            with self.assertRaises(RuntimeError):
+                fixture._exclusive_server(None)
+            self.assertEqual(clock.sleep.call_count, 2)
+            self.assertEqual(bind.call_count, 5)
+            for attempt in bind.call_args_list:
+                self.assertEqual(attempt.args[0], ('127.0.0.1', 11434))
+            dial.assert_not_called()
 
     def test_proxy_rejects_foreign_models_history_or_wrong_modality(self):
         for models in (runner.MeasuredModels({}),runner.MeasuredModels({}, {'mock':True})):
