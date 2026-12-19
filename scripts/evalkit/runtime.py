@@ -44,12 +44,13 @@ def clean_env() -> dict[str, str]:
     return env
 
 
-def go_test(names: list[str], packages: list[str], *, session=None, extra=None, timeout=180, perf=False):
+def go_test(names: list[str], packages: list[str], *, session=None, extra=None, timeout=180,
+            perf=False, semantic=False):
     """Keep the case list even on package failure. Never write raw build logs."""
     env = clean_env()
     args = ["go", "test", "-count=1", "-json", "-timeout", f"{timeout}s"]
     if session:
-        args.extend(["-tags", "evalmodel"])
+        args.extend(["-tags", "evalmodel,evalsemantic" if semantic else "evalmodel"])
         env.update(session)
     elif perf:
         args.extend(["-tags", "evalperf"])
@@ -103,7 +104,8 @@ def state_trials():
 
 
 @contextlib.contextmanager
-def local_server(executable: Path, model: Path, threads: int, *, projector: Path | None = None, metrics=None):
+def local_server(executable: Path, model: Path, threads: int, *, projector: Path | None = None,
+                 metrics=None, embedding=False):
     """Launch only the explicitly selected local executable. No downloads."""
     executable, model = executable.resolve(strict=True), model.resolve(strict=True)
     if not executable.is_file() or not model.is_file() or not 1 <= threads <= 16:
@@ -125,6 +127,8 @@ def local_server(executable: Path, model: Path, threads: int, *, projector: Path
                 "--host", "127.0.0.1", "--port", str(port), "--api-key-file", str(keyfile),
                 "--alias", "evaluation", "-c", "4096", "-np", "1", "-t", str(threads),
                 "-tb", str(threads), "-ngl", "0", "--reasoning", "off", "--no-context-shift"]
+        if embedding:
+            args.extend(["--embedding", "--pooling", "last", "-ub", "4096"])
         if projector is not None:
             args.extend(["--mmproj", str(projector.resolve(strict=True)), "--no-mmproj-offload"])
         started = time.perf_counter()

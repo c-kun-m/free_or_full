@@ -7,6 +7,7 @@ on:
       - 'scripts/check-v1.mjs'
       - 'scripts/eval_agent.py'
       - 'scripts/eval_overlap.py'
+      - 'scripts/eval_semantic.py'
       - 'scripts/review_eval.py'
       - 'scripts/evalkit/**'
       - 'scripts/test_eval_agent.py'
@@ -40,7 +41,8 @@ jobs:
         working-directory: backend
         run: |
           go mod verify
-          go vet -tags 'evalmodel evalperf' ./...
+          go vet -tags 'evalmodel evalperf evalsemantic' ./...
+          go test -count=1 -tags 'evalmodel evalsemantic' -run '^TestSemantic' ./internal/harness
           go test -count=1 ./...
       - uses: actions/setup-python@v5
         with:
