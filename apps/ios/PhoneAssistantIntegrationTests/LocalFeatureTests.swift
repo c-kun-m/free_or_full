@@ -18,6 +18,24 @@ final class LocalFeatureTests: XCTestCase {
         }
     }
 
+    func testOnlyVisibleChartValuesAreCompared() async throws {
+        for name in ["panel-a", "panel-b"] {
+            let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: name, withExtension: "png"))
+            let jpeg = try await PicturePipeline.shared.prepareQuestion(ChosenPhoto(data: try Data(contentsOf: url)))
+            let chart = try await PicturePipeline.shared.readChart(jpeg)
+            XCTAssertEqual(chart.columns.map(\.name), ["餐饮", "交通", "日用"])
+            XCTAssertEqual(chart.columns.map(\.fen), [4200, name == "panel-a" ? 1800 : nil, 3000])
+            XCTAssertEqual(chart.compare(0, 2), "餐饮比日用多 12 元。")
+            if name == "panel-a" {
+                XCTAssertEqual(chart.compare(0, 1), "餐饮比交通多 24 元。")
+                XCTAssertEqual(chart.summary, "餐饮最高，为 42 元。")
+            } else {
+                XCTAssertEqual(chart.compare(0, 1), "交通未读到金额，无法计算精确差额。")
+                XCTAssertEqual(chart.summary, "已读金额中，餐饮最高，为 42 元。")
+            }
+        }
+    }
+
     func testLocalPhotoStopAndHybridMemory() async throws {
         let file = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "LocalFeatures", withExtension: "json"))
         let fixture = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: file))

@@ -15,6 +15,31 @@ import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 IOS = ROOT / 'apps' / 'ios'
+CHARTS = {
+    'panel-a.png': 'fbd7d455c7bb9d0f745fd50277b8857e900b70a4d9f65b5ab5db664022c32a30',
+    'panel-b.png': '68614a7509e86580922981b42744402e72d8ca11c90aa153db3f860a9f4439fb',
+}
+
+
+def copy_chart(name, destination):
+    expected = CHARTS[name]
+    source = ROOT / 'backend/internal/harness/testdata/eval' / name
+    data = source.read_bytes()
+    if hashlib.sha256(data).hexdigest() != expected:
+        raise ValueError('Expected a fixed synthetic chart')
+    path = destination / name
+    with path.open('xb') as out:
+        out.write(data)
+    return path
+
+
+def checked_features(log):
+    cases = ['testLocalPhotoStopAndHybridMemory', 'testOnlyVisibleChartValuesAreCompared']
+    passed = re.findall(r"^Test Case '-\[PhoneAssistantTests\.LocalFeatureTests (\w+)\]' passed ",
+                        log, re.MULTILINE)
+    if sorted(passed) != sorted(cases):
+        raise ValueError('Missing or duplicate local feature checks')
+    return cases
 
 
 def first_iphone(requested=None):
@@ -200,6 +225,8 @@ def main():
                 feature_host = stack.enter_context(companion(binary, temp, name='features', features=True))
                 (tests / 'LocalFeatures.json').write_text(json.dumps(feature_host))
                 shutil.copy2(IOS / 'PhoneAssistantIntegrationTests' / 'LocalFeatureTests.swift', tests)
+                for chart in CHARTS:
+                    copy_chart(chart, tests)
                 targets.append('-only-testing:PhoneAssistantTests/LocalFeatureTests')
             (tests / 'Loopback.json').write_text(json.dumps(config))
             (tests / 'LocalResearch.json').write_text(json.dumps(local))
@@ -218,14 +245,12 @@ def main():
                 print(run.stdout, end='')
                 run.check_returncode()
                 if args.local_features:
-                    marker = "Test Case '-[PhoneAssistantTests.LocalFeatureTests testLocalPhotoStopAndHybridMemory]' passed "
-                    if run.stdout.count(marker) != 1:
-                        raise ValueError('Missing local feature checks')
+                    feature_checks = checked_features(run.stdout)
                     verified = models.verified_counts()
                 if args.report:
                     report = summarize_loopback(run.stdout)
                     if args.local_features:
-                        report['passed'].append('testLocalPhotoStopAndHybridMemory')
+                        report['passed'].extend(feature_checks)
                         report['syntheticLocalModels'] = verified
                     report['binarySha256'] = hashlib.sha256(binary.read_bytes()).hexdigest()
                     args.report.parent.mkdir(parents=True, exist_ok=True)

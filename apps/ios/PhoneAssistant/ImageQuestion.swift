@@ -51,6 +51,7 @@ struct ImageQuestion: View {
     @State private var preparing = false
     @State private var problem: String?
     @State private var submitted = false
+    @State private var checkingChart = false
 
     init(target: PhotoDestination, narrate: Bool) {
         self.target = target
@@ -63,7 +64,7 @@ struct ImageQuestion: View {
         model.pending == nil && !model.sending && model.draft == target.draft
     }
     private var canSend: Bool {
-        sameDestination && !submitted && !preparing && image != nil && scene == .active &&
+        sameDestination && !submitted && !preparing && !checkingChart && image != nil && scene == .active &&
         !question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && question.unicodeScalars.count <= 2000
     }
 
@@ -71,11 +72,24 @@ struct ImageQuestion: View {
         NavigationStack {
             Form {
                 Section {
+                    Label(target.modelID, systemImage: "desktopcomputer")
+                    Text("点发送后，配对电脑会收到压缩图和本次问题。聊天只保存文字，可能包含图中隐私。模型可能猜错金额。")
+                        .font(.footnote)
+                    if !sameDestination { Text("连接、模型或草稿有变化，请返回聊天重新选择。").foregroundStyle(.red) }
+                } header: { Text("电脑本地模型 · 新对话") }
+                Section {
                     if let image, let preview = UIImage(data: image) {
                         Image(uiImage: preview).resizable().scaledToFit().frame(maxHeight: 254)
                             .frame(maxWidth: .infinity).accessibilityLabel("准备发送的图片")
                     }
                     if preparing { ProgressView("正在本机处理图片…") }
+                    if image != nil {
+                        Button {
+                            checkingChart = true
+                        } label: {
+                            Label("本机核对柱状图金额", systemImage: "chart.bar")
+                        }.accessibilityIdentifier("checkChart")
+                    }
                     PhotosPicker(selection: $selection, matching: .images) {
                         Label(image == nil ? "从照片中选择一张" : "更换图片", systemImage: "photo")
                     }.disabled(preparing).accessibilityIdentifier("chooseQuestionImage")
@@ -86,16 +100,8 @@ struct ImageQuestion: View {
                         .lineLimit(2...6).accessibilityIdentifier("imageQuestionText")
                     if question.unicodeScalars.count > 2000 { Text("问题最多 2000 个字符。").foregroundStyle(.red) }
                 } header: { Text("你的问题") }
-                Section {
-                    Label(target.modelID, systemImage: "desktopcomputer")
-                    Text("发送到配对电脑，新开一段对话。只发这张压缩图和本次问题，不附带历史或记忆。")
-                    Text("聊天记录会保存文字问答，可能含图片中的敏感内容。小管家不保存图片，也不把本次问答用于记忆整理。")
-                    if !sameDestination { Text("连接、模型或草稿有变化，请返回聊天重新选择。").foregroundStyle(.red) }
-                } header: { Text("电脑本地模型") }
-                if image != nil {
-                    Text("模型可能误读图表、金额或遮挡信息。涉及支付时请核对原始凭据。")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
+                Text("提问不附带历史或记忆。小管家不保存图片，也不把本次问答用于记忆整理。涉及支付时请核对原始凭据。")
+                    .font(.footnote).foregroundStyle(.secondary)
             }
             .navigationTitle("看图提问")
             .navigationBarTitleDisplayMode(.inline)
@@ -109,8 +115,11 @@ struct ImageQuestion: View {
                 }
             }
         }
+        .sheet(isPresented: $checkingChart) {
+            if let image { ChartReview(jpeg: image) }
+        }
         .onChange(of: scene) { _, value in
-            if value == .background { selection = nil; image = nil; dismiss() }
+            if value == .background { checkingChart = false; selection = nil; image = nil; dismiss() }
         }
         .onChange(of: selection) { _, _ in image = nil }
         .task(id: selection) {

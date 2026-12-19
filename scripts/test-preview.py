@@ -41,6 +41,26 @@ def bundle(extra=None, arch=b'\xcf\xfa\xed\xfe\x0c\x00\x00\x01', platform='iPhon
 
 
 class PreviewTests(unittest.TestCase):
+    def test_fixed_charts_and_local_interface_results(self):
+        cases = ['testLocalPhotoStopAndHybridMemory', 'testOnlyVisibleChartValuesAreCompared']
+        rows = [f"Test Case '-[PhoneAssistantTests.LocalFeatureTests {case}]' passed (0.7 seconds)."
+                for case in cases]
+        parse = LOOP['checked_features']
+        self.assertEqual(parse('\n'.join(reversed(rows))), cases)
+        for broken in [rows[0], rows[1], '\n'.join(rows * 2), '\n'.join(rows).replace('passed', 'failed')]:
+            with self.assertRaises(ValueError):
+                parse(broken)
+        with tempfile.TemporaryDirectory() as tmp:
+            for chart in LOOP['CHARTS']:
+                path = LOOP['copy_chart'](chart, Path(tmp))
+                self.assertTrue(path.read_bytes().startswith(b'\x89PNG'))
+                with self.assertRaises(FileExistsError):
+                    LOOP['copy_chart'](chart, Path(tmp))
+                with patch.object(Path, 'read_bytes', return_value=b'other'), self.assertRaises(ValueError):
+                    LOOP['copy_chart'](chart, Path(tmp))
+            with self.assertRaises(KeyError):
+                LOOP['copy_chart']('unrecognized.png', Path(tmp))
+
     def test_loopback_uses_the_requested_iphone_even_if_renamed(self):
         devices = {'com.apple.CoreSimulator.SimRuntime.iOS-26-2': [
             phone('a'), phone('b', 'Shutdown'), phone('c', model='iPad-Pro')],
@@ -103,6 +123,7 @@ class PreviewTests(unittest.TestCase):
                         bundle('PhoneAssistant.app/Loopback.json'), bundle('PhoneAssistant.app/LocalResearch.json'),
                         bundle('PhoneAssistant.app/PaymentSync.json'), bundle('PhoneAssistant.app/Delivery.json'),
                         bundle('PhoneAssistant.app/LocalFeatures.json'),
+                        bundle('PhoneAssistant.app/panel-b.png'),
                         bundle('PhoneAssistant.app/Fake.xctest/test'), bundle('Other.app/Info.plist')]:
             with self.assertRaises(ValueError):
                 check(invalid)

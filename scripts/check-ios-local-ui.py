@@ -63,8 +63,8 @@ def main():
         temp = Path(work)
         # Only this new, empty simulator receives the synthetic asset. Never
         # boot the user's designated device or change their Photos permissions.
-        icon = IOS / 'PhoneAssistant/Assets.xcassets/AppIcon.appiconset/AppIcon.png'
-        simctl('addmedia', device, str(icon))
+        chart = loop['copy_chart']('panel-b.png',temp)
+        simctl('addmedia', device, str(chart))
         for group in ('PhoneAssistant','PhoneAssistantTests','PhoneAssistantUITests'):
             (temp / group).mkdir()
             for src in (IOS / group).glob('*.swift'):

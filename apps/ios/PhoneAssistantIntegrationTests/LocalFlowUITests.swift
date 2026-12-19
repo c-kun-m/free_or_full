@@ -43,6 +43,24 @@ final class LocalFlowUITests: XCTestCase {
         let enabled = NSPredicate(format: "enabled == true")
         XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: enabled, evaluatedWith: send)], timeout: 12), .completed)
         capture(app, "photo confirmation")
+        let check = app.buttons["checkChart"]
+        if !check.isHittable { app.swipeUp() }
+        check.tap()
+        let missing = app.staticTexts["chartDifference"]
+        XCTAssertTrue(missing.waitForExistence(timeout: 15))
+        XCTAssertEqual(missing.label, "交通未读到金额，无法计算精确差额。")
+        capture(app, "chart review")
+        let choice = app.descendants(matching: .any)["chartRightCategory"].firstMatch
+        if !choice.isHittable { app.swipeUp() }
+        XCTAssertTrue(choice.waitForExistence(timeout: 4))
+        choice.tap()
+        let replacement = app.buttons["日用"].firstMatch
+        XCTAssertTrue(replacement.waitForExistence(timeout: 4))
+        replacement.tap()
+        let compared = NSPredicate(format: "label == %@", "餐饮比日用多 12 元。")
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: compared, evaluatedWith: missing)], timeout: 5), .completed)
+        app.buttons["closeChart"].tap()
+        XCTAssertTrue(send.waitForExistence(timeout: 4))
         if !send.isHittable { app.swipeUp() }
         send.tap()
         XCTAssertTrue(app.staticTexts["测试图，已收到。"].waitForExistence(timeout: 10))

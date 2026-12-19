@@ -13,7 +13,7 @@ concurrency:
 jobs:
   simulator:
     runs-on: macos-15
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - name: Install project generator
@@ -33,6 +33,8 @@ jobs:
           mkdir -p .local
           go -C backend build -trimpath -o ../.local/assistant ./cmd/assistant
           python3 scripts/check-ios-loopback.py --local-features --report apps/ios/build/loopback.json
+      - name: Verify photo selection, local chart checks and one-use memory consent
+        run: python3 -B scripts/check-ios-local-ui.py --binary .local/assistant --result apps/ios/build/local-ui.xcresult
       - name: Save test results
         if: always()
         uses: actions/upload-artifact@v4

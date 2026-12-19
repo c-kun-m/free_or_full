@@ -46,7 +46,7 @@ def main():
                 or info.get('CFBundleIdentifier') != 'com.phoneassistant.mobile'
                 or not (app / 'Assets.car').is_file()
                 or any(p.name in ('Loopback.json', 'LocalResearch.json', 'PaymentSync.json', 'Delivery.json',
-                                  'LocalFeatures.json') or p.suffix == '.xctest'
+                                  'LocalFeatures.json', 'panel-a.png', 'panel-b.png') or p.suffix == '.xctest'
                        for p in app.rglob('*'))):
             raise ValueError('Unexpected app contents')
         subprocess.run(['codesign', '--verify', '--strict', app], check=True)
