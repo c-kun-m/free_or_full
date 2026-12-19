@@ -65,13 +65,15 @@ def inspect_trial(row, index, image):
                     inference_ms=rank['elapsed_ms'])
 
 
-def run_trials(model, embedding=None, group='development'):
+def run_trials(model, embedding=None, group='development', *, archive=False):
     model = local_name(model)
     env = {'PA_NATIVE_TRIAL':'offline-synthetic-only', 'PA_NATIVE_CHAT': model}
     if embedding is None:
         test, n = 'TestLocalFeatureVision', 12
     else:
         env['PA_NATIVE_RANK'] = local_name(embedding)
+        if archive:
+            env['PA_EVAL_ARCHIVE'] = 'same-owner'
         test, n = SETS[group][1], len(cases_for(group))*2
     result = go_test([test], ['gateway'], session=env, timeout=1800)
     rows = result['events']
@@ -85,7 +87,7 @@ def run_trials(model, embedding=None, group='development'):
         if batch is not None:
             batches.append(batch)
     report = (vision_report(rows, None) if embedding is None else
-              memory_report(group, rows, batches, None, None, native=True))
+              memory_report(group, rows, batches, None, None, native=True, archive=archive))
     report['usage_gaps'] = dict(
         missing_generation_usage=sum(row['input_tokens'] is None or row['output_tokens'] is None for row in rows),
         missing_embedding_usage=sum(b['input_tokens'] is None for b in batches),
@@ -101,10 +103,11 @@ def main():
     p.add_argument('--vision', action='store_true', help='Send 12 fixed synthetic images to this model')
     p.add_argument('--embedding', type=local_name, help='Also compare retrieval using this local embedding tag')
     p.add_argument('--cohort', choices=SETS, default='development')
+    p.add_argument('--archive', action='store_true', help='Seed 768 older notes per device before the memory trials')
     p.add_argument('--output', type=Path, required=True)
     args = p.parse_args()
     if (not args.confirm_offline or not (args.vision or args.embedding)
-            or not args.embedding and args.cohort != 'development'):
+            or not args.embedding and (args.archive or args.cohort != 'development')):
         p.error('Confirm offline mode and choose --vision and/or --embedding. Cohorts are for memory trials.')
     if args.output.exists() or args.output.suffix != '.json':
         p.error('Choose an unused JSON path')
@@ -113,7 +116,7 @@ def main():
     if args.vision:
         report['vision'] = run_trials(args.model)
     if args.embedding:
-        report['memory'] = run_trials(args.model, args.embedding, args.cohort)
+        report['memory'] = run_trials(args.model, args.embedding, args.cohort, archive=args.archive)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with args.output.open('x', encoding='utf8') as f:
         json.dump(report, f, indent=2, ensure_ascii=False, allow_nan=False)

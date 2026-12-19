@@ -20,6 +20,7 @@ VISION = ('I02', 'I01', 'V01', 'V02')
 MEMORY = Path(__file__).resolve().parents[1] / 'backend/internal/gateway/testdata/local-memory.json'
 HOLDOUT = MEMORY.with_name('local-holdout.json')
 CONFIRMATION = MEMORY.with_name('local-confirmation.json')
+ARCHIVE = frozenset(f'日常记录：晚间散步第{i}段。' for i in range(1, 769))
 SETS = {
     'development': (MEMORY, 'TestLocalFeatureMemory', 16, 'H',
                     '98a36fc8e3051e777e128bd44d5b70482aec31f4d1eb5cc6053d468f3fc4157e'),
@@ -27,6 +28,8 @@ SETS = {
                 '0e891ce08f546657b29bbbd52916311bca7f76dd2db5b5c8495f97054e84db14'),
     'confirmation': (CONFIRMATION, 'TestLocalFeatureConfirmation', 24, 'U',
                      'bf674e4585424c36bfd6b76208747dd45a4b2d868a99860a942de62adec50c6a'),
+    'growth': (MEMORY.with_name('local-growth.json'), 'TestLocalFeatureGrowth', 24, 'A',
+               '5294cd5d6230bef6b634a6bcf2c26fa62d5e68b7e7089f1bb96be6d5e8b911f6'),
 }
 
 
@@ -171,9 +174,12 @@ class MeasuredModels:
         yield {'message': {'role': 'assistant', 'content': ''}, 'done': True, 'done_reason': final}
 
 
-def execute(test, models, expected):
+def execute(test, models, expected, *, archive=False):
+    env = {'PA_LOCAL_FIXTURE': models.nonce}
+    if archive:
+        env['PA_EVAL_ARCHIVE'] = 'same-owner'
     with local_bridge(models.respond):
-        result = go_test([test], ['gateway'], session={'PA_LOCAL_FIXTURE': models.nonce}, timeout=1500)
+        result = go_test([test], ['gateway'], session=env, timeout=1500)
     if (result['exit'] or result['parse_errors'] or models.failures or
             len(result['events']) != expected or len(models.traces) != expected or
             result['tests'].get(test, {}).get('status') != 'pass'):
@@ -240,13 +246,19 @@ def evaluate_vision(args):
     return vision_report(rows, cold)
 
 
-def score_memory(case, row):
+def score_memory(case, row, *, archive=False):
     evidence = row['evidence']
-    if (not isinstance(evidence, list) or not all(isinstance(x, str) and x in case['notes'] for x in evidence)
+    count = row.get('archive_notes', 0)
+    if type(count) is not int or count != (len(ARCHIVE) if archive else 0):
+        raise ValueError('archive fixture mismatch')
+    if (not isinstance(evidence, list)
+            or not all(isinstance(x, str) and (x in case['notes'] or archive and x in ARCHIVE) for x in evidence)
             or len(evidence) > 4 or len(set(evidence)) != len(evidence)):
         raise ValueError('unexpected record at model boundary')
     found = case['fact'] in evidence if case['fact'] else None
     details = dict(supported=found, snippets=len(evidence))
+    if archive:
+        details['archive_snippets'] = sum(x in ARCHIVE for x in evidence)
     if not isinstance(row.get('output'), str) or len(row['output']) > 20_000:
         return dict(status='grader_error', **details)
     if execution_failed(row):
@@ -310,11 +322,11 @@ def evaluate_memory(args):
     with local_server(args.llama_server, args.model, args.threads) as (chat, cold), \
             local_server(args.llama_server, args.embedding_model, args.threads, embedding=True) as (embed, cold_ranker):
         models = MeasuredModels(chat, embed)
-        rows = execute(test, models, 2*len(cases))
-    return memory_report(group, rows, models.batches, cold, cold_ranker)
+        rows = execute(test, models, 2*len(cases), archive=args.archive)
+    return memory_report(group, rows, models.batches, cold, cold_ranker, archive=args.archive)
 
 
-def memory_report(group, rows, batches, cold, cold_ranker, *, native=False):
+def memory_report(group, rows, batches, cold, cold_ranker, *, native=False, archive=False):
     cases = cases_for(group)
     digest = SETS[group][-1]
     expected = [(case['id'], variant) for i, case in enumerate(cases)
@@ -326,9 +338,10 @@ def memory_report(group, rows, batches, cold, cold_ranker, *, native=False):
         routes = ('reranked', 'lexical', 'fallback') if row['variant']=='hybrid' else ('',)
         if row['route'] not in routes or row['jpeg_bytes']:
             raise ValueError('wrong retrieval mode')
-        row.update(score_memory(cases[i//2], row))
+        row.update(score_memory(cases[i//2], row, archive=archive))
     return {'startup_ms': cold, 'ranker_startup_ms': cold_ranker,
             'batches': batches, 'fixture_sha256': digest, 'rows': rows,
+            'archive_notes': len(ARCHIVE) if archive else 0,
             'group': group, 'summary': paired_summary(rows, batches)}
 
 
@@ -344,12 +357,15 @@ def main():
                         help='Use the first 24 separate memory cases')
     cohort.add_argument('--confirmation', dest='cohort', action='store_const', const='confirmation',
                         help='Use the second 24 separate memory cases')
+    cohort.add_argument('--growth', dest='cohort', action='store_const', const='growth',
+                        help='Use the 24 archive comparison cases')
+    p.add_argument('--archive', action='store_true', help='Seed 768 older notes per device before the memory trials')
     p.set_defaults(cohort='development')
     p.add_argument('--threads', type=int, default=4)
     p.add_argument('--output', type=Path, required=True)
     args = p.parse_args()
     if (bool(args.vision_model) != bool(args.projector) or bool(args.model) != bool(args.embedding_model)
-            or not (args.vision_model or args.model) or (args.cohort!='development' and not args.model)):
+            or not (args.vision_model or args.model) or ((args.archive or args.cohort!='development') and not args.model)):
         p.error('Supply the vision/projector pair, text/embedding pair or both')
     if args.output.exists() or args.output.suffix != '.json':
         p.error('Choose an unused JSON path')

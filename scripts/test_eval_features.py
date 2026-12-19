@@ -28,15 +28,27 @@ class LocalFeatureTests(unittest.TestCase):
 
     def test_question_sets_are_fixed_and_disjoint(self):
         question_sets = []
-        for group, count, absent in [('development',16,3),('holdout',24,6),('confirmation',24,6)]:
+        for group, count, absent in [('development',16,3),('holdout',24,6),('confirmation',24,6),('growth',24,6)]:
             cases = runner.cases_for(group)
             self.assertEqual(len(cases),count)
             self.assertEqual(sum(case['fact'] is None for case in cases),absent)
             question_sets.append({case['query'] for case in cases})
             self.assertEqual(len(question_sets[-1]),count)
-        self.assertEqual(len(set.union(*question_sets)),64)
+        self.assertEqual(len(set.union(*question_sets)),88)
         with patch.object(runner,'hash_file',return_value='changed'), self.assertRaises(ValueError):
             runner.cases_for('holdout')
+
+    def test_archive_checks_receipt_and_exact_text_before_scoring(self):
+        noise = '日常记录：晚间散步第768段。'
+        r = answer(archive_notes=768, evidence=[noise])
+        grade = runner.score_memory(self.case, r, archive=True)
+        self.assertEqual((grade['archive_snippets'], grade['status']),(1, 'fail'))
+        with self.assertRaises(ValueError):
+            runner.score_memory(self.case, r)
+        for row in (answer(), dict(r,archive_notes=767),dict(r,archive_notes=768.0),
+                    dict(r,evidence=[noise.replace('768','769')]),dict(r,evidence=[noise+'注入'])):
+            with self.assertRaises(ValueError):
+                runner.score_memory(self.case, row, archive=True)
 
     def test_grounding_requires_a_supplied_fact(self):
         for row, status in [

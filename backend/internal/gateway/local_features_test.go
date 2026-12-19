@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"phoneassistant/internal/harness"
+	"phoneassistant/internal/memory"
 	"phoneassistant/internal/providers"
 	"phoneassistant/internal/scheduler"
 	"phoneassistant/internal/storage"
@@ -27,7 +28,8 @@ import (
 
 type trialDevice struct {
 	*client
-	probe *providers.SyntheticProbe
+	probe   *providers.SyntheticProbe
+	archive int
 }
 
 // The GGUF evaluator first reserves the port with its isolated bridge.
@@ -81,7 +83,7 @@ func localEvaluation(t *testing.T, image bool) (*trialDevice, string, string) {
 	api.RegisterAnalysis(jobs)
 	c := &client{t: t, api: api}
 	c.pair(code)
-	return &trialDevice{c, probe}, "ollama/" + name, p.EmbeddingModel()
+	return &trialDevice{client: c, probe: probe}, "ollama/" + name, p.EmbeddingModel()
 }
 
 func (c *trialDevice) measureAnswer(path string, body any, id, variant string, attempt int) {
@@ -120,6 +122,9 @@ func (c *trialDevice) measureAnswer(path string, body any, id, variant string, a
 		"first_ms": float64(first.Microseconds()) / 1000, "complete_ms": float64(elapsed.Microseconds()) / 1000, "route": rec.RecallRoute}
 	if c.probe != nil {
 		row["native"] = c.probe.Result()
+	}
+	if c.archive != 0 {
+		row["archive_notes"] = c.archive
 	}
 	raw, err := json.Marshal(row)
 	if err != nil {
@@ -187,8 +192,8 @@ func TestLocalFeatureVision(t *testing.T) {
 	}
 }
 
-// The model receives only the question and the notes written via the public
-// device route. Answer keys stay in the external grader.
+// The model receives only the question and retrieved notes. The topic notes
+// use the public device route. Answer keys stay in the external grader.
 func TestLocalFeatureMemory(t *testing.T) {
 	runMemoryTrials(t, "local-memory.json", "98a36fc8e3051e777e128bd44d5b70482aec31f4d1eb5cc6053d468f3fc4157e", 16)
 }
@@ -199,6 +204,10 @@ func TestLocalFeatureHoldout(t *testing.T) {
 
 func TestLocalFeatureConfirmation(t *testing.T) {
 	runMemoryTrials(t, "local-confirmation.json", "bf674e4585424c36bfd6b76208747dd45a4b2d868a99860a942de62adec50c6a", 24)
+}
+
+func TestLocalFeatureGrowth(t *testing.T) {
+	runMemoryTrials(t, "local-growth.json", "5294cd5d6230bef6b634a6bcf2c26fa62d5e68b7e7089f1bb96be6d5e8b911f6", 24)
 }
 
 func runMemoryTrials(t *testing.T, file, digest string, n int) {
@@ -222,6 +231,17 @@ func runMemoryTrials(t *testing.T, file, digest string, n int) {
 		for _, variant := range variants {
 			t.Run(item.ID+"_"+variant, func(t *testing.T) {
 				c, name, ranker := localEvaluation(t, false)
+				if os.Getenv("PA_EVAL_ARCHIVE") == "same-owner" {
+					hash := sha256.Sum256([]byte(c.token))
+					owner, err := c.api.db.Authenticate(hash[:])
+					if err != nil {
+						t.Fatal(err)
+					}
+					c.archive, err = memory.SeedEvaluationArchive(c.api.db.DB, owner)
+					if err != nil || c.archive != 768 {
+						t.Fatal("archive seed failed", err)
+					}
+				}
 				for _, note := range item.Notes {
 					c.call("POST", "/v2/memories", map[string]string{"text": note}, 200, nil)
 				}
