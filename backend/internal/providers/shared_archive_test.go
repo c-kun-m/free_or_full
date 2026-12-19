@@ -308,9 +308,24 @@ func TestSharedArchive(t *testing.T) {
 	defer rt.Close()
 	a := archiveTrial{scope: scope != "", now: benchclock.New(), client: p, probe: probe, runtime: rt, db: db, answers: os.Getenv("PA_SHARED_ANSWERS") == "yes"}
 	a.build(t, texts)
+	// Adjacent methods may select identical prompts. In the optional
+	// cache control, leave an entire sweep between repeats of a question.
+	separate := os.Getenv("PA_SHARED_SEPARATE") == "yes"
+	if separate && !a.answers {
+		t.Fatal("separate requires generation")
+	}
+	type pending struct {
+		prompt string
+		choice selection
+		row    map[string]any
+	}
+	var sweeps [][]pending
 	for i, q := range questions {
 		prompt := q.Query + "只答简短结论。记录中找不到答案时只说不知道。"
 		choices, route := a.retrieve(t, prompt)
+		if separate && i == 0 {
+			sweeps = make([][]pending, len(choices))
+		}
 		for j := range choices {
 			s := choices[(i+j)%len(choices)]
 			row := map[string]any{"id": q.ID, "variant": s.name, "evidence": append([]string{}, s.texts...), "lookup_ms": s.took, "rank": s.rank}
@@ -320,10 +335,20 @@ func TestSharedArchive(t *testing.T) {
 			if s.name == "dense" || s.name == "packed" {
 				row["scan_ms"] = s.scan
 			}
+			if separate {
+				sweeps[j] = append(sweeps[j], pending{prompt, s, row})
+				continue
+			}
 			if a.answers {
 				a.generate(t, prompt, s, row)
 			}
 			trialLog(t, row)
+		}
+	}
+	for _, sweep := range sweeps {
+		for _, item := range sweep {
+			a.generate(t, item.prompt, item.choice, item.row)
+			trialLog(t, item.row)
 		}
 	}
 }

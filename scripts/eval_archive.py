@@ -263,6 +263,7 @@ def summarize(rows, answers):
             truncated=sum(r["finish"] == "length" for r in rows),
             not_dispatched=len(rows) - len(served),
             input=cost(chat),
+            cached_input=cost(chat, "cached_input_tokens"),
             output=cost(chat, "output_tokens"),
             answer_ms=times(r["answer_ms"] for r in rows),
             first_ms=times(r["first_ms"] for r in served if r["first_ms"]),
@@ -271,13 +272,20 @@ def summarize(rows, answers):
     return result
 
 
-def analyze(events, answers, scope=""):
+def analyze(events, answers, scope="", separate=False):
     cases, texts = fixtures(scope)
     methods = SCOPED if scope else METHODS
     if len(events) != 1 + len(cases) * len(methods):
         raise ValueError("incomplete trial set")
     info = index_summary(events[0], len(texts))
     rows = events[1:]
+    if separate:
+        if not answers:
+            raise ValueError("cache control without generation")
+        # Preserve the observed request order before grouping methods per case.
+        for ordinal, row in enumerate(rows, 1):
+            row["generation_number"] = ordinal
+        rows = [rows[j * len(cases) + i] for i in range(len(cases)) for j in range(len(methods))]
     groups = []
     for i, case in enumerate(cases):
         start = i * len(methods)
@@ -337,15 +345,23 @@ def main():
         help="Compare context filtering on 88 existing or 40 additional questions",
     )
     p.add_argument("--output", type=Path, required=True)
+    p.add_argument(
+        "--separate",
+        action="store_true",
+        help="Run different questions between repeated prompts, requires --answers",
+    )
     a = p.parse_args()
     if not a.confirm_offline or a.output.exists() or a.output.suffix != ".json":
         p.error("Confirm offline mode and choose an unused JSON path")
+    if a.separate and not a.answers:
+        p.error("--separate requires --answers")
     fixtures(a.scope)
     env = dict(
         PA_SHARED_TRIAL="offline-synthetic-only",
         PA_NATIVE_CHAT=a.model,
         PA_NATIVE_RANK=a.embedding,
         PA_SHARED_SCOPE=a.scope,
+        PA_SHARED_SEPARATE="yes" if a.separate else "no",
         PA_SHARED_ANSWERS="yes" if a.answers else "no",
     )
     revision = source_revision()
@@ -357,10 +373,11 @@ def main():
         or any(row["test"] != TEST for row in result["events"])
     ):
         raise RuntimeError(f"Incomplete run, exit={result['exit']}, events={len(result['events'])}")
-    report = analyze(result["events"], a.answers, a.scope)
+    report = analyze(result["events"], a.answers, a.scope, a.separate)
     report.update(
         schema=1,
         scope=a.scope,
+        separate=a.separate,
         source=revision,
         answers=a.answers,
         model=a.model,

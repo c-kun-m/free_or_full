@@ -49,6 +49,19 @@ def example(answers):
 
 
 class ArchiveTests(unittest.TestCase):
+    def test_cache_control_sweeps(self):
+        rows = example(True)
+        rows[1]["chat"]["cached_input_tokens"] = 2
+        width = len(audit.METHODS)
+        with self.assertRaises(ValueError):
+            audit.analyze(deepcopy(rows), True, separate=True)
+        interleaved = [rows[0]] + [rows[j + 1 + width * i] for j in range(width) for i in range(88)]
+        result = audit.analyze(interleaved, True, separate=True)
+        self.assertEqual(result["rows"][1]["generation_number"], 89)
+        self.assertEqual(result["rows"][width]["generation_number"], 2)
+        self.assertEqual(result["summary"]["default"]["cached_input"]["missing"], 87)
+        self.assertEqual(result["summary"]["hybrid"]["strict"], 88)
+
     def test_scope_corpus_and_cost(self):
         cases, texts = audit.fixtures("new")
         self.assertEqual((len(cases), len(texts)), (40, 1407))
