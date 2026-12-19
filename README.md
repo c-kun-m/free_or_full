@@ -1,8 +1,10 @@
-# 小管家 · Phone Assistant 0.5.0
+# 小管家 · Phone Assistant 0.6.0
 
-**[先看体验手册](docs/V05_HANDOFF.md)**　[功能和性能验收](docs/V05_VALIDATION.md) · [配置模型与额度](docs/BACKGROUND_BUDGET.md) · [记忆与 Dreaming](docs/MEMORY_DREAMING.md) · [Go 服务和开发接口](docs/HARNESS_VALIDATION.md)
+**[先看体验手册](docs/V06_HANDOFF.md)**　[功能和性能验收](docs/V06_VALIDATION.md) · [本地模型与检索评测](docs/V06_EVALUATION.md) · [配置模型与额度](docs/BACKGROUND_BUDGET.md) · [记忆与 Dreaming](docs/MEMORY_DREAMING.md) · [Go 服务和开发接口](docs/HARNESS_VALIDATION.md)
 
 这是一个可独立打开的 SwiftUI 手机 App。账本、事项统计、支付截图识别、行程、闹钟与表情包可以在未配对时使用。电脑上的自研 Go Harness 负责模型对话、长期记忆、定时整理、人格成长和受限的研究目标。聊天和后台分析分别选模型，后台计费、聊天采集、账本同步、联网和只读 Codex 委托均需主动开启。无需 Siri。
+
+新版在「今日」增加了「交易线索」和「手表提醒测试」。iOS 27 起，用户可配置通知自动化，把微信或银行 App 的可读付款通知交给「接收交易线索」。小管家在本机筛选，支持集中核对后记账。没有系统通知的消费和未付款订单仍可能漏掉。微信实际通知覆盖率和 Apple Watch 腕上朗读有待实机验证。
 
 ## 从体验包开始
 
@@ -14,7 +16,7 @@
 
 ## 设计与兼容
 
-[下一轮五小时计划](docs/V06_5H_PLAN.md)整理了个人微信自动记账的覆盖限制、Apple Watch 实机步骤、Agent 评测和记忆检索的成本对照，附现有版本复测数据。[iOS 27 微信扣款调研](docs/V06_WECHAT_RESEARCH.md)包含开源项目、通知触发方式与漏单验证方案，当前版本尚未接入。
+[五小时开发计划](docs/V06_5H_PLAN.md)保留了开发前基线与决策依据。[iOS 27 微信扣款调研](docs/V06_WECHAT_RESEARCH.md)整理了开源项目和漏单验证方法。构建 Go 依赖后，运行 `python -B scripts/eval_agent.py --perf` 即可离线验证账本、权限、记忆、打断和评分器。真实模型实验需显式指定本地文件，详见[复现手册](docs/V06_EVALUATION.md)。
 
 [系统架构设计](docs/HARNESS_IMPLEMENTATION.md)和[模型用量设计](docs/MODEL_BUDGET.md)保留原评审决策。下方为旧 TypeScript 原型的兼容说明，监听 4318。新版 Go 路径没有 LangChain 依赖，支持向独立 Codex CLI 提交只读问题。旧原型的项目级操作和审批继续独立保留。两套服务没有共用数据库或配对令牌，本次未切换现有正式服务。
 
