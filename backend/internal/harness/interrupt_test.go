@@ -40,7 +40,10 @@ func TestStopChatCompetesWithSubmission(t *testing.T) {
 	}
 }
 
-type observedStop struct{ started, stopped chan struct{} }
+type observedStop struct {
+	started, stopped chan struct{}
+	late             chan error
+}
 
 func (p observedStop) Generate(ctx context.Context, _ Input, emit func(string) error) (Response, error) {
 	if err := emit("first committed sentence"); err != nil {
@@ -49,6 +52,7 @@ func (p observedStop) Generate(ctx context.Context, _ Input, emit func(string) e
 	close(p.started)
 	<-ctx.Done()
 	close(p.stopped)
+	p.late <- emit("must never appear after interruption")
 	return Response{}, ctx.Err()
 }
 
@@ -56,7 +60,7 @@ func TestInterruptReachesProviderBeforeBlockedSQLiteButWaitsForDurableReceipt(t 
 	for _, method := range []string{"request", "id"} {
 		t.Run(method, func(t *testing.T) {
 			rt := setup(t)
-			p := observedStop{make(chan struct{}), make(chan struct{})}
+			p := observedStop{make(chan struct{}), make(chan struct{}), make(chan error, 1)}
 			rt.model = p
 			r, err := rt.Submit("a", "chat", storage.Command{RequestID: "quick", Prompt: "wait"})
 			if err != nil {
@@ -125,10 +129,19 @@ func TestInterruptReachesProviderBeforeBlockedSQLiteButWaitsForDurableReceipt(t 
 			case <-time.After(3 * time.Second):
 				t.Fatal("missing receipt")
 			}
+			select {
+			case err = <-p.late:
+				if !errors.Is(err, context.Canceled) {
+					t.Fatal("accepted late output", err)
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("late output never checked")
+			}
 			record, err := rt.Cancel("a", "chat", r.ID)
 			if err != nil || record.Status != "cancelled" || record.Version != 3 || record.Output != "first committed sentence" || len(record.TaskIDs) != 0 {
 				t.Fatal(record, err)
 			}
+			t.Logf(`PA_EVAL {"id":"S02","method":%q,"stopped_before_release":true,"early_ack":false,"late_rejected":true,"status":%q,"version":%d}`, method, record.Status, record.Version)
 		})
 	}
 }

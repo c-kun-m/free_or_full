@@ -29,6 +29,7 @@ func op(n int) BookOperation {
 func TestExpenseLostReplyCorrectionAndDeletion(t *testing.T) {
 	s := bookFixture(t)
 	first := op(1)
+	first.Entry.Fen = 2500
 	receipt, err := s.ApplyExpenses("one", []BookOperation{first})
 	if err != nil {
 		t.Fatal(err)
@@ -45,6 +46,9 @@ func TestExpenseLostReplyCorrectionAndDeletion(t *testing.T) {
 		page, err := s.ExpenseChanges("one", id)
 		if err != nil || len(page.Changes) != 1 || page.Cursor != 2 || page.Changes[0].Entry.Fen != 2800 {
 			t.Fatal(page, err)
+		}
+		if id == 0 {
+			t.Logf(`PA_EVAL {"id":"S01","stage":"correction","rows":%d,"initial_fen":%d,"final_fen":%d,"retry_same_receipt":%t}`, len(page.Changes), first.Entry.Fen, page.Changes[0].Entry.Fen, rs[0] == receipt[0])
 		}
 	}
 	first.Entry.Fen = 199
@@ -65,6 +69,7 @@ func TestExpenseLostReplyCorrectionAndDeletion(t *testing.T) {
 	if err != nil || len(page.Changes) != 1 || !page.Changes[0].Deleted || page.Changes[0].Entry != nil || page.Cursor != 3 {
 		t.Fatal(page, err)
 	}
+	t.Logf(`PA_EVAL {"id":"S01","stage":"tombstone","deleted":%t,"cursor":%d}`, page.Changes[0].Deleted, page.Cursor)
 	other, err := s.ExpenseChanges("two", 0)
 	if err != nil || len(other.Changes) != 1 || other.Changes[0].Entry.Fen != 199 || other.Cursor != 1 {
 		t.Fatal(other, err)

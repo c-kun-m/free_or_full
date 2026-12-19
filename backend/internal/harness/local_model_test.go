@@ -1,0 +1,183 @@
+//go:build evalmodel
+
+package harness
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"phoneassistant/internal/storage"
+)
+
+// This adapter exists only in the opt-in benchmark test binary. Synthetic
+// prompts, an exact loopback destination, no system proxy, no redirects,
+// no tools, no configured account or external model keys.
+type localTrial struct {
+	Port  int
+	Key   string
+	Seed  int
+	Start time.Time
+	First time.Duration
+	Usage struct {
+		Input  int `json:"prompt_tokens"`
+		Output int `json:"completion_tokens"`
+	}
+	Finish string
+	Calls  int
+}
+
+func (m *localTrial) Generate(ctx context.Context, in Input, emit func(string) error) (Response, error) {
+	m.Calls++
+	if m.Calls != 1 || len(in.History) > 0 || in.ToolResult != "" || in.Model != "eval/local" {
+		return Response{}, errors.New("unexpected context or extra call")
+	}
+	payload, err := json.Marshal(map[string]any{
+		"model": "evaluation", "messages": []Message{{Role: "user", Content: in.Prompt}},
+		"temperature": 0.2, "seed": m.Seed, "max_tokens": 768,
+		"stream": true, "stream_options": map[string]bool{"include_usage": true},
+		"cache_prompt": false, "chat_template_kwargs": map[string]bool{"enable_thinking": false},
+	})
+	if err != nil {
+		return Response{}, err
+	}
+	url := fmt.Sprintf("http://127.0.0.1:%d/v1/chat/completions", m.Port)
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(payload))
+	if err != nil {
+		return Response{}, err
+	}
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Authorization", "Bearer "+m.Key)
+	client := http.Client{
+		Transport:     &http.Transport{DisableKeepAlives: true},
+		Timeout:       110 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	resp, err := client.Do(request)
+	if err != nil {
+		return Response{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return Response{}, fmt.Errorf("local model status %d", resp.StatusCode)
+	}
+	scan := bufio.NewScanner(io.LimitReader(resp.Body, 4<<20))
+	for scan.Scan() {
+		data, ok := strings.CutPrefix(scan.Text(), "data:")
+		if !ok {
+			continue
+		}
+		data = strings.TrimSpace(data)
+		if data == "[DONE]" {
+			if m.Finish != "stop" || m.First == 0 {
+				return Response{}, errors.New("incomplete model answer")
+			}
+			return Response{}, nil
+		}
+		var event struct {
+			Choices []struct {
+				Delta  struct{ Content string }
+				Reason string `json:"finish_reason"`
+			}
+			Usage json.RawMessage
+		}
+		if err := json.Unmarshal([]byte(data), &event); err != nil {
+			return Response{}, err
+		}
+		if len(event.Usage) > 0 {
+			if err := json.Unmarshal(event.Usage, &m.Usage); err != nil {
+				return Response{}, err
+			}
+		}
+		for _, choice := range event.Choices {
+			if choice.Reason != "" {
+				m.Finish = choice.Reason
+			}
+			chunk := choice.Delta.Content
+			if chunk != "" {
+				if m.First == 0 && strings.TrimSpace(chunk) != "" {
+					m.First = time.Since(m.Start)
+				}
+				if err := emit(chunk); err != nil {
+					return Response{}, err
+				}
+			}
+		}
+	}
+	if err := scan.Err(); err != nil {
+		return Response{}, err
+	}
+	return Response{}, errors.New("missing final stream event")
+}
+
+func modelTrial(t *testing.T, seed int) *localTrial {
+	t.Helper()
+	port, err := strconv.Atoi(os.Getenv("PA_EVAL_PORT"))
+	key := os.Getenv("PA_EVAL_SESSION")
+	if err != nil || port < 1024 || port > 65535 || len(key) < 32 {
+		t.Fatal("run with scripts/eval_agent.py and a local model")
+	}
+	return &localTrial{Port: port, Key: key, Seed: seed}
+}
+
+func TestEvaluationLocalReports(t *testing.T) {
+	evaluateReports(t, "raw")
+}
+
+func TestEvaluationGuidedReports(t *testing.T) {
+	evaluateReports(t, "guided")
+}
+
+func evaluateReports(t *testing.T, variant string) {
+	var brief struct {
+		Version, Material, Guide string
+		Questions                []struct{ ID, Prompt string }
+	}
+	data, err := os.ReadFile("testdata/eval/brief.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &brief); err != nil || len(brief.Questions) != 2 {
+		t.Fatal("invalid report fixture", err)
+	}
+	for round := 1; round <= 3; round++ {
+		for _, q := range brief.Questions {
+			t.Run(fmt.Sprintf("%s_%d", q.ID, round), func(t *testing.T) {
+				m := modelTrial(t, 600+round)
+				rt, _ := evaluationRuntime(t, m, "eval/local")
+				cmd := storage.Command{RequestID: q.ID, ModelID: "eval/local", Prompt: brief.Material + "\n\n" + q.Prompt}
+				if variant == "guided" {
+					cmd.Prompt += "\n" + brief.Guide
+				}
+				m.Start = time.Now()
+				rec, err := rt.Submit("a", "chat", cmd)
+				if err != nil {
+					t.Fatal(err)
+				}
+				final := waitRecord(t, rt, rec.ID, 125*time.Second)
+				elapsed := time.Since(m.Start)
+				rt.Close() // includes waiting for the provider goroutine
+				evalLog(t, map[string]any{
+					"variant": variant,
+					"id":      q.ID, "attempt": round, "seed": m.Seed, "fixture": brief.Version, "temperature": 0.2,
+					"elapsed_ms": float64(elapsed.Microseconds()) / 1000, "first_ms": float64(m.First.Microseconds()) / 1000,
+					"calls": m.Calls, "input_tokens": m.Usage.Input, "output_tokens": m.Usage.Output,
+					"terminal": final.Status, "finish": m.Finish, "output": final.Output, "tools": len(final.TaskIDs),
+				})
+				if final.Status != "succeeded" || m.Calls != 1 || len(final.TaskIDs) != 0 {
+					t.Error("model trial failed")
+				}
+			})
+		}
+	}
+}

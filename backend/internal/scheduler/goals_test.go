@@ -111,6 +111,7 @@ func TestGoalNeverReplaysUnknownOrRevokedPolicy(t *testing.T) {
 	if err != nil || g.Automatic || g.Reason != "policy_changed" {
 		t.Fatal(g, err)
 	}
+	t.Logf(`PA_EVAL {"id":"S03","stage":"revoked","automatic":%t,"reason":%q}`, g.Automatic, g.Reason)
 	arm()
 	g, err = d.Goals.Claim("a", g, "20261218", Extractive, p.Version, night)
 	must(t, err)
@@ -122,6 +123,7 @@ func TestGoalNeverReplaysUnknownOrRevokedPolicy(t *testing.T) {
 	if current.State != "held" || current.Reason != "interrupted" || current.Automatic || current.Steps[0].State != "held" || current.Version <= g.Version {
 		t.Fatal(current)
 	}
+	t.Logf(`PA_EVAL {"id":"S03","stage":"restart","status":%q,"automatic":%t}`, current.State, current.Automatic)
 	_, err = d.GoalCommand("a", g.ID, goals.Command{Version: current.Version, Action: "retry"})
 	must(t, err)
 }
@@ -191,4 +193,5 @@ func TestGoalPaidStepCannotExceedSharedBudget(t *testing.T) {
 	if after.State != "ready" || after.Reason != "cost_daily" || after.Completed != 1 || len(m.paid) != 1 || after.Attempts != 1 {
 		t.Fatal(after)
 	}
+	t.Logf(`PA_EVAL {"id":"S03","stage":"budget","paid":%d,"attempts":%d,"reason":%q}`, len(m.paid), after.Attempts, after.Reason)
 }

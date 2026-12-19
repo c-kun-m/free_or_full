@@ -88,6 +88,7 @@ func TestLastSlotIsAtomic(t *testing.T) {
 	if err != nil || usage.Today != 1 || usage.Held != 1 {
 		t.Fatal(usage, err)
 	}
+	t.Logf(`PA_EVAL {"id":"S03","stage":"race","contenders":16,"reserved":%d,"held":%d}`, usage.Today, usage.Held)
 }
 
 func TestUnknownRetainsSlotAndSettlesOnce(t *testing.T) {
