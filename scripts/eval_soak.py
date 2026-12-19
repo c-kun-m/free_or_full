@@ -2,6 +2,7 @@
 """Exercise one test-only HTTPS/WSS server continuously. No device, cloud or personal data."""
 import argparse
 import json
+import math
 from pathlib import Path
 import statistics
 import subprocess
@@ -14,28 +15,40 @@ TEST = 'TestGatewaySoak'
 
 
 def check(rows, cycles, interval):
-    seen, previous_events = 0, 0
+    if (type(cycles) is not int or type(interval) is not int or not 8 <= cycles <= 36000 or cycles % 8
+            or not 1000 <= interval <= 60000 or cycles * interval > 36_000_000 or not isinstance(rows, list)):
+        raise ValueError('invalid workload')
+    seen, previous_events, previous_elapsed = 0, 0, -1
+    window = max(8, (300000 // interval) // 8 * 8)
     for row in rows:
-        steps = row['n']
-        if type(steps) is not int or steps <= 0 or steps % 8 != 0 or row.get('id') != 'soak':
+        if not isinstance(row, dict) or row.get('id') != 'soak':
+            raise ValueError('invalid window')
+        steps = row.get('n')
+        expected_steps = 8 if not seen else min(window - seen % window, cycles - seen)
+        if type(steps) is not int or steps <= 0 or steps != expected_steps:
             raise ValueError('incomplete window')
         seen += steps
-        totals = row['counts']
-        if any(type(value) is not int for value in totals.values()):
+        totals = row.get('counts')
+        if (not isinstance(totals, dict) or 'Events' not in totals or
+                any(type(value) is not int for value in totals.values())):
             raise ValueError('invalid counters')
         groups = seen // 8
         expected = dict(Iter=seen, Completed=groups*4, Stopped=groups*3, Images=groups*2, Rankings=groups,
                         EarlyStops=groups, Retries=groups*7, Reconnects=groups, Replays=groups)
-        if any(totals.get(k) != n for k,n in expected.items()):
+        if set(totals) != expected.keys() | {'Events'} or any(totals.get(k) != n for k,n in expected.items()):
             raise ValueError('inconsistent lifecycle counts')
         # A 45ms answer may complete before its partial timer on a busy machine.
         if not 16*(steps//8) <= totals['Events']-previous_events <= 21*(steps//8):
             raise ValueError('unexpected event count')
         previous_events = totals['Events']
-        if (row['db_connections'] != 1 or not 0 < row['p95_ms'] <= row['max_ms']
-                or any(row[k] <= 0 for k in ('db_bytes', 'heap_bytes', 'goroutines'))
-                or row['elapsed_s'] + 1 < (seen-1)*interval/1000):
+        if (any(type(row.get(k)) is not int or row[k] <= 0
+                for k in ('db_bytes','heap_bytes','goroutines','db_connections','elapsed_s'))
+                or any(type(row.get(k)) not in (float, int) or not math.isfinite(row[k])
+                       for k in ('p95_ms','max_ms'))
+                or row['db_connections'] != 1 or not 0 < row['p95_ms'] <= row['max_ms']
+                or row['elapsed_s'] < previous_elapsed or row['elapsed_s'] + 1 < (seen-1)*interval/1000):
             raise ValueError('invalid timeline or resource values')
+        previous_elapsed = row['elapsed_s']
     if seen != cycles:
         raise ValueError('incomplete workload')
     def median(field, group):
