@@ -1,4 +1,5 @@
 """Offline tests for simulator selection and preview packaging. Run with python3 -B scripts/test-preview.py."""
+import argparse
 import io
 import json
 from pathlib import Path
@@ -14,6 +15,7 @@ HERE = Path(__file__).resolve().parent
 LAUNCH = runpy.run_path(str(HERE / 'try-simulator.py'))
 PACK = runpy.run_path(str(HERE / 'package-preview.py'))
 LOOP = runpy.run_path(str(HERE / 'check-ios-loopback.py'))
+INFERENCE = runpy.run_path(str(HERE / 'check-ios-inference.py'))
 
 
 def phone(name, state='Booted', model='iPhone-17'):
@@ -41,6 +43,25 @@ def bundle(extra=None, arch=b'\xcf\xfa\xed\xfe\x0c\x00\x00\x01', platform='iPhon
 
 
 class PreviewTests(unittest.TestCase):
+    def test_local_inference_needs_measured_answers_and_confirmed_stop(self):
+        parse = INFERENCE['result_lines']
+        lines = ['iOS inference count firstMs=9353 completeMs=9453 status=succeeded route=none',
+                 'iOS inference book firstMs=1222 completeMs=1270 status=succeeded route=reranked',
+                 'iOS inference afterText stopMs=34 status=cancelled']
+        result = '\n'.join(lines + ["Test Case '-[PhoneAssistantTests.LocalInferenceTests "
+                                     "testLocalModelImageRecallAndStop]' passed (12.3 seconds).",
+                                     '** TEST SUCCEEDED **'])
+        self.assertEqual(parse(result + '\nprivate content'), lines)
+        for bad in [result.replace('reranked','fallback'),result.replace('cancelled','failed'),
+                    result.replace('9353','9853'),result.replace('34 status','0 status'),
+                    result+'\n'+lines[0],result.replace('TEST SUCCEEDED','TEST FAILED')]:
+            with self.assertRaises(ValueError):
+                parse(bad)
+        self.assertEqual(INFERENCE['model_name']('qwen3-vl:2b-instruct'),'qwen3-vl:2b-instruct')
+        for bad in ['cloud:latest','../../example','sk-name','ollama/other','two,models','']:
+            with self.assertRaises(argparse.ArgumentTypeError):
+                INFERENCE['model_name'](bad)
+
     def test_fixed_charts_and_local_interface_results(self):
         cases = ['testLocalPhotoStopAndHybridMemory', 'testOnlyVisibleChartValuesAreCompared']
         rows = [f"Test Case '-[PhoneAssistantTests.LocalFeatureTests {case}]' passed (0.7 seconds)."
@@ -123,6 +144,7 @@ class PreviewTests(unittest.TestCase):
                         bundle('PhoneAssistant.app/Loopback.json'), bundle('PhoneAssistant.app/LocalResearch.json'),
                         bundle('PhoneAssistant.app/PaymentSync.json'), bundle('PhoneAssistant.app/Delivery.json'),
                         bundle('PhoneAssistant.app/LocalFeatures.json'),
+                        bundle('PhoneAssistant.app/LocalInference.json'),
                         bundle('PhoneAssistant.app/panel-b.png'),
                         bundle('PhoneAssistant.app/Fake.xctest/test'), bundle('Other.app/Info.plist')]:
             with self.assertRaises(ValueError):

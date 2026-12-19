@@ -96,7 +96,7 @@ def summarize_loopback(log):
 
 
 @contextlib.contextmanager
-def companion(binary, temp, *, library=False, name=None, features=False):
+def companion(binary, temp, *, library=False, name=None, features=False, inference=None):
     # No live key is inherited by any test server. The library instance
     # exposes the price sheet but tests select only the built-in extractor.
     name = name or ('library' if library else 'demo')
@@ -104,6 +104,9 @@ def companion(binary, temp, *, library=False, name=None, features=False):
     if features:
         flags = ['--ollama-local', 'pa-eye:1', '--ollama-vision', 'pa-eye:1',
                  '--ollama-embedding', 'pa-rank:1']
+    if inference:
+        vision, embedding = inference
+        flags = ['--ollama-local', vision, '--ollama-vision', vision, '--ollama-embedding', embedding]
     if library:
         docs = temp / 'public'
         docs.mkdir()
@@ -118,18 +121,24 @@ def companion(binary, temp, *, library=False, name=None, features=False):
                  '--usd-models', 'openai/gpt-5-nano-2025-08-07,gemini/gemini-3.1-flash-lite',
                  '--usd-daily-cents', '50', '--usd-monthly-cents', '300']
     log = temp / (name + '.log')
+    environment = {'PATH': os.defpath}
+    if os.name == 'nt':
+        environment['SYSTEMROOT'] = os.environ['SYSTEMROOT']
+        environment.update(TEMP=str(temp), TMP=str(temp))
+    if library:
+        environment.update(DEEPSEEK_API_KEY='fixture-only', OPENAI_API_KEY='fixture-only',
+                           GEMINI_API_KEY='fixture-only')
     with log.open('wb') as stream:
         server = subprocess.Popen([str(binary), *flags, '--listen', '127.0.0.1:0',
                                    '--data', str(temp / name)], cwd=temp, stdout=stream,
-                                  env={'PATH': os.defpath, 'DEEPSEEK_API_KEY': 'fixture-only',
-                                       'OPENAI_API_KEY': 'fixture-only', 'GEMINI_API_KEY': 'fixture-only'})
+                                  env=environment, creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
         try:
             for _ in range(200):
                 if server.poll() is not None:
                     raise RuntimeError('Local demo exited before pairing')
-                banner = log.read_text()
+                banner = log.read_text(encoding='utf8',errors='replace')
                 address = re.search(r'Address: (https://127\.0\.0\.1:\d+)\n', banner)
-                if address and ('LIVE' if library or features else 'OFFLINE DEMO') in banner:
+                if address and ('LIVE' if library or features or inference else 'OFFLINE DEMO') in banner:
                     yield dict(address=address[1],
                                fingerprint=re.search(r'SHA-256: ([0-9a-f]{64})', banner)[1],
                                code=re.search(r'minutes\): ([0-9a-f]{32})', banner)[1])
