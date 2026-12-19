@@ -25,19 +25,24 @@ type sharedQuestion struct {
 	Notes     []string
 }
 
-func sharedFixtures(t *testing.T) ([]sharedQuestion, []string) {
+func sharedFixtures(t *testing.T, extra bool) ([]sharedQuestion, []string) {
 	t.Helper()
 	var questions []sharedQuestion
 	var texts []string
 	for i := 1; i <= 768; i++ {
 		texts = append(texts, fmt.Sprintf("日常记录：晚间散步第%d段。", i))
 	}
-	for _, f := range []struct{ name, sha string }{
+	type file struct{ name, sha string }
+	files := []file{
 		{"memory", "98a36fc8e3051e777e128bd44d5b70482aec31f4d1eb5cc6053d468f3fc4157e"},
 		{"holdout", "0e891ce08f546657b29bbbd52916311bca7f76dd2db5b5c8495f97054e84db14"},
 		{"confirmation", "bf674e4585424c36bfd6b76208747dd45a4b2d868a99860a942de62adec50c6a"},
 		{"growth", "5294cd5d6230bef6b634a6bcf2c26fa62d5e68b7e7089f1bb96be6d5e8b911f6"},
-	} {
+	}
+	if extra {
+		files = append(files, file{"scope", "7d299b5d736fa106ab3f2b826afe283aea897ebee741291622b65fc4be502311"})
+	}
+	for _, f := range files {
 		data, err := os.ReadFile(filepath.Join("..", "gateway", "testdata", "local-"+f.name+".json"))
 		var items []sharedQuestion
 		if err != nil || fmt.Sprintf("%x", sha256.Sum256(data)) != f.sha || json.Unmarshal(data, &items) != nil {
@@ -53,7 +58,10 @@ func sharedFixtures(t *testing.T) ([]sharedQuestion, []string) {
 		}
 		questions = append(questions, items...)
 	}
-	if len(questions) != 88 || len(texts) != 1207 {
+	if extra && len(questions) == 128 && len(texts) == 1407 {
+		return questions[88:], texts
+	}
+	if extra || len(questions) != 88 || len(texts) != 1207 {
 		t.Fatal("incomplete synthetic corpus")
 	}
 	return questions, texts
@@ -91,8 +99,10 @@ func openTrialStore(t *testing.T, texts []string) *storage.Store {
 }
 
 func TestSharedFixtures(t *testing.T) {
-	_, texts := sharedFixtures(t)
-	openTrialStore(t, texts)
+	for _, extra := range []bool{false, true} {
+		_, texts := sharedFixtures(t, extra)
+		openTrialStore(t, texts)
+	}
 }
 
 func trialLog(t *testing.T, item map[string]any) {
@@ -131,6 +141,7 @@ type archiveTrial struct {
 	db      *storage.Store
 	index   []trialRow
 	answers bool
+	scope   bool
 }
 
 func (a *archiveTrial) embed(t *testing.T, texts []string) ([][]float64, *TrialCall) {
@@ -180,9 +191,20 @@ func (a *archiveTrial) retrieve(t *testing.T, prompt string) ([]selection, strin
 		return selection{name: name, texts: notes, took: a.elapsed(start)}
 	}
 	plain := lookup("default", prompt)
-	focus := lookup("focus", topic)
+	var focus selection
+	if !a.scope {
+		focus = lookup("focus", topic)
+	}
+	var notes []string
+	var replay func() []string
+	var route string
+	var err error
 	start := a.now()
-	notes, route, err := a.runtime.EvaluationHybrid(ctx, "phone", prompt)
+	if a.scope {
+		notes, route, replay, err = a.runtime.EvaluationScope(ctx, "phone", prompt)
+	} else {
+		notes, route, err = a.runtime.EvaluationHybrid(ctx, "phone", prompt)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,6 +224,18 @@ func (a *archiveTrial) retrieve(t *testing.T, prompt string) ([]selection, strin
 		hits := searchTrial(a.index, q, packed)
 		scan := a.elapsed(start)
 		return selection{name: name, texts: hits, took: queryMS + scan, rank: receipt, scan: scan}
+	}
+	if a.scope {
+		packed := search("packed", true)
+		window := func(name string, narrow bool) selection {
+			start := a.now()
+			hits := harness.EvaluationWindow(topic, packed.texts, narrow)
+			return selection{name: name, texts: hits, took: packed.took + a.elapsed(start), rank: packed.rank}
+		}
+		start := a.now()
+		hits := replay()
+		scoped := selection{name: "scoped_hybrid", texts: hits, took: hybrid.took + a.elapsed(start), rank: hybrid.rank}
+		return []selection{plain, hybrid, scoped, packed, window("compact", false), window("scoped_packed", true)}, route
 	}
 	dense := search("dense", false)
 	packed := search("packed", true)
@@ -264,11 +298,15 @@ func TestSharedArchive(t *testing.T) {
 		t.Fatal(err)
 	}
 	probe.singleQuery = true
-	questions, texts := sharedFixtures(t)
+	scope := os.Getenv("PA_SHARED_SCOPE")
+	if scope != "" && scope != "original" && scope != "new" {
+		t.Fatal("scope cohort")
+	}
+	questions, texts := sharedFixtures(t, scope == "new")
 	db := openTrialStore(t, texts)
 	rt := harness.NewLive(db, p, p.Models())
 	defer rt.Close()
-	a := archiveTrial{now: benchclock.New(), client: p, probe: probe, runtime: rt, db: db, answers: os.Getenv("PA_SHARED_ANSWERS") == "yes"}
+	a := archiveTrial{scope: scope != "", now: benchclock.New(), client: p, probe: probe, runtime: rt, db: db, answers: os.Getenv("PA_SHARED_ANSWERS") == "yes"}
 	a.build(t, texts)
 	for i, q := range questions {
 		prompt := q.Query + "只答简短结论。记录中找不到答案时只说不知道。"
@@ -276,7 +314,7 @@ func TestSharedArchive(t *testing.T) {
 		for j := range choices {
 			s := choices[(i+j)%len(choices)]
 			row := map[string]any{"id": q.ID, "variant": s.name, "evidence": append([]string{}, s.texts...), "lookup_ms": s.took, "rank": s.rank}
-			if s.name == "hybrid" {
+			if s.name == "hybrid" || s.name == "scoped_hybrid" {
 				row["route"] = route
 			}
 			if s.name == "dense" || s.name == "packed" {

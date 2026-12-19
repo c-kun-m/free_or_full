@@ -49,6 +49,43 @@ def example(answers):
 
 
 class ArchiveTests(unittest.TestCase):
+    def test_scope_corpus_and_cost(self):
+        cases, texts = audit.fixtures("new")
+        self.assertEqual((len(cases), len(texts)), (40, 1407))
+        self.assertEqual(len(audit.fixtures("original")[0]), 88)
+        rows = [
+            dict(
+                id="index",
+                count=1407,
+                dimensions=64,
+                batches=[call(16) for _ in range(87)] + [call(15)],
+                build_ms=10,
+            )
+        ]
+        for i, case in enumerate(cases):
+            for j in range(len(audit.SCOPED)):
+                method = audit.SCOPED[(i + j) % len(audit.SCOPED)]
+                row = dict(
+                    id=case["id"], variant=method, rank=None, lookup_ms=3, evidence=case["notes"][:2]
+                )
+                if "hybrid" in method:
+                    row.update(route="reranked", rank=call(6))
+                elif method != "default":
+                    row["rank"] = call(1)
+                    if method == "packed":
+                        row.update(scan_ms=1, evidence=case["notes"][:4])
+                rows.append(row)
+        result = audit.analyze(rows, False, "new")
+        self.assertEqual(result["summary"]["scoped_hybrid"]["embedding"]["calls"], 40)
+        self.assertEqual([x["compact"]["positive"] for x in result["themes"].values()], [8] * 4)
+        rows[6]["evidence"].reverse()
+        with self.assertRaises(ValueError):
+            audit.analyze(rows, False, "new")
+        rows[6]["evidence"].reverse()
+        rows[3]["rank"] = call(4)
+        with self.assertRaises(ValueError):
+            audit.analyze(rows, False, "new")
+
     def test_full_grader(self):
         report = audit.analyze(example(True), True)
         hybrid = report["summary"]["hybrid"]

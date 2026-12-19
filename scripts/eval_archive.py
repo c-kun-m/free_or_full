@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cost and quality on a single mixed archive of 1,207 synthetic notes.
+"""Cost and quality on a mixed archive of 1,207 or 1,407 synthetic notes.
 
 The test never reads a pre-existing database, sends account keys, starts a
 daemon or persists embeddings. See docs/V07_SHARED_PLAN.md for the comparison.
@@ -13,15 +13,20 @@ import statistics
 
 from eval_local_features import ARCHIVE, SETS, cases_for, score_memory
 from eval_ollama import duration, local_name, tokens
-from evalkit.runtime import go_test, source_revision
+from evalkit.runtime import go_test, hash_file, source_revision
 
 METHODS = ("default", "focus", "hybrid", "dense", "packed", "fusion", "selective")
+SCOPED = ("default", "hybrid", "scoped_hybrid", "packed", "compact", "scoped_packed")
+SCOPE_FILE = SETS["development"][0].with_name("local-scope.json")
+SCOPE_SHA = "7d299b5d736fa106ab3f2b826afe283aea897ebee741291622b65fc4be502311"
 AMBIGUOUS = {"H15", "H16", "T10"}
 MISSED = {"H15", "T17", "T18", "U17", "U18"}
 TEST = "TestSharedArchive"
 
 
-def fixtures():
+def fixtures(scope=""):
+    if scope not in ("", "original", "new"):
+        raise ValueError("invalid comparison")
     cases = [c for key in SETS for c in cases_for(key)]
     texts = {n for case in cases for n in case["notes"]} | ARCHIVE
     if (
@@ -31,6 +36,24 @@ def fixtures():
         sum(c["fact"] is not None for c in cases),
     ) != (1207, 88, 88, 67):
         raise ValueError("mixed fixture mismatch")
+    if scope == "new":
+        if hash_file(SCOPE_FILE) != SCOPE_SHA:
+            raise ValueError("unexpected scope fixture")
+        cases = json.loads(SCOPE_FILE.read_text(encoding="utf8"))
+        texts.update(n for case in cases for n in case["notes"])
+        if (
+            len(texts) != 1407
+            or [c["id"] for c in cases] != [f"S{i:02}" for i in range(1, 41)]
+            or sum(c["fact"] is not None for c in cases) != 32
+            or any(
+                not c["answers"]
+                or (c["fact"] is None) != (c["answers"] == ["不知道"])
+                or c["fact"] is not None
+                and c["fact"] not in c["notes"]
+                for c in cases
+            )
+        ):
+            raise ValueError("scope case mismatch")
     return cases, texts
 
 
@@ -65,26 +88,27 @@ def times(samples):
     )
 
 
-def index_summary(row):
+def index_summary(row, count=1207):
+    sizes = [min(count - i, 16) for i in range(0, count, 16)]
     width = row.get("dimensions")
     if (
         row["id"] != "index"
         or type(row["count"]) is not int
-        or row["count"] != 1207
+        or row["count"] != count
         or type(width) is not int
         or not 2 <= width <= 4096
         or not duration(row["build_ms"])
         or not isinstance(row["batches"], list)
-        or len(row["batches"]) != 76
+        or len(row["batches"]) != len(sizes)
     ):
         raise ValueError("invalid index")
-    for call, size in zip(row["batches"], [16] * 75 + [7], strict=True):
+    for call, size in zip(row["batches"], sizes, strict=True):
         check_call(call, size, size)
     return dict(
         records=row["count"],
         dimensions=width,
-        float_bytes=1207 * width * 4,
-        packed_bytes=1207 * (width + 4),
+        float_bytes=count * width * 4,
+        packed_bytes=count * (width + 4),
         build_ms=row["build_ms"],
         embedding=cost(row["batches"]),
     )
@@ -110,7 +134,11 @@ def validate_row(row, case, method, answers, texts):
         if len(ev) != 4:
             raise ValueError("truncated index result")
         check_call(rank, 1, 1)
-    elif method == "hybrid":
+    elif method in ("compact", "scoped_packed"):
+        if len(ev) > 2:
+            raise ValueError("unexpected scope window")
+        check_call(rank, 1, 1)
+    elif method in ("hybrid", "scoped_hybrid"):
         if (
             row["route"] not in ("lexical", "reranked", "fallback")
             or row["route"] == "reranked"
@@ -160,6 +188,24 @@ def validate_row(row, case, method, answers, texts):
 
 
 def validate_group(group):
+    if "scoped_hybrid" in group:
+        for method, source in (
+            ("scoped_hybrid", "hybrid"),
+            ("compact", "packed"),
+            ("scoped_packed", "packed"),
+        ):
+            actual, base = group[method], group[source]
+            if (
+                actual["rank"] != base["rank"]
+                or actual["lookup_ms"] < base["lookup_ms"]
+                or actual.get("route") != base.get("route")
+            ):
+                raise ValueError("scope cost mismatch")
+            if source == "packed":
+                ev = actual["evidence"]
+                if ev != [text for text in base["evidence"] if text in ev]:
+                    raise ValueError("unexpected scope source or order")
+        return
     # Independent reference for the fusion order, per-method costs and bypass.
     packed, focused = group["packed"], group["focus"]
     scores = {}
@@ -225,36 +271,45 @@ def summarize(rows, answers):
     return result
 
 
-def analyze(events, answers):
-    cases, texts = fixtures()
-    if len(events) != 1 + len(cases) * len(METHODS):
+def analyze(events, answers, scope=""):
+    cases, texts = fixtures(scope)
+    methods = SCOPED if scope else METHODS
+    if len(events) != 1 + len(cases) * len(methods):
         raise ValueError("incomplete trial set")
-    info = index_summary(events[0])
+    info = index_summary(events[0], len(texts))
     rows = events[1:]
     groups = []
     for i, case in enumerate(cases):
-        start = i * len(METHODS)
+        start = i * len(methods)
         group = {}
-        for j, row in enumerate(rows[start : start + len(METHODS)]):
-            method = METHODS[(i + j) % len(METHODS)]
+        for j, row in enumerate(rows[start : start + len(methods)]):
+            method = methods[(i + j) % len(methods)]
             validate_row(row, case, method, answers, texts)
             group[method] = row
         validate_group(group)
         groups.append(group)
     stats = {}
     sensitivity = {}
-    for method in METHODS:
+    for method in methods:
         subset = [g[method] for g in groups]
         stats[method] = summarize(subset, answers)
         sensitivity[method] = summarize([x for x in subset if x["id"] not in AMBIGUOUS], answers)
     comparisons = Counter()
-    for g in groups:
+    themes = {}
+    if scope == "new":
+        for theme in dict.fromkeys(c["theme"] for c in cases):
+            theme_rows = [
+                group for case, group in zip(cases, groups, strict=True) if case["theme"] == theme
+            ]
+            themes[theme] = {m: summarize([g[m] for g in theme_rows], answers) for m in methods}
+    for g in [] if scope else groups:
         left, right = g["dense"]["evidence"], g["packed"]["evidence"]
         comparisons["same_first"] += int(left[0] == right[0])
         comparisons["same_order"] += int(left == right)
         comparisons["same_set"] += int(set(left) == set(right))
     return dict(
         index=info,
+        themes=themes,
         index_batches=events[0]["batches"],
         summary=stats,
         without_ambiguous=sensitivity,
@@ -270,16 +325,27 @@ def main():
     p.add_argument(
         "--confirm-offline", action="store_true", help="Trusted offline-only Ollama on 127.0.0.1:11434"
     )
-    p.add_argument("--answers", action="store_true", help="Also run 616 model generations")
+    p.add_argument(
+        "--answers",
+        action="store_true",
+        help="Also run 616 model generations, 528 for scope original or 240 for scope new",
+    )
+    p.add_argument(
+        "--scope",
+        choices=("original", "new"),
+        default="",
+        help="Compare context filtering on 88 existing or 40 additional questions",
+    )
     p.add_argument("--output", type=Path, required=True)
     a = p.parse_args()
     if not a.confirm_offline or a.output.exists() or a.output.suffix != ".json":
         p.error("Confirm offline mode and choose an unused JSON path")
-    fixtures()
+    fixtures(a.scope)
     env = dict(
         PA_SHARED_TRIAL="offline-synthetic-only",
         PA_NATIVE_CHAT=a.model,
         PA_NATIVE_RANK=a.embedding,
+        PA_SHARED_SCOPE=a.scope,
         PA_SHARED_ANSWERS="yes" if a.answers else "no",
     )
     revision = source_revision()
@@ -291,9 +357,10 @@ def main():
         or any(row["test"] != TEST for row in result["events"])
     ):
         raise RuntimeError(f"Incomplete run, exit={result['exit']}, events={len(result['events'])}")
-    report = analyze(result["events"], a.answers)
+    report = analyze(result["events"], a.answers, a.scope)
     report.update(
         schema=1,
+        scope=a.scope,
         source=revision,
         answers=a.answers,
         model=a.model,
