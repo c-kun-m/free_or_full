@@ -351,6 +351,17 @@ def write_report(folder, summary):
         for key, label in zip(GATEWAY_FIELDS, ("请求", "认证和权限", "运行时和提交", "响应编码",
                                                "响应传输及读取", "完整往返", "模型观察停止")):
             out.append(f'| {label} | {gate["p95_median"].get(key, "—")} |')
+    if summary["model"] or summary["vision_model"]:
+        out.extend(["", "## 推理服务资源", "",
+                    "下表按服务进程汇总，包括模型加载和等待测试输入的时间。CPU 秒数累加各线程。"
+                    "峰值为驻留内存，磁盘只计模型和视觉投影文件。", "",
+                    "| 实验 | 运行秒数 | CPU 秒数 | 峰值 MiB | 权重 MiB |",
+                    "|---|---|---|---|---|"])
+        for label, spec in (("文本", summary["model"]), ("视觉", summary["vision_model"])):
+            if spec:
+                peak = spec.get("peak_resident_bytes")
+                out.append(f'| {label} | {spec.get("wall_seconds", "—")} | {spec.get("cpu_seconds") or "—"} | '
+                           f'{round(peak/2**20, 1) if peak else "—"} | {round(spec["weight_bytes"]/2**20, 1)} |')
     out.extend(["", "见同目录的 `cases.jsonl` 和 `summary.json`。模型统计只来自此次本地回执，没有使用付费服务。",
                 ""])
     (folder/"report.md").write_text("\n".join(out), encoding="utf-8")
@@ -391,10 +402,11 @@ def run(args):
     trials, questions = None, None
     if args.model:
         spec = {"file_sha256": hash_file(args.model), "server_sha256": hash_file(args.llama_server),
+                "weight_bytes": args.model.stat().st_size,
                 "threads": args.threads, "backend": "llama.cpp / CPU", "prompt_cache": False}
         versions["model"] = spec
         try:
-            with local_server(args.llama_server, args.model, args.threads) as (session, startup):
+            with local_server(args.llama_server, args.model, args.threads, metrics=spec) as (session, startup):
                 spec["startup_ms"] = startup
                 print("Evaluating local report generation...", flush=True)
                 trials = go_test(list(REPORT_VARIANTS.values()), ["harness"], session=session, timeout=2400)
@@ -410,12 +422,13 @@ def run(args):
     if args.vision_model:
         spec = {"file_sha256": hash_file(args.vision_model), "projector_sha256": hash_file(args.projector),
                 "server_sha256": hash_file(args.llama_server), "threads": args.threads,
+                "weight_bytes": args.vision_model.stat().st_size + args.projector.stat().st_size,
                 "backend": "llama.cpp / CPU", "prompt_cache": False}
         versions["vision_model"] = spec
         print("Evaluating isolated chart images and visible transcripts...", flush=True)
         try:
             with local_server(args.llama_server, args.vision_model, args.threads,
-                              projector=args.projector) as (session, startup):
+                              projector=args.projector, metrics=spec) as (session, startup):
                 spec["startup_ms"] = startup
                 chart_run = go_test(["TestEvaluationLocalChart"], ["harness"], session=session, timeout=1600)
         except (OSError, RuntimeError, ValueError) as exc:

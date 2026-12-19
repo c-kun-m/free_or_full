@@ -14,6 +14,7 @@ import socket
 import subprocess
 import tempfile
 import time
+from .resources import child_usage
 
 ROOT = Path(__file__).resolve().parents[2]
 BACKEND = ROOT / "backend"
@@ -102,7 +103,7 @@ def state_trials():
 
 
 @contextlib.contextmanager
-def local_server(executable: Path, model: Path, threads: int, *, projector: Path | None = None):
+def local_server(executable: Path, model: Path, threads: int, *, projector: Path | None = None, metrics=None):
     """Launch only the explicitly selected local executable. No downloads."""
     executable, model = executable.resolve(strict=True), model.resolve(strict=True)
     if not executable.is_file() or not model.is_file() or not 1 <= threads <= 16:
@@ -149,6 +150,9 @@ def local_server(executable: Path, model: Path, threads: int, *, projector: Path
             yield ({"PA_EVAL_PORT": str(port), "PA_EVAL_SESSION": token},
                    round((time.perf_counter() - started)*1000, 2))
         finally:
+            if metrics is not None:
+                metrics.update(child_usage(proc))
+                metrics["wall_seconds"] = round(time.perf_counter() - started, 3)
             if proc.poll() is None:
                 proc.terminate()
                 try:

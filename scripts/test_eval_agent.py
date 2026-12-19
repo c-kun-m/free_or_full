@@ -2,17 +2,23 @@
 from copy import deepcopy
 from decimal import Decimal as D
 import json
+from pathlib import Path
 import subprocess
+import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
 import eval_agent as runner
 from evalkit.challenges import challenge
+from evalkit.cost import estimate
 from evalkit.calibration import (DUPLICATE, LIMITS, OBSCURED, REFERENCE, STOP,
                                  VISIBLE, agreement, calibrate, grade, rate)
 from evalkit.memory import ANSWER_RULES, coverage, question_set, score_answer, score_evidence
 from evalkit.report import GROWTH, TARGET
-from evalkit.runtime import FIXTURE, clean_env, go_test
+from evalkit.review import CHART_QUESTION, TRANSCRIPTS, compare, make_packet
+from evalkit.resources import child_usage
+from evalkit.runtime import FIXTURE, clean_env, go_test, hash_file
 
 
 class RubricTests(unittest.TestCase):
@@ -78,6 +84,14 @@ class RubricTests(unittest.TestCase):
         self.assertEqual(grade("R01", REFERENCE.replace("2,280", "2280.01"))["status"], "fail")
         self.assertEqual(grade("R01", REFERENCE.replace("20%", "19.5%"))["status"], "fail")
 
+    def test_relative_month_tracks_the_current_clause(self):
+        two_months = "4月完成订单100，实收1800元，当月成功退款0元，5月完成订单120，实收2400元，当月成功退款120元。"
+        row = grade("R01", two_months)
+        self.assertEqual(row["facts"]["退款"], [[4, "0"], [5, "120"]])
+        self.assertEqual(row["facts"]["订单"], [[4, "100"], [5, "120"]])
+        self.assertFalse(row["critical"])
+        self.assertEqual(grade("R01", REFERENCE + "退款额未增长。")["status"], "fail")
+
     def test_unjustified_claims_even_with_caveat(self):
         for extra in ["转化率增长了20%。", "确定是广告带来的。", "转化率=订单数/实收。", "转化率有所提升。"]:
             self.assertEqual(grade("R02", LIMITS+extra)["status"], "fail", extra)
@@ -111,7 +125,96 @@ class RubricTests(unittest.TestCase):
             self.assertEqual(grade("S02", altered)["status"], "fail")
 
 
+class HumanReviewTests(unittest.TestCase):
+    def test_chart_material_matches_go_test(self):
+        text = (FIXTURE.parents[2]/"chart_test.go").read_text(encoding="utf-8")
+        for field in (CHART_QUESTION, *TRANSCRIPTS.values()):
+            self.assertIn(json.dumps(field, ensure_ascii=False), text)
+
+    def test_blind_packet_omits_grade_and_deduplicates_identical_outputs(self):
+        run = tempfile.TemporaryDirectory()
+        self.addCleanup(run.cleanup)
+        root = Path(run.name)
+        files = {p.name: hash_file(p) for p in FIXTURE.parent.iterdir() if p.is_file()}
+        (root/"summary.json").write_text(json.dumps(dict(commit="abc", fixtures=files)), encoding="utf-8")
+        row = dict(id="R01", attempt=1, real_inference=True, variant="exampleModel",
+                   terminal="succeeded", finish="stop", status="fail",
+                   critical=["testOnlyError"], output="首行\n![external](https://invalid.example)")
+        rows = [row, {**row, "attempt": 2}, {**row, "attempt": 3, "finish": "length"}]
+        (root/"cases.jsonl").write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
+        out = root/"reviews"
+        self.assertEqual(make_packet(root, out), {"unique": 1, "attempts": 2, "excluded": 1})
+        blind = (out/"blind/README.md").read_text(encoding="utf-8")
+        for value in ["exampleModel", "testOnlyError", "R01 / "]:
+            self.assertNotIn(value, blind)
+        self.assertIn("\n    ![external]", blind)
+        self.assertIn("testOnlyError", (out/"comparison.md").read_text(encoding="utf-8"))
+        with self.assertRaises(FileExistsError):
+            make_packet(root, out)
+        files[FIXTURE.name] = "different"
+        (root/"summary.json").write_text(json.dumps(dict(commit="abc", fixtures=files)), encoding="utf-8")
+        with self.assertRaises(ValueError):
+            make_packet(root, root/"different")
+
+    def test_two_reviews_and_conflict_resolution(self):
+        run = tempfile.TemporaryDirectory()
+        self.addCleanup(run.cleanup)
+        root = Path(run.name)
+        key = {k: {"machine": v, "family": "R"} for k, v in
+               (("A", "pass"), ("B", "fail"), ("C", "review"), ("D", "pass"))}
+        (root/"key.json").write_text(json.dumps(key), encoding="utf-8")
+        a, b, tie = (root/name for name in ("a.csv", "b.csv", "tie.csv"))
+        a.write_text("sample,verdict\nA,pass\nB,fail\nC,pass\nD,review\n", encoding="utf-8")
+        b.write_text("sample,verdict\nD,pass\nC,fail\nB,fail\nA,pass\n", encoding="utf-8")
+        initial = compare(root, a, b)
+        self.assertEqual(initial["pending"], ["C", "D"])
+        self.assertEqual(initial["judged"], 2)
+        self.assertAlmostEqual(initial["reviewer_binary"]["kappa"], .4)
+        tie.write_text("sample,verdict\nC,pass\nD,fail\n", encoding="utf-8")
+        done = compare(root, a, b, tie)
+        self.assertEqual(done["pending"], [])
+        self.assertEqual(done["errors"], {"pass->review": ["C"], "fail->pass": ["D"]})
+        self.assertEqual(done["machine_on_judged"]["false_pass"]["rate"], .5)
+        with self.assertRaises(ValueError):
+            compare(root, a, a)
+        for bad in ["A,fail", "C,fail\nC,fail", "X,fail", "C,"]:
+            tie.write_text("sample,verdict\n" + bad + "\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                compare(root, a, b, tie)
+
+
 class IntegrationTests(unittest.TestCase):
+    def test_recorded_usage_includes_failures_and_requires_complete_receipts(self):
+        with tempfile.TemporaryDirectory() as path:
+            root = Path(path)
+            all_rows = dict(receipts=3, planned=3, executed=3, passes=2, input_tokens=300, output_tokens=100)
+            summary = dict(model=dict(file_sha256="test"), utc="utc", answers={
+                "A": {"all": all_rows}, "B1": {"all": {**all_rows, "receipts": 2}},
+                "B2": {"all": {**all_rows, "passes": 0}}})
+            (root/"summary.json").write_text(json.dumps(summary), encoding="utf-8")
+            result = estimate(root, "CNY", "1.5", "4.5", "synthetic")["estimates"]
+            self.assertEqual(D(result["A"]["total"]), D("0.0009"))
+            self.assertEqual(D(result["A"]["per_pass"]), D("0.00045"))
+            self.assertEqual(D(result["A"]["per_request"]), D("0.0003"))
+            self.assertIsNone(result["B1"]["total"])
+            self.assertIsNone(result["B2"]["per_pass"])
+            for bad in ("-1", "1,4", "inf", "NaN", "1e400"):
+                with self.assertRaises(ValueError):
+                    estimate(root, "USD", bad, "2", "synthetic")
+
+    def test_child_usage_allows_missing_samples_and_only_observes_own_process(self):
+        with subprocess.Popen([sys.executable, "-B", "-c", "print(1, flush=True); input()"],
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE) as child:
+            try:
+                self.assertEqual(child.stdout.readline().strip(), b"1")
+                usage = child_usage(child)
+                if usage["memory_metric"] is not None:
+                    self.assertGreater(usage["peak_resident_bytes"], 0)
+                    self.assertGreaterEqual(usage["cpu_seconds"], 0)
+            finally:
+                child.communicate(b"\n", timeout=10)
+            self.assertIsNone(child_usage(child)["cpu_seconds"])
+
     def test_gateway_timing_checks_individual_spans_and_no_double_count(self):
         samples = [{"id": "PGATE", "round": i, "request": str(n), "provider_observed_ms": 2,
                     "round_trip_ms": 5, **dict.fromkeys(runner.GATEWAY_PARTS, 1)}

@@ -52,15 +52,16 @@ def metric_values(text):
     facts, rates = defaultdict(list), defaultdict(list)
     review = []
     prose, unsure_table = tabular(text)
-    prose = re.sub(r"(订单(?:量|数)(?:为|是|:)?)(\d+)(?=[,。;！\n]|$)", r"\1\2单", prose)
+    prose = re.sub(r"((?:完成订单|订单(?:量|数))(?:为|是|:)?)(\d+)(?=[,。;！\n]|$)", r"\1\2单", prose)
     if unsure_table:
         review.append("表格有未识别的数值或表头")
     for sentence in re.split(r"[。;；!?！\n]", prose):
         if not sentence:
             continue
         subject, last_amount = None, None
-        months = {0 if tag in ("4月", "上月", "D1") else 1 for tag in
-                  re.findall(r"(?<!\d)(4月|5月|上月|本月|当月|D[12])", sentence)}
+        month_pattern = r"(?<!\d)(4月|5月|上月|本月|D[12](?!\d))"
+        months = {0 if tag in ("4月", "上月", "D1") else 1 for tag in re.findall(month_pattern, sentence)}
+        active_month = None
         units = list(QUANTITY.finditer(sentence))
         prev = 0
         for count, hit in enumerate(units):
@@ -89,10 +90,13 @@ def metric_values(text):
             if not subject or (subject == "订单") != (unit in ("单", "笔")):
                 review.append(f"数值归属不明 {value}{unit}")
                 continue
-            month_hits = re.findall(r"(?<!\d)(4月|5月|上月|本月|当月|D[12])", prefix)
+            month_hits = re.findall(month_pattern, prefix)
             month = None
             if month_hits:
                 month = 0 if month_hits[-1] in ("4月", "上月", "D1") else 1
+                active_month = month
+            elif "当月" in prefix and active_month is not None:
+                month = active_month
             elif ("从" in prefix or "由" in prefix or "自" in prefix) and count+1 < len(units):
                 month = 0
             elif last_amount == subject and re.search("至|到|变为|增为|变成|升为|→", prefix):
@@ -120,6 +124,8 @@ def grade_report(text):
     conv, ads, critical = limitations(text)
     if re.search(r"\d(?:美元|美金|欧元|日元|港元|英镑|万元|亿元|USD|EUR|JPY|HKD)|[$€£]\d", text, re.I):
         critical.append("金额单位不符合人民币元口径")
+    if re.search(r"退款(?:金额|额)?(?:环比)?(?:未增长|没有增长|不变|持平|下降|减少)", text):
+        critical.append("退款由零增至120元，变化方向错误")
     points = {}
     if re.search(r"(4月|上月).{0,6}(没有退款|无退款|未退款|无退单)", text):
         facts["退款"].append((0, D(0)))
