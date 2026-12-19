@@ -1,9 +1,9 @@
 name: iOS client
 on:
   push:
-    paths: ['apps/ios/**', 'scripts/check-ios.sh', 'scripts/check-ios-loopback.py', '.github/workflows/ios.yml']
+    paths: ['apps/ios/**', 'backend/**', 'scripts/check-ios*', 'scripts/local_model_fixture.py', '.github/workflows/ios.yml']
   pull_request:
-    paths: ['apps/ios/**', 'backend/**', 'scripts/check-ios.sh', 'scripts/check-ios-loopback.py', '.github/workflows/ios.yml']
+    paths: ['apps/ios/**', 'backend/**', 'scripts/check-ios*', 'scripts/local_model_fixture.py', '.github/workflows/ios.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -32,7 +32,7 @@ jobs:
         run: |
           mkdir -p .local
           go -C backend build -trimpath -o ../.local/assistant ./cmd/assistant
-          python3 scripts/check-ios-loopback.py --report apps/ios/build/loopback.json
+          python3 scripts/check-ios-loopback.py --local-features --report apps/ios/build/loopback.json
       - name: Save test results
         if: always()
         uses: actions/upload-artifact@v4

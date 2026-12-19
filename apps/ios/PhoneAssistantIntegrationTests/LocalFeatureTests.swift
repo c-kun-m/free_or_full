@@ -1,0 +1,84 @@
+import UIKit
+import XCTest
+@testable import PhoneAssistant
+
+// Installed in the temporary integration bundle only with --local-features.
+@MainActor
+final class LocalFeatureTests: XCTestCase {
+    private struct Fixture: Decodable {
+        let address, fingerprint, code: String
+    }
+    private struct Note: Encodable { let text: String }
+
+    private func waitUntil(_ condition: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(10)
+        while !condition() {
+            guard ContinuousClock.now < deadline else { throw ClientError.message("本地联调等待超时") }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
+    func testLocalPhotoStopAndHybridMemory() async throws {
+        let file = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "LocalFeatures", withExtension: "json"))
+        let fixture = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: file))
+        guard fixture.address.hasPrefix("https://127.0.0.1:"),
+              let port = UInt16(fixture.address.dropFirst("https://127.0.0.1:".count)), port > 0
+        else { return XCTFail("Expected local fixture") }
+        let cache = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let model = AssistantModel(cacheURL: cache, saveCredentials: { _ in })
+        defer { model.pause(); try? FileManager.default.removeItem(at: cache) }
+        guard await model.pair(address: fixture.address, fingerprint: fixture.fingerprint, code: fixture.code)
+        else { return XCTFail(model.error ?? "Pairing failed") }
+        try await waitUntil { model.isConnected }
+        let name = "ollama/pa-eye:1"
+        XCTAssertNil(model.visionTarget)
+        model.chooseChatModel(name)
+        XCTAssertEqual(model.visionTarget, name)
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 480, height: 320))
+        let photo = renderer.pngData { context in
+            UIColor.blue.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 480, height: 320))
+            UIColor.yellow.setFill()
+            context.fill(CGRect(x: 10, y: 30, width: 200, height: 180))
+        }
+        let jpeg = try await PicturePipeline.shared.prepareQuestion(ChosenPhoto(data: photo))
+        let generation = model.connectionGeneration
+        await model.sendPhoto(jpeg, question: "合成图片描述", modelID: name, generation: generation)
+        try await waitUntil { model.visibleChats.last?.status == "succeeded" }
+        let first = try XCTUnwrap(model.visibleChats.last)
+        XCTAssertEqual(first.has_image, true)
+        XCTAssertEqual(first.output, "测试图，已收到。")
+        await model.sendPhoto(jpeg, question: "合成图片打断", modelID: name, generation: generation, narrate: true)
+        try await waitUntil { model.narration?.text == "测试图" }
+        let second = try XCTUnwrap(model.visibleChats.last)
+        XCTAssertNotEqual(second.conversation_id, first.conversation_id)
+        await model.interruptReply()
+        XCTAssertNil(model.narration)
+        try await waitUntil { model.visibleChats.last?.status == "cancelled" }
+        let api = try XCTUnwrap(model.api)
+        for item in ["最早去南门", "备用去西门", "有红茶", "可以散步", "可以停车", "午后休息"] {
+            _ = try await api.post("v2/memories", body: Note(text: "茶园 " + item), as: MemoryEntry.self)
+        }
+        let ranker = try XCTUnwrap(model.hybridTarget)
+        XCTAssertEqual(ranker, "ollama/pa-rank:1")
+        model.selectConversation(nil)
+        model.nextContext = .hybrid(ranker)
+        model.draft = "茶园"
+        await model.send()
+        try await waitUntil { model.visibleChats.last?.status == "succeeded" }
+        let answer = try XCTUnwrap(model.visibleChats.last)
+        XCTAssertEqual(answer.output, "南门或西门")
+        XCTAssertEqual(answer.recall_route, "reranked")
+        XCTAssertEqual(model.nextContext, .regular)
+        await model.reconnect()
+        try await waitUntil { model.isConnected }
+        try await model.refresh()
+        XCTAssertEqual(model.chats.filter { $0.has_image == true }.count, 2)
+        XCTAssertEqual(model.chats.first { $0.id == second.id }?.status, "cancelled")
+        XCTAssertEqual(model.chats.first { $0.id == second.id }?.output, "测试图")
+        let saved = String(decoding: try Data(contentsOf: cache), as: UTF8.self)
+        XCTAssertFalse(saved.contains("jpeg"))
+        XCTAssertFalse(saved.contains(jpeg.base64EncodedString()))
+        XCTAssertLessThan(saved.utf8.count, 24 * 1024)
+    }
+}

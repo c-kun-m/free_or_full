@@ -42,6 +42,16 @@ struct ChatCommand: Codable, Sendable {
     var model_id: String? = nil
     var use_memory: Bool? = nil
     var temporary: Bool? = nil
+    // Only a local pending marker. Never retry this as a text message.
+    var image_only: Bool? = nil
+    var embedding_model: String? = nil
+}
+struct ImageChatUpload: Encodable, Sendable {
+    let request_id: String
+    let model_id: String
+    let prompt: String
+    let jpeg: Data
+    static let maxBytes = 768 * 1024
 }
 struct EventMessage: Decodable, Sendable {
     let event_seq: Int
@@ -73,6 +83,8 @@ struct ChatTurnRecord: Codable, Identifiable, Sendable {
     let created_at: String
     let version: Int
     var model_id: String? = nil
+    var has_image: Bool? = nil
+    var recall_route: String? = nil
     var isRunning: Bool { status == "running" }
     var statusLabel: String {
         switch status {
@@ -94,6 +106,8 @@ struct ServiceInfo: Decodable, Sendable {
         let configured: Bool
         let demo: Bool?
         let chat_models: [String]?
+        let vision_models: [String]?
+        let embedding_model: String?
         let memory: Bool?
         let stop_by_request: Bool?
         let expense_sync: Bool?

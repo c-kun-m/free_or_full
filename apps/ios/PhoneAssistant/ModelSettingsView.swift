@@ -116,8 +116,9 @@ private struct ConnectedSettings: View {
                         if demo || name.hasPrefix("ollama/") { model.chooseChatModel(name) }
                         else { proposedModel = name }
                     } label: {
-                        if name == model.chatModel { Label(name, systemImage: "checkmark") }
-                        else { Text(name) }
+                        let title = model.visionModels.contains(name) ? name + " · 可看图" : name
+                        if name == model.chatModel { Label(title, systemImage: "checkmark") }
+                        else { Text(title) }
                     }
                 }
                 if !demo && model.chatModel != nil {

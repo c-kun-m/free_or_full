@@ -14,7 +14,19 @@ final class AssistantModel: ObservableObject {
     @Published private(set) var didRestore = false
     @Published var agentConfigured = false
     @Published private(set) var chatModels: [String]?
-    enum ContextChoice { case regular, recall, temporary }
+    @Published private(set) var visionModels: [String] = []
+    var visionTarget: String? {
+        guard isConnected, isPaired, agentConfigured, !isPairing, supportsRequestStop,
+              let chatModel, visionModels.contains(chatModel) else { return nil }
+        return chatModel
+    }
+    @Published private(set) var embeddingModel: String?
+    var hybridTarget: String? {
+        guard hasMemory, isConnected, isPaired, agentConfigured, !isPairing,
+              chatModel?.hasPrefix("ollama/") == true, embeddingModel?.hasPrefix("ollama/") == true else { return nil }
+        return embeddingModel
+    }
+    enum ContextChoice: Equatable { case regular, recall, hybrid(String), temporary }
     @Published var nextContext: ContextChoice = .regular
     @Published private(set) var hasMemory = false
     @Published private(set) var offlineMemory: [MemoryEntry]?
@@ -184,6 +196,8 @@ final class AssistantModel: ObservableObject {
         bookBinding = nil
         stopInFlight = nil
         chatModels = nil
+        visionModels = []
+        embeddingModel = nil
         chatModel = nil
         agentConfigured = false
         isDemo = false
@@ -249,6 +263,8 @@ final class AssistantModel: ObservableObject {
         bookBinding = nil
         stopInFlight = nil
         chatModels = nil
+        visionModels = []
+        embeddingModel = nil
         hasMemory = false
         isDemo = false
         api = nextAPI
@@ -266,6 +282,10 @@ final class AssistantModel: ObservableObject {
         pendingStop = pending != nil && cached?.pendingStop == true
         pendingError = cached?.pendingError
         pendingUncertain = cached?.pendingUncertain ?? (cached?.pending != nil && cached?.pendingError == nil)
+        if pending?.image_only == true, pendingError == nil {
+            pendingStop = true
+            pendingUncertain = true
+        }
         draft = cached?.draft ?? unpairedDraft
         isPaired = true
         connectionIssue = nil
@@ -294,12 +314,20 @@ final class AssistantModel: ObservableObject {
         try await refresh()
         guard expected == epoch else { return }
         chatModels = info.assistant.chat_models
+        visionModels = (info.assistant.vision_models ?? []).filter {
+            $0.hasPrefix("ollama/") && chatModels?.contains($0) == true
+        }
         isDemo = info.assistant.demo == true
         supportsRequestStop = info.assistant.stop_by_request == true
         supportsBook = info.assistant.expense_sync == true
         supportsRevocation = info.assistant.device_revoke == true
         deviceID = info.assistant.device_id
         hasMemory = info.assistant.memory == true
+        embeddingModel = info.assistant.embedding_model
+        if case .hybrid(let chosen) = nextContext, chosen != embeddingModel {
+            nextContext = .regular
+            error = "电脑上的检索模型已变更，请重新选择本次是否使用记忆。"
+        }
         if hasMemory { syncMemory(api) }
         else {
             nextContext = .regular
@@ -405,12 +433,21 @@ final class AssistantModel: ObservableObject {
     }
     func send(narrate: Bool = false) async {
         guard canSend else { return }
+        var ranker: String?
+        if case .hybrid(let chosen) = nextContext {
+            guard chosen == hybridTarget else {
+                error = "本地检索配置已变更，请重新选择。"
+                nextContext = .regular
+                return
+            }
+            ranker = chosen
+        }
         let original = draft
         silence()
         pendingStop = false
         pending = ChatCommand(request_id: UUID().uuidString, prompt: original, conversation_id: conversation, model_id: chatModel,
-            use_memory: hasMemory && nextContext == .recall ? true : nil,
-            temporary: hasMemory && nextContext == .temporary ? true : nil)
+            use_memory: hasMemory && (nextContext == .recall || ranker != nil) ? true : nil,
+            temporary: hasMemory && nextContext == .temporary ? true : nil, embedding_model: ranker)
         pendingError = nil
         pendingUncertain = false
         draft = ""
@@ -423,18 +460,59 @@ final class AssistantModel: ObservableObject {
         nextContext = .regular
         await retryPending()
     }
+    func sendPhoto(_ jpeg: Data, question: String, modelID: String, generation: Int, narrate: Bool = false) async {
+        guard generation == connectionGeneration, visionTarget == modelID, !sending, pending == nil,
+              !jpeg.isEmpty, jpeg.count <= ImageChatUpload.maxBytes, question.unicodeScalars.count <= 2000,
+              !question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            error = "图片未发送。请检查连接、模型、问题长度和图片大小，再重新确认。"
+            return
+        }
+        let original = draft
+        silence()
+        pending = ChatCommand(request_id: UUID().uuidString, prompt: question, conversation_id: nil,
+                              model_id: modelID, temporary: true, image_only: true)
+        pendingStop = false
+        pendingError = nil
+        pendingUncertain = true
+        draft = ""
+        // The snapshot contains only the question and request ID. If the app
+        // exits before receiving a reply it may reconcile/stop, never re-upload.
+        do { try persist() }
+        catch {
+            clearPending()
+            draft = original
+            self.error = "无法保存图片问题的发送状态，尚未提交。"
+            return
+        }
+        if narrate { narrationRequest = pending?.request_id }
+        nextContext = .regular
+        await transmit(jpeg: jpeg)
+    }
     func retryPending() async {
+        guard pending?.image_only != true else { return }
+        await transmit(jpeg: nil)
+    }
+    private func transmit(jpeg: Data?) async {
         guard !sending, !isPairing, !pendingStop, pendingError == nil, let api, let command = pending else { return }
+        guard (command.image_only == true) == (jpeg != nil) else { return }
         let expected = connectionGeneration
         let selected = selectionGeneration
-        let wasUncertain = pendingUncertain
+        let wasUncertain = jpeg == nil && pendingUncertain
         sendingRequest = command.request_id
         defer { if sendingRequest == command.request_id { sendingRequest = nil } }
         // Persist the in-flight ambiguity before transmission, including across process termination.
-        do { pendingUncertain = true; try persist() }
+        do { pendingUncertain = true; if jpeg == nil { try persist() } }
         catch { pendingUncertain = wasUncertain; self.error = "无法保存发送状态，尚未重试：" + error.localizedDescription; return }
         do {
-            let turn = try await api.post("v1/chats", body: command, as: ChatTurnRecord.self)
+            let turn: ChatTurnRecord
+            if let jpeg {
+                guard let modelID = command.model_id else { throw ClientError.message("未找到看图模型。") }
+                let upload = ImageChatUpload(request_id: command.request_id, model_id: modelID, prompt: command.prompt, jpeg: jpeg)
+                turn = try await api.post("v2/image-chats", body: upload, as: ChatTurnRecord.self)
+                guard turn.has_image == true, turn.model_id == modelID else { throw ClientError.message("电脑未确认图片问题。") }
+            } else {
+                turn = try await api.post("v1/chats", body: command, as: ChatTurnRecord.self)
+            }
             guard expected == connectionGeneration, pending?.request_id == command.request_id else { return }
             guard turn.request_id == command.request_id else { throw ClientError.message("电脑回执与当前消息不符。") }
             let shouldStop = pendingStop
@@ -458,6 +536,12 @@ final class AssistantModel: ObservableObject {
                 pendingError = error.localizedDescription
                 pendingUncertain = false
                 try? persist()
+            } else if jpeg != nil {
+                await stopPending()
+                if expected == connectionGeneration && pending == nil {
+                    self.error = "图片请求的回执丢失，已核对停止状态。请查看聊天记录，不会自动重发图片。"
+                }
+                return
             }
             self.error = error.localizedDescription
         }

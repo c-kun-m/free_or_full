@@ -10,6 +10,14 @@ private actor TestTransport: CompanionTransport {
     func liveModels() {
         info = #"{"assistant":{"configured":true,"demo":false,"memory":true,"chat_models":["openai/test","ollama/local"]}}"#
     }
+    private var images: [ImageChatUpload] = []
+    func imageModels() {
+        info = #"{"assistant":{"configured":true,"demo":false,"stop_by_request":true,"memory":true,"chat_models":["openai/test","ollama/local"],"vision_models":["openai/test","ollama/local","ollama/missing"]}}"#
+    }
+    func uploads() -> [ImageChatUpload] { images }
+    func rankingModels() {
+        info = #"{"assistant":{"configured":true,"demo":false,"memory":true,"chat_models":["openai/test","ollama/local"],"embedding_model":"ollama/ranker"}}"#
+    }
     private var stopIDs: [String] = []
     private var simulateStopFailure = false
     func enableEarlyStop(fail: Bool = false) {
@@ -54,6 +62,16 @@ private actor TestTransport: CompanionTransport {
             let data = try JSONSerialization.data(withJSONObject: ["accepted": true, "request_id": id])
             return try JSONDecoder().decode(T.self, from: data)
         }
+        if path == "v2/image-chats", let upload = body as? ImageChatUpload {
+            images.append(upload)
+            if hold { hold = false; await withCheckedContinuation { held = $0 } }
+            if let error = nextError { nextError = nil; throw error }
+            let result = ChatTurnRecord(id: "image-turn", request_id: upload.request_id,
+                conversation_id: "photo", prompt: upload.prompt, output: "回答", status: "succeeded",
+                error: nil, task_ids: [], created_at: "2026-12-20T00:00:00Z", version: 2,
+                model_id: upload.model_id, has_image: true)
+            return try JSONDecoder().decode(T.self, from: JSONEncoder().encode(result))
+        }
         let command = try JSONDecoder().decode(ChatCommand.self, from: JSONEncoder().encode(body))
         requests.append(command)
         if hold { hold = false; await withCheckedContinuation { held = $0 } }
@@ -80,6 +98,82 @@ final class AssistantModelTests: XCTestCase {
         try await model.synchronize()
         return (model, file)
     }
+    func testImageRequiresExplicitLocalModelAndNeverPersistsPayload() async throws {
+        let transport = TestTransport()
+        await transport.imageModels()
+        let (model, file) = try await makeModel(transport)
+        XCTAssertEqual(model.visionModels, ["ollama/local"])
+        model.chooseChatModel("openai/test")
+        XCTAssertNil(model.visionTarget)
+        let generation = model.connectionGeneration
+        let bytes = Data("synthetic-image-content".utf8)
+        await model.sendPhoto(bytes, question: "图片内容", modelID: "openai/test", generation: generation)
+        model.chooseChatModel("ollama/local")
+        let target = try XCTUnwrap(model.visionTarget)
+        await model.sendPhoto(bytes, question: "旧连接", modelID: target, generation: generation - 1)
+        await model.sendPhoto(Data(repeating: 1, count: ImageChatUpload.maxBytes + 1), question: "太大", modelID: target, generation: generation)
+        model.draft = "看图"
+        model.selectConversation("earlier")
+        model.nextContext = .recall
+        await model.sendPhoto(bytes, question: "描述", modelID: target, generation: generation, narrate: true)
+        let uploads = await transport.uploads()
+        XCTAssertEqual(uploads.map(\.prompt), ["描述"])
+        XCTAssertEqual(uploads.first?.jpeg, bytes)
+        XCTAssertEqual(model.conversation, "photo")
+        XCTAssertEqual(model.narration?.text, "回答")
+        XCTAssertTrue(model.draft.isEmpty)
+        XCTAssertNil(model.pending)
+        XCTAssertEqual(LocalSnapshot.load(from: file)?.chats.first?.has_image, true)
+        let snapshot = String(decoding: try Data(contentsOf: file), as: UTF8.self)
+        XCTAssertFalse(snapshot.contains(bytes.base64EncodedString()))
+        XCTAssertFalse(snapshot.contains("jpeg"))
+    }
+
+    func testImageTimeoutStopsOnceInsteadOfRetryingTextOrImage() async throws {
+        let transport = TestTransport()
+        await transport.imageModels()
+        let (model, _) = try await makeModel(transport)
+        model.chooseChatModel("ollama/local")
+        let name = try XCTUnwrap(model.visionTarget)
+        await transport.setError(.message("timeout"))
+        await model.sendPhoto(Data([1]), question: "这是什么", modelID: name, generation: model.connectionGeneration)
+        await model.retryPending()
+        let uploads = await transport.uploads(), stops = await transport.stops(), text = await transport.requestIDs()
+        XCTAssertEqual(uploads.count, 1)
+        XCTAssertEqual(stops, uploads.map(\.request_id))
+        XCTAssertEqual(text, [])
+        XCTAssertNil(model.pending)
+        await transport.setError(.http(403, "未启用看图"))
+        await model.sendPhoto(Data([1]), question: "恢复问题", modelID: name, generation: model.connectionGeneration)
+        XCTAssertNotNil(model.pendingError)
+        model.editRejectedMessage()
+        XCTAssertEqual(model.draft, "恢复问题")
+    }
+
+    func testImagePendingRestartCanOnlyStop() async throws {
+        let transport = TestTransport()
+        await transport.imageModels()
+        let (model, file) = try await makeModel(transport)
+        model.chooseChatModel("ollama/local")
+        let name = try XCTUnwrap(model.visionTarget)
+        await transport.holdNext()
+        let bytes = Data("private-attachment".utf8)
+        let sent = Task { await model.sendPhoto(bytes, question: "问题", modelID: name, generation: model.connectionGeneration) }
+        for _ in 0..<100 where await transport.uploads().isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        let pending = try XCTUnwrap(LocalSnapshot.load(from: file)?.pending)
+        XCTAssertEqual(pending.image_only, true)
+        XCTAssertFalse(String(decoding: try Data(contentsOf: file), as: UTF8.self).contains(bytes.base64EncodedString()))
+        model.pause()
+        let (restored, _) = try await makeModel(transport, cache: file)
+        await restored.retryPending()
+        await transport.release()
+        await sent.value
+        let uploads = await transport.uploads(), stops = await transport.stops(), text = await transport.requestIDs()
+        XCTAssertEqual(stops, [pending.request_id])
+        XCTAssertEqual(uploads.count, 1)
+        XCTAssertEqual(text, [])
+        XCTAssertNil(restored.pending)
+    }
     func testEventsSkipOnlyVersionsAlreadyInCache() throws {
         let event = try JSONDecoder().decode(EventPayload.self, from: Data(#"{"chat_id":"a","version":2}"#.utf8))
         XCTAssertTrue(event.needsRefresh(cachedVersion: nil))
@@ -88,6 +182,32 @@ final class AssistantModelTests: XCTestCase {
         XCTAssertFalse(event.needsRefresh(cachedVersion: 3))
         let legacy = try JSONDecoder().decode(EventPayload.self, from: Data(#"{"task_id":"a"}"#.utf8))
         XCTAssertTrue(legacy.needsRefresh(cachedVersion: 3))
+    }
+    func testHybridConsentBindsOneQuestionToLocalModels() async throws {
+        let transport = TestTransport()
+        await transport.rankingModels()
+        let (model, _) = try await makeModel(transport)
+        model.chooseChatModel("openai/test")
+        XCTAssertNil(model.hybridTarget)
+        model.nextContext = .hybrid("ollama/ranker")
+        model.draft = "不传给云端"
+        await model.send()
+        model.chooseChatModel("ollama/local")
+        let target = try XCTUnwrap(model.hybridTarget)
+        model.nextContext = .hybrid("ollama/old")
+        await model.send()
+        XCTAssertEqual(model.draft, "不传给云端")
+        model.nextContext = .hybrid(target)
+        await model.send()
+        XCTAssertEqual(model.nextContext, .regular)
+        model.draft = "普通问题"
+        await model.send()
+        let requests = await transport.requests
+        XCTAssertEqual(requests.count, 2)
+        XCTAssertEqual(requests.first?.use_memory, true)
+        XCTAssertEqual(requests.first?.embedding_model, "ollama/ranker")
+        XCTAssertNil(requests.last?.use_memory)
+        XCTAssertNil(requests.last?.embedding_model)
     }
 
     func testLocalOnlyMemoryFlagSurvivesOfflineSnapshot() async throws {

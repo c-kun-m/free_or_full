@@ -1,0 +1,118 @@
+"""Opt-in, isolated simulator fixture. It never connects to a running model."""
+import base64
+import contextlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import itertools
+import json
+import socket
+import threading
+import time
+
+
+class ExclusiveLoopback(ThreadingHTTPServer):
+    allow_reuse_address = False
+    allow_reuse_port = False
+
+    def server_bind(self):
+        if hasattr(socket, 'SO_EXCLUSIVEADDRUSE'):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+    def handle_error(self, request, client_address):
+        # A disconnected stream must not print its body, headers, or credentials.
+        pass
+
+
+@contextlib.contextmanager
+def local_bridge(respond):
+    """Bind before launching the test host. A port conflict is a hard failure."""
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            try:
+                self.connection.settimeout(15)
+                n = int(self.headers.get('Content-Length', '0'))
+                if self.headers.get('Authorization') or self.headers.get('x-goog-api-key') or not 0 < n <= 1200000:
+                    raise ValueError('unexpected header')
+                request = json.loads(self.rfile.read(n))
+                if not isinstance(request, dict):
+                    raise ValueError('expected object')
+                chunks = iter(respond(self.path, request))
+                first = next(chunks)
+            except Exception:
+                self.send_error(400)
+                return
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/x-ndjson' if self.path == '/api/chat' else 'application/json')
+            self.end_headers()
+            for obj in itertools.chain((first,), chunks):
+                self.wfile.write(json.dumps(obj, ensure_ascii=False).encode('utf-8') + b'\n')
+                self.wfile.flush()
+
+    try:
+        server = ExclusiveLoopback(('127.0.0.1', 11434), Handler)
+    except OSError:
+        raise RuntimeError('Local model fixture needs an unused loopback port 11434. No existing daemon was contacted.') from None
+    with server:
+        thread = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': 0.05}, daemon=True)
+        thread.start()
+        try:
+            yield
+        finally:
+            server.shutdown()
+            thread.join(timeout=2)
+
+
+class SimulatorModels:
+    def __init__(self):
+        self.images = self.rankings = self.answers = 0
+
+    def respond(self, path, body):
+        model = body.get('model')
+        if model not in ('pa-eye:1', 'pa-rank:1'):
+            raise ValueError('unknown model')
+        if path == '/api/show' and set(body) == {'model'}:
+            yield {'model_info': {'general.architecture': 'test'},
+                   'capabilities': ['embedding'] if model == 'pa-rank:1' else ['completion', 'vision']}
+            return
+        if path == '/api/embed' and model == 'pa-rank:1':
+            inputs = body.get('input')
+            if (not isinstance(inputs, list) or len(inputs) != 7 or not inputs[0].endswith('Query: 茶园')
+                    or body.get('truncate') is not False or any(not s.startswith('茶园 ') for s in inputs[1:])):
+                raise ValueError('unscoped ranking')
+            self.rankings += 1
+            yield {'model': model, 'embeddings': [[1, 0]] + [
+                [1, 0] if '最早' in s else [0.8, 0.6] if '备用' in s else [0, 1] for s in inputs[1:]]}
+            return
+        if path != '/api/chat' or model != 'pa-eye:1' or body.get('stream') is not True:
+            raise ValueError('unexpected route')
+        messages = body['messages']
+        if len(messages) == 2 and (messages[0].get('role') != 'system' or 'images' in messages[0]):
+            raise ValueError('unexpected system prompt')
+        message = messages[-1]
+        prompt = message['content']
+        if message.get('role') != 'user':
+            raise ValueError('unexpected role')
+        if 'images' in message:
+            data, = message['images']
+            image = base64.b64decode(data, validate=True)
+            if (not image.startswith(b'\xff\xd8') or not image.endswith(b'\xff\xd9') or len(image) > 768*1024
+                    or prompt not in ('合成图片描述', '合成图片打断')):
+                raise ValueError('unexpected photo input')
+            self.images += 1
+            yield {'message': {'role': 'assistant', 'content': '测试图'}, 'done': False}
+            time.sleep(1.5 if prompt.endswith('打断') else 0.08)
+            text = '，已收到。'
+        else:
+            if '\n茶园\n' not in prompt or '最早去南门' not in prompt or '备用去西门' not in prompt or '午后' in prompt:
+                raise ValueError('wrong context')
+            self.answers += 1
+            text = '南门或西门'
+        yield {'message': {'role': 'assistant', 'content': text}, 'done': True}
+
+    def verified_counts(self):
+        if (self.images, self.rankings, self.answers) != (2, 1, 1):
+            raise ValueError('unexpected simulator model request counts')
+        return {'imageUploads': self.images, 'embeddingBatches': self.rankings, 'memoryAnswers': self.answers}

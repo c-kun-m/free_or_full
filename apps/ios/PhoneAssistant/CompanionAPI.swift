@@ -129,7 +129,9 @@ actor CompanionAPI: CompanionTransport {
         var request = request(path)
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONEncoder().encode(body)
+        let encoder = JSONEncoder()
+        if body is ImageChatUpload { encoder.outputFormatting = .withoutEscapingSlashes }
+        request.httpBody = try encoder.encode(body)
         return try await decode(request, as: T.self)
     }
     func events(after: Int) -> URLSessionWebSocketTask {

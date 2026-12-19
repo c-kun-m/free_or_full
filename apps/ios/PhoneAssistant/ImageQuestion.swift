@@ -1,0 +1,147 @@
+import SwiftUI
+import PhotosUI
+import ImageIO
+import UniformTypeIdentifiers
+
+extension PicturePipeline {
+    func prepareQuestion(_ photo: ChosenPhoto) throws -> Data {
+        let thumbnail = try image(from: photo)
+        try Task.checkCancellation()
+        // Flatten transparencies on white and remove the original color profile,
+        // location and camera metadata by writing a new sRGB raster.
+        let width = thumbnail.width, height = thumbnail.height
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let canvas = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                     bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+        else { throw PhotoProblem.unsupported }
+        let bounds = CGRect(x: 0, y: 0, width: width, height: height)
+        canvas.setFillColor(gray: 1, alpha: 1)
+        canvas.fill(bounds)
+        canvas.draw(thumbnail, in: bounds)
+        guard let raster = canvas.makeImage() else { throw PhotoProblem.unsupported }
+        for quality in [0.88, 0.73, 0.55, 0.37] {
+            try Task.checkCancellation()
+            let bytes = NSMutableData()
+            guard let encoder = CGImageDestinationCreateWithData(bytes, UTType.jpeg.identifier as CFString, 1, nil)
+            else { throw PhotoProblem.unsupported }
+            CGImageDestinationAddImage(encoder, raster, [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary)
+            guard CGImageDestinationFinalize(encoder) else { throw PhotoProblem.unsupported }
+            if bytes.length <= ImageChatUpload.maxBytes { return bytes as Data }
+        }
+        throw ReceiptProblem.tooLarge
+    }
+}
+
+struct PhotoDestination: Identifiable {
+    let id = UUID()
+    let modelID: String
+    let generation: Int
+    let draft: String
+}
+
+struct ImageQuestion: View {
+    @EnvironmentObject private var model: AssistantModel
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scene
+    let target: PhotoDestination
+    let narrate: Bool
+    @State private var question: String
+    @State private var selection: PhotosPickerItem?
+    @State private var image: Data?
+    @State private var preparing = false
+    @State private var problem: String?
+    @State private var submitted = false
+
+    init(target: PhotoDestination, narrate: Bool) {
+        self.target = target
+        self.narrate = narrate
+        _question = State(initialValue: target.draft)
+    }
+
+    private var sameDestination: Bool {
+        model.connectionGeneration == target.generation && model.visionTarget == target.modelID &&
+        model.pending == nil && !model.sending && model.draft == target.draft
+    }
+    private var canSend: Bool {
+        sameDestination && !submitted && !preparing && image != nil && scene == .active &&
+        !question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && question.unicodeScalars.count <= 2000
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    if let image, let preview = UIImage(data: image) {
+                        Image(uiImage: preview).resizable().scaledToFit().frame(maxHeight: 254)
+                            .frame(maxWidth: .infinity).accessibilityLabel("准备发送的图片")
+                    }
+                    if preparing { ProgressView("正在本机处理图片…") }
+                    PhotosPicker(selection: $selection, matching: .images) {
+                        Label(image == nil ? "从照片中选择一张" : "更换图片", systemImage: "photo")
+                    }.disabled(preparing).accessibilityIdentifier("chooseQuestionImage")
+                    if let problem { Text(problem).foregroundStyle(.red) }
+                } header: { Text("只发送预览里的图片") }
+                Section {
+                    TextField("想了解这张图的什么内容？", text: $question, axis: .vertical)
+                        .lineLimit(2...6).accessibilityIdentifier("imageQuestionText")
+                    if question.unicodeScalars.count > 2000 { Text("问题最多 2000 个字符。").foregroundStyle(.red) }
+                } header: { Text("你的问题") }
+                Section {
+                    Label(target.modelID, systemImage: "desktopcomputer")
+                    Text("发送到配对电脑，新开一段对话。只发这张压缩图和本次问题，不附带历史或记忆。")
+                    Text("聊天记录会保存文字问答，可能含图片中的敏感内容。小管家不保存图片，也不把本次问答用于记忆整理。")
+                    if !sameDestination { Text("连接、模型或草稿有变化，请返回聊天重新选择。").foregroundStyle(.red) }
+                } header: { Text("电脑本地模型") }
+                if image != nil {
+                    Text("模型可能误读图表、金额或遮挡信息。涉及支付时请核对原始凭据。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            .navigationTitle("看图提问")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("发送", action: send)
+                        .disabled(!canSend)
+                        .accessibilityLabel("发送图片和问题")
+                        .accessibilityIdentifier("sendImageQuestion")
+                }
+            }
+        }
+        .onChange(of: scene) { _, value in
+            if value == .background { selection = nil; image = nil; dismiss() }
+        }
+        .onChange(of: selection) { _, _ in image = nil }
+        .task(id: selection) {
+            guard let picked = selection else { return }
+            preparing = true
+            image = nil
+            problem = nil
+            defer { if selection == picked { preparing = false } }
+            do {
+                let photo = try await ChosenPhoto.read(picked)
+                let jpeg = try await PicturePipeline.shared.prepareQuestion(photo)
+                guard !Task.isCancelled, selection == picked else { return }
+                image = jpeg
+            } catch {
+                guard !Task.isCancelled, selection == picked else { return }
+                problem = "没能处理这张照片。请换一张 20 MB 以内的静态图片。"
+                selection = nil
+                preparing = false
+            }
+        }
+    }
+
+    private func send() {
+        guard canSend, let jpeg = image else { return }
+        submitted = true
+        let text = question
+        image = nil
+        dismiss()
+        Task {
+            await model.sendPhoto(jpeg, question: text, modelID: target.modelID,
+                                  generation: target.generation, narrate: narrate)
+        }
+    }
+}

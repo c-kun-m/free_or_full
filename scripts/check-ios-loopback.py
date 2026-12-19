@@ -71,11 +71,14 @@ def summarize_loopback(log):
 
 
 @contextlib.contextmanager
-def companion(binary, temp, *, library=False, name=None):
+def companion(binary, temp, *, library=False, name=None, features=False):
     # No live key is inherited by any test server. The library instance
     # exposes the price sheet but tests select only the built-in extractor.
     name = name or ('library' if library else 'demo')
     flags = ['--demo']
+    if features:
+        flags = ['--ollama-local', 'pa-eye:1', '--ollama-vision', 'pa-eye:1',
+                 '--ollama-embedding', 'pa-rank:1']
     if library:
         docs = temp / 'public'
         docs.mkdir()
@@ -101,7 +104,7 @@ def companion(binary, temp, *, library=False, name=None):
                     raise RuntimeError('Local demo exited before pairing')
                 banner = log.read_text()
                 address = re.search(r'Address: (https://127\.0\.0\.1:\d+)\n', banner)
-                if address and ('LIVE' if library else 'OFFLINE DEMO') in banner:
+                if address and ('LIVE' if library or features else 'OFFLINE DEMO') in banner:
                     yield dict(address=address[1],
                                fingerprint=re.search(r'SHA-256: ([0-9a-f]{64})', banner)[1],
                                code=re.search(r'minutes\): ([0-9a-f]{32})', banner)[1])
@@ -152,9 +155,13 @@ def main():
     parser.add_argument('--binary', type=Path, default=ROOT / '.local' / 'assistant')
     parser.add_argument('--device', help='iPhone simulator UDID')
     parser.add_argument('--report', type=Path, help='Save checked loopback metrics in a new JSON file')
+    parser.add_argument('--local-features', action='store_true',
+                        help='Also verify local vision and ranking with an isolated fixture on unused 127.0.0.1:11434')
     parser.add_argument('--payment-flow', action='store_true', help='Run the isolated payment UI test without Go')
     parser.add_argument('--payment-result', type=Path, help='Save the payment test in a new .xcresult bundle')
     args = parser.parse_args()
+    if args.payment_flow and args.local_features:
+        parser.error('Use --local-features only with the Go integration tests')
     if args.payment_result and (not args.payment_flow or args.payment_result.exists()
                                 or args.payment_result.suffix != '.xcresult'):
         parser.error('Select an unused .xcresult path with --payment-flow')
@@ -185,6 +192,15 @@ def main():
             local = stack.enter_context(companion(binary, temp, library=True))
             payment_host = stack.enter_context(companion(binary, temp, name='payment'))
             delivery_host = stack.enter_context(companion(binary, temp, name='delivery'))
+            targets = ['-only-testing:PhoneAssistantTests/CompanionLoopbackTests']
+            if args.local_features:
+                from local_model_fixture import SimulatorModels, local_bridge
+                models = SimulatorModels()
+                stack.enter_context(local_bridge(models.respond))
+                feature_host = stack.enter_context(companion(binary, temp, name='features', features=True))
+                (tests / 'LocalFeatures.json').write_text(json.dumps(feature_host))
+                shutil.copy2(IOS / 'PhoneAssistantIntegrationTests' / 'LocalFeatureTests.swift', tests)
+                targets.append('-only-testing:PhoneAssistantTests/LocalFeatureTests')
             (tests / 'Loopback.json').write_text(json.dumps(config))
             (tests / 'LocalResearch.json').write_text(json.dumps(local))
             (tests / 'PaymentSync.json').write_text(json.dumps(payment_host))
@@ -195,14 +211,22 @@ def main():
                     'xcodebuild', 'test', '-project', 'PhoneAssistant.xcodeproj',
                     '-scheme', 'PhoneAssistant', '-destination', f'platform=iOS Simulator,id={device}',
                     '-derivedDataPath', str(temp / 'build'), '-parallel-testing-enabled', 'NO',
-                    '-only-testing:PhoneAssistantTests/CompanionLoopbackTests',
+                    *targets,
                     'CODE_SIGNING_ALLOWED=NO'
                 ], cwd=temp, timeout=480, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                     text=True, errors='replace')
                 print(run.stdout, end='')
                 run.check_returncode()
+                if args.local_features:
+                    marker = "Test Case '-[PhoneAssistantTests.LocalFeatureTests testLocalPhotoStopAndHybridMemory]' passed "
+                    if run.stdout.count(marker) != 1:
+                        raise ValueError('Missing local feature checks')
+                    verified = models.verified_counts()
                 if args.report:
                     report = summarize_loopback(run.stdout)
+                    if args.local_features:
+                        report['passed'].append('testLocalPhotoStopAndHybridMemory')
+                        report['syntheticLocalModels'] = verified
                     report['binarySha256'] = hashlib.sha256(binary.read_bytes()).hexdigest()
                     args.report.parent.mkdir(parents=True, exist_ok=True)
                     with args.report.open('x', encoding='utf-8') as out:

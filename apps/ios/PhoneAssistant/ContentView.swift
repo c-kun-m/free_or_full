@@ -14,6 +14,7 @@ struct ContentView: View {
     @State private var tab = 0
     @State private var dictationPrefix = ""
     @State private var showPairing = false
+    @State private var photoTarget: PhotoDestination?
     @State private var delegated: ResearchPrompt?
 
     private var conversations: [ChatTurnRecord] {
@@ -55,6 +56,14 @@ struct ContentView: View {
                     }
                     ForEach(model.visibleChats) { turn in
                         Section {
+                            if turn.has_image == true {
+                                Label("看图提问 · 仅保留文字", systemImage: "photo").font(.caption).foregroundStyle(.secondary)
+                            }
+                            if let route = turn.recall_route {
+                                Text(route == "reranked" ? "已用本地模型重排记忆" :
+                                     route == "fallback" ? "重排不可用，已按关键词检索" : "本次仅需关键词检索")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
                             HStack {
                                 Spacer(minLength: 30)
                                 Text(turn.prompt).padding(12)
@@ -223,6 +232,9 @@ struct ContentView: View {
         }
         .onChange(of: showPairing) { _, presented in if presented { hush() } }
         .sheet(isPresented: $showPairing) { PairingView().environmentObject(model) }
+        .sheet(item: $photoTarget) { target in
+            ImageQuestion(target: target, narrate: readReplies).environmentObject(model)
+        }
         .alert("助手提示", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) {
             Button("知道了") { model.error = nil }
         } message: { Text(model.error ?? "") }
@@ -329,6 +341,9 @@ struct ContentView: View {
                     } else if let reason = model.pendingError {
                         Text("消息未被接受：" + reason).font(.caption).foregroundStyle(.red)
                         Button("恢复到输入框") { model.editRejectedMessage() }.disabled(model.sending)
+                    } else if pending.image_only == true {
+                        Text(model.sending ? "正在发送图片和问题…" : "未收到图片回执。可以打断本次回答，不会自动重发。")
+                            .font(.caption)
                     } else {
                         Text(model.sending ? "正在发送…" : "发送结果尚未确认，重试会使用同一个请求。").font(.caption)
                         Button("重试发送") { Task { await model.retryPending() } }.disabled(model.sending)
@@ -341,6 +356,14 @@ struct ContentView: View {
                 ChatContextMenu()
             }
             HStack(alignment: .bottom) {
+                if let name = model.visionTarget {
+                    Button {
+                        hush()
+                        photoTarget = PhotoDestination(modelID: name, generation: model.connectionGeneration, draft: model.draft)
+                    } label: { Image(systemName: "photo").font(.title2) }
+                    .accessibilityLabel("看图提问").accessibilityIdentifier("askAboutImage")
+                    .disabled(model.pending != nil || model.sending || voice.isRecording || voice.isStarting)
+                }
                 Button {
                     if (voice.isRecording || voice.isStarting) && !voice.monitoring { voice.finishInputManually() }
                     else {

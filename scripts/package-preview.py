@@ -14,7 +14,7 @@ import time
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = '0.6.0'
+VERSION = '0.7.0'
 SERIES = 'v' + ''.join(VERSION.split('.')[:2])
 APP = 'PhoneAssistant.app/'
 SHOTS = ('chat-screen', 'pairing-screen', 'activity-trend', 'local-spending-summary',

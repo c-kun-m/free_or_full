@@ -102,6 +102,7 @@ class PreviewTests(unittest.TestCase):
         for invalid in [bundle(arch=b'Intel'), bundle(platform='iPhoneOS'), bundle('../outside'),
                         bundle('PhoneAssistant.app/Loopback.json'), bundle('PhoneAssistant.app/LocalResearch.json'),
                         bundle('PhoneAssistant.app/PaymentSync.json'), bundle('PhoneAssistant.app/Delivery.json'),
+                        bundle('PhoneAssistant.app/LocalFeatures.json'),
                         bundle('PhoneAssistant.app/Fake.xctest/test'), bundle('Other.app/Info.plist')]:
             with self.assertRaises(ValueError):
                 check(invalid)

@@ -3,11 +3,13 @@ import SwiftUI
 struct ChatContextMenu: View {
     @EnvironmentObject private var model: AssistantModel
     @State private var consent = false
+    @State private var rankingConsent: String?
 
     private var label: String {
         switch model.nextContext {
         case .regular: return "普通消息"
         case .recall: return "本次带上相关记忆"
+        case .hybrid: return "本次用本地模型筛选记忆"
         case .temporary: return "本次只保留聊天记录，不参与整理"
         }
     }
@@ -16,10 +18,25 @@ struct ChatContextMenu: View {
         Menu {
             Button("普通消息") { model.nextContext = .regular }
             Button("本次使用已确认记忆") { consent = true }
+            if let name = model.hybridTarget {
+                Button("本次使用混合检索（实验）") { rankingConsent = name }
+                    .accessibilityIdentifier("chooseHybridMemory")
+            }
             Button("本次跳过上下文和整理，保留聊天记录") { model.nextContext = .temporary }
         } label: {
             Label(label, systemImage: "books.vertical").font(.caption)
                 .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .accessibilityIdentifier("chatContext")
+        .alert("本次使用混合检索？", isPresented: Binding(
+            get: { rankingConsent != nil }, set: { if !$0 { rankingConsent = nil } }
+        ), presenting: rankingConsent) { chosen in
+            Button("允许一次") {
+                if chosen == model.hybridTarget { model.nextContext = .hybrid(chosen) }
+            }
+            Button("取消", role: .cancel) {}
+        } message: { chosen in
+            Text("候选较多时，把当前问题和最多 16 条摘录交给电脑上的 \(chosen) 排序，排除私密和仅本地记忆。对话模型 \(model.chatModel ?? "") 最多收到 4 条已确认的相关摘录，可能包含仅本地记忆。超时会回到关键词检索。")
         }
         .alert("本次使用记忆？", isPresented: $consent) {
             Button("允许一次") { model.nextContext = .recall }

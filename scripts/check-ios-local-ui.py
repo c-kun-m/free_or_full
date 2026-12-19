@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+"""Exercise the real Photos picker and one-question consent on a newly created simulator."""
+import argparse
+import contextlib
+import json
+from pathlib import Path
+import re
+import runpy
+import shutil
+import subprocess
+import tempfile
+import uuid
+
+from local_model_fixture import SimulatorModels, local_bridge
+
+loop = runpy.run_path(str(Path(__file__).with_name('check-ios-loopback.py')))
+IOS = loop['IOS']
+
+
+def simctl(*args):
+    return subprocess.check_output(['xcrun', 'simctl', *args], text=True).strip()
+
+
+@contextlib.contextmanager
+def disposable_iphone():
+    devices = json.loads(simctl('list', 'devices', 'available', '-j'))['devices']
+    choices = [(runtime, phone['deviceTypeIdentifier']) for runtime, items in devices.items()
+               if '.iOS-' in runtime for phone in items if phone.get('isAvailable')
+               and '.iPhone-' in phone.get('deviceTypeIdentifier', '')]
+    if not choices:
+        raise ValueError('Install an iPhone simulator first')
+    runtime, kind = max(choices, key=lambda item: (tuple(map(int,item[0].split('.iOS-')[1].split('-'))),
+                                                   item[1].endswith('.iPhone-17')))
+    name = 'PhoneAssistant-UI-' + uuid.uuid4().hex
+    target = simctl('create', name, kind, runtime)
+    if not re.fullmatch('[a-fA-F0-9-]{36}', target) or any(
+            phone['udid'] == target for items in devices.values() for phone in items):
+        raise ValueError('Expected a fresh simulator')
+    try:
+        if not any(p['name'] == name and p['udid'] == target for p in
+                   json.loads(simctl('list', 'devices', '-j'))['devices'].get(runtime, [])):
+            raise RuntimeError('Cannot verify the newly created simulator')
+        subprocess.run(['xcrun','simctl','bootstatus',target,'-b'],check=True,timeout=180)
+        yield target
+    finally:
+        if any(p['name'] == name and p['udid'] == target for p in
+               json.loads(simctl('list', 'devices', '-j'))['devices'].get(runtime, [])):
+            subprocess.run(['xcrun','simctl','shutdown',target],check=False)
+            simctl('delete',target)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--binary', type=Path, required=True)
+    parser.add_argument('--result', type=Path, help='Optional new .xcresult path for synthetic UI attachments')
+    args = parser.parse_args()
+    binary = args.binary.resolve(strict=True)
+    if args.result and (args.result.exists() or args.result.suffix != '.xcresult'):
+        parser.error('Select an unused .xcresult path')
+    inputs = IOS / 'PhoneAssistantIntegrationTests'
+    models = SimulatorModels()
+    with tempfile.TemporaryDirectory(prefix='photo-test-') as work, local_bridge(models.respond), disposable_iphone() as device:
+        temp = Path(work)
+        # Only this new, empty simulator receives the synthetic asset. Never
+        # boot the user's designated device or change their Photos permissions.
+        icon = IOS / 'PhoneAssistant/Assets.xcassets/AppIcon.appiconset/AppIcon.png'
+        simctl('addmedia', device, str(icon))
+        for group in ('PhoneAssistant','PhoneAssistantTests','PhoneAssistantUITests'):
+            (temp / group).mkdir()
+            for src in (IOS / group).glob('*.swift'):
+                shutil.copy2(src, temp / group)
+        catalog = Path('PhoneAssistant/Assets.xcassets')
+        shutil.copytree(IOS / catalog,temp / catalog)
+        shutil.copy2(IOS / 'project.yml',temp)
+        loop['isolated_bundle'](temp, 'localprobe')
+        shutil.copy2(inputs / 'LocalProbeApp.swift', temp / 'PhoneAssistant/PhoneAssistantApp.swift')
+        shutil.copy2(inputs / 'LocalFlowUITests.swift', temp / 'PhoneAssistantUITests')
+        with loop['companion'](binary,temp,name='features',features=True) as pairing:
+            (temp / 'PhoneAssistant/LocalFeatures.json').write_text(json.dumps(pairing))
+            subprocess.run(['xcodegen','generate'],cwd=temp,check=True)
+            cmd = ['xcodebuild','test','-project','PhoneAssistant.xcodeproj','-scheme','PhoneAssistant',
+                   '-destination','platform=iOS Simulator,id='+device,'-derivedDataPath',str(temp / 'build'),
+                   '-parallel-testing-enabled','NO','-only-testing:PhoneAssistantUITests/LocalFlowUITests',
+                   'CODE_SIGNING_ALLOWED=NO']
+            if args.result:
+                cmd.extend(['-resultBundlePath',str(args.result.resolve())])
+            subprocess.run(cmd,cwd=temp,check=True,timeout=480)
+            if (models.images,models.rankings,models.answers)!=(1,1,1):
+                raise ValueError('unexpected number of local model requests')
+            print('iOS local UI verified one photo, one ranking batch, one answer and consent reset')
+
+
+if __name__ == '__main__':
+    main()
