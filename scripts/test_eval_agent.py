@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import patch
 
 import eval_agent as runner
+import eval_delivery as delivery
 from eval_overlap import OVERLAP_RULES, summarize as overlap_summary
 from eval_semantic import aggregate as aggregate_semantic, archive_results, check_usage, score_trials
 from evalkit.challenges import challenge
@@ -468,6 +469,41 @@ class InspectionTests(unittest.TestCase):
             self.assertNotIn(REFERENCE, dest.read_text(encoding="utf-8"))
             with self.assertRaises(ValueError):
                 audit(run, dest)
+
+
+class DeliveryTests(unittest.TestCase):
+    def setUp(self):
+        self.run_data = {"exit": 0, "parse_errors": 0, "tests": {delivery.TEST: {"status": "pass"}}, "events": []}
+        for kind in delivery.KINDS:
+            stop = int(kind == "stop")
+            for r in (1, 2, 3):
+                test = f"{delivery.TEST}/{kind}-{r}"
+                self.run_data["tests"][test] = {"status": "pass"}
+                for i in range(1, 101):
+                    delay = i + (100 if r == 3 else 0)
+                    self.run_data["events"].append(dict(
+                        test=test, id="PREAD", kind=kind, sample=i, round=r,
+                        versions=2+stop, reads=1, accepted_ms=3, upstream_ms=2,
+                        first_ms=delay+2, delivery_ms=delay, complete_ms=delay+2+stop, stop_ack_ms=stop))
+
+    def test_unpooled_p95_and_counts(self):
+        out = delivery.summarize(self.run_data)
+        self.assertIn("短答", delivery.report("test", out))
+        delay = out["short"]["ms"]["delivery_ms"]
+        self.assertEqual((delay["median_p95"], delay["pooled"]["p95"]), (95, 185))
+        self.assertEqual((out["stop"]["n"], out["stop"]["reads"], out["stop"]["versions"]), (300, 300, 900))
+
+    def test_reject_missing_duplicates_and_bad_receipts(self):
+        rows = self.run_data["events"]
+        for key, value in (("round", True), ("versions", 1), ("reads", 0), ("delivery_ms", float("nan")),
+                           ("first_ms", 99), ("accepted_ms", 10), ("complete_ms", 1), ("stop_ack_ms", 1)):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                delivery.validate({**rows[0], key: value})
+        with self.assertRaises(ValueError):
+            delivery.validate({**rows[-1], "stop_ack_ms": 0})
+        for bad in (rows[:-1], [*rows[:-1], rows[0]]):
+            with self.assertRaises(ValueError):
+                delivery.summarize({**self.run_data, "events": bad})
 
 
 class SemanticTests(unittest.TestCase):

@@ -8,6 +8,7 @@ on:
       - 'scripts/bench-v1.mjs'
       - 'scripts/test-bench-v1.mjs'
       - 'scripts/eval_agent.py'
+      - 'scripts/eval_delivery.py'
       - 'scripts/eval_overlap.py'
       - 'scripts/eval_semantic.py'
       - 'scripts/review_eval.py'
@@ -45,6 +46,7 @@ jobs:
           go mod verify
           go vet -tags 'evalmodel evalperf evalsemantic' ./...
           go test -count=1 -tags 'evalmodel evalsemantic' -run '^TestSemantic' ./internal/harness ./internal/memory
+          go test -short -count=1 -tags evalperf -run '^TestEvaluationTextDelivery$' ./internal/gateway
           go test -count=1 ./...
       - uses: actions/setup-python@v5
         with:
