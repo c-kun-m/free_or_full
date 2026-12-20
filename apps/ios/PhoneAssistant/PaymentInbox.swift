@@ -35,13 +35,14 @@ struct PaymentReview: Sendable {
     var confirmedEdits: PaymentOverlap?
 }
 
-// A confirmation applies to exactly these proposed amounts, times and
+// A confirmation applies to exactly these proposed amounts, times, channels and
 // conflicts. Neither the warning nor its acceptance is persisted.
 struct PaymentOverlap: LocalizedError, Equatable, Sendable {
     struct Value: Equatable, Sendable {
         let id: UUID
         let fen: Int64
         let instant: Int64
+        var channel: PaymentChannel?
 
         func matches(_ other: Self) -> Bool {
             id != other.id && fen == other.fen && abs(instant - other.instant) <= 120_000
@@ -77,8 +78,10 @@ struct PaymentItem: Sendable, Identifiable, Equatable {
 
     var expense: Expense? {
         guard match.direction == .debit else { return nil }
-        return Expense(id: id, date: date, title: match.isWeChat ? "微信消费" : "银行卡消费",
-                       fen: match.fen, source: "import")
+        // The editable title can be synchronized, so do not encode the
+        // notification source or the payment channel in its default value.
+        return Expense(id: id, date: date, title: "日常消费", fen: match.fen,
+                       source: "import", channel: match.isWeChat ? .wechat : nil)
     }
 
     var draft: ExpenseDraft? {
@@ -294,11 +297,14 @@ extension DayBook {
         let submitted = Set(expenses.map(\.id))
         let changed = Set(expenses.compactMap { entry -> UUID? in
             guard let old = snapshot.items.first(where: { $0.id == entry.id }),
-                  old.match.fen != entry.fen || old.date != entry.date else { return nil }
+                  old.match.fen != entry.fen || old.date != entry.date ||
+                  old.expense?.channel != entry.channel else { return nil }
             return entry.id
         })
         guard !changed.isEmpty else { return }
-        let values = try expenses.map { PaymentOverlap.Value(id: $0.id, fen: $0.fen, instant: try stamp($0.date)) }
+        let values = try expenses.map {
+            PaymentOverlap.Value(id: $0.id, fen: $0.fen, instant: try stamp($0.date), channel: $0.channel)
+        }
         // Rows skipped in the editor remain in the inbox. Rows being saved
         // together must be compared using their new values, not old amounts.
         let pending = try snapshot.items.filter { $0.match.direction == .debit && !submitted.contains($0.id) }

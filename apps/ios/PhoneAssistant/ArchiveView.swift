@@ -44,6 +44,7 @@ struct ArchiveView: View {
             if let preview { review(preview) }
             Section("范围与限制") {
                 Text("只包含支出、事项和行程的当前记录，不含历史版本、聊天、照片、声音、配对或模型密钥。单个备份最多 20,000 条、12 MiB。")
+                Text("支付渠道随加密备份保存。含渠道的文件需要小管家 0.8 或更新版本恢复。旧备份的渠道保持未标注。")
                 Text("本功能由你选择存储位置。iOS 的整机备份仍由系统设置管理。")
             }.font(.footnote).foregroundStyle(.secondary)
         }
@@ -125,6 +126,10 @@ struct ArchiveView: View {
             LabeledContent("跳过已有或删除过的记录", value: String(p.skipped))
             if p.expenseCount > 0 {
                 Toggle("支出 · 新增 \(p.expenseCount) 笔", isOn: $choice.expenses)
+                if p.channelCount > 0 {
+                    Text("其中 \(p.channelCount) 笔含支付渠道。渠道只恢复到手机，不发给配对电脑。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
                 if p.linked && choice.expenses {
                     Toggle("同意将新支出加入当前电脑的同步队列", isOn: $choice.includeMirror)
                     Text("暂停中的同步会等恢复后再传输。若要仅保存在本机，请先解除绑定再预览。")

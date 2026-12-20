@@ -33,7 +33,10 @@ struct BookArchive: Codable, Sendable {
     var count: Int { expenses.count + activities.count + agenda.count }
 
     private func check() throws {
-        guard version == 1, created.timeIntervalSince1970.isFinite else { throw ArchiveProblem.invalid }
+        // Keep the existing encrypted envelope. The v2 payload prevents
+        // older readers from silently dropping channels on restore.
+        guard version == 2 || (version == 1 && expenses.allSatisfy({ $0.channel == nil })),
+              created.timeIntervalSince1970.isFinite else { throw ArchiveProblem.invalid }
         guard count > 0 else { throw ArchiveProblem.empty }
         guard count <= Self.maxRows else { throw ArchiveProblem.size }
         func valid<T: DayEntry>(_ rows: [T]) -> Bool {
@@ -96,6 +99,7 @@ struct ArchivePreview: Sendable {
     let skipped: Int
     var date: Date { entries.created }
     var expenseCount: Int { entries.expenses.count }
+    var channelCount: Int { entries.expenses.lazy.filter { $0.channel != nil }.count }
     var activityCount: Int { entries.activities.count }
     var agendaCount: Int { entries.agenda.count }
     var linked: Bool { lease != nil }
@@ -128,7 +132,10 @@ extension DayBook {
             try conn.read("SELECT payload,revision,id FROM day_entries WHERE kind=? ORDER BY id",
                           [.text(T.tableKey)]) { try decode(type, $0) }
         }
-        let archive = try BookArchive(expenses: all(Expense.self), activities: all(DayActivity.self), agenda: all(AgendaItem.self))
+        let expenses = try all(Expense.self)
+        let version = expenses.contains { $0.channel != nil } ? 2 : 1
+        let archive = try BookArchive(version: version, expenses: expenses,
+                                      activities: all(DayActivity.self), agenda: all(AgendaItem.self))
         guard archive.count == count else { throw ArchiveProblem.changed }
         return try archive.sealed()
     }

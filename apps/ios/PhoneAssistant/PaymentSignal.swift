@@ -94,6 +94,12 @@ enum PaymentFilter {
     private static let refundStatus = try! NSRegularExpression(pattern: refund)
     private static let debitStatus = try! NSRegularExpression(pattern: debit)
     private static let wechatHeaders: Set<String> = ["微信支付", "微信支付凭证", "微信支付通知", "微信支付助手"]
+    // A bank app may mention WeChat in an unrelated merchant or support
+    // message. Only suggest a channel from a labelled field or payment verb.
+    private static let bankWeChat = try! NSRegularExpression(
+        pattern: #"(?:^|[\s,;。!()])(?:(?:交易渠道|支付渠道|渠道|支付方式|付款方式|交易方式)\s*+(?:[:为]\s*+)?微信(?:支付)?|微信支付)(?=$|[\s,;。!()]|消费|支出|扣款|退款|已扣款|实付)|(?:在|通过|经由|使用)微信支付(?=消费|支出|扣款|退款|已扣款|实付)"#)
+    private static let competingChannel = try! NSRegularExpression(
+        pattern: #"(?:交易渠道|支付渠道|渠道|支付方式|付款方式|交易方式)\s*+(?:[:为]\s*+)?(?:支付宝|银联|云闪付|现金|银行卡直付)"#)
 
     static func parse(_ input: PaymentSignal) -> PaymentParse {
         guard case .parsed(let result) = inspect(input) else { return .ignored }
@@ -142,7 +148,8 @@ enum PaymentFilter {
               let range = Range(hit.range(at: slot), in: text),
               let fen = Yuan.parse(String(text[range]).replacingOccurrences(of: ",", with: "")),
               text[verb].contains("退款") == hasRefund else { return .ambiguous }
-        return .candidate(.init(direction: hasRefund ? .refund : .debit, fen: fen,
-                                isWeChat: source == .wechat || text.contains("微信支付") || text.contains("渠道微信")))
+        let identified = source == .wechat || bankWeChat.firstMatch(in: text, range: all) != nil
+        let wechat = identified && competingChannel.firstMatch(in: text, range: all) == nil
+        return .candidate(.init(direction: hasRefund ? .refund : .debit, fen: fen, isWeChat: wechat))
     }
 }

@@ -56,7 +56,7 @@ struct ExpenseEditor: View {
                     }
                     if let issue { Text(issue).foregroundStyle(.red) }
                 } footer: {
-                    Text("保存前请核对金额、分类和时间。默认保存在本机，可在「今日」开启电脑同步。")
+                    Text("请核对金额、时间和渠道。支付渠道可留空，不随账本同步。开启同步后，用途栏的文字会发给电脑。")
                 }
                 ForEach($items) { $item in
                     Section {
@@ -76,7 +76,7 @@ struct ExpenseEditor: View {
                             ForEach(history, id: \.revision) { old in
                                 VStack(alignment: .leading, spacing: 6) {
                                     Text("第 \(old.revision) 版 · \(old.title) · \(Yuan.display(old.fen))").font(.headline)
-                                    Text("\(old.kind.rawValue) · \(old.date.formatted(date: .abbreviated, time: .shortened))")
+                                    Text("\(old.kind.rawValue) · \(old.channelLabel) · \(old.date.formatted(date: .abbreviated, time: .shortened))")
                                         .font(.subheadline).foregroundStyle(.secondary)
                                     Button("填回这版内容") {
                                         guard let current = draft.entries.first else { return }
@@ -172,6 +172,14 @@ private struct ExpenseFields: View {
         })) {
             ForEach(ExpenseKind.allCases) { kind in Label(kind.rawValue, systemImage: kind.icon).tag(kind) }
         }
+        Picker("支付渠道", selection: $item.base.channel) {
+            Text("未标注").tag(nil as PaymentChannel?)
+            ForEach(PaymentChannel.allCases) { channel in
+                Label(channel.label, systemImage: channel.icon).tag(Optional(channel))
+            }
+        }
+        .accessibilityIdentifier("expenseChannel")
+        .accessibilityHint("微信绑定银行卡付款仍选微信支付。不能确定时可留空。")
         DatePicker("时间", selection: $item.base.date, in: ...Date(), displayedComponents: [.date, .hourAndMinute])
     }
 }

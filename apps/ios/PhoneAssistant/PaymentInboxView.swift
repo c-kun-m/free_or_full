@@ -143,7 +143,7 @@ private struct PaymentInboxView: View {
                 Button("停用并清空交易线索", role: .destructive) { reset = true }
                     .disabled(busy)
             } footer: {
-                Text("小管家不保存通知原文。待核对线索只留在本机，不进入账本导出、电脑同步或模型。已确认支出遵循账本的同步设置。")
+                Text("不保存通知原文。待核对线索只留在本机，不进入备份、电脑同步或模型。已确认支出遵循账本的同步设置。支付渠道随加密备份保存，不通过账本同步。")
             }
         }
         .navigationTitle("交易线索")

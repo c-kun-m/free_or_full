@@ -449,10 +449,12 @@ final class CompanionLoopbackTests: XCTestCase {
         let batch = try await book.pendingBatch(XCTUnwrap(lease))
         XCTAssertEqual(batch.operations.count, 2)
         let wire = String(decoding: try JSONEncoder().encode(batch), as: UTF8.self)
-        for privateValue in [delivery, marker, "微信支付", "已扣款", "退款到账", "验证码"] {
+        for privateValue in [delivery, marker, "微信", "wechat", "channel", "已扣款", "退款到账", "验证码"] {
             XCTAssertFalse(wire.contains(privateValue))
         }
-        XCTAssertTrue(batch.operations.allSatisfy { $0.entry?.title == "微信消费" })
+        XCTAssertTrue(batch.operations.allSatisfy { $0.entry?.title == "日常消费" })
+        let onPhone = try await book.list(Expense.self)
+        XCTAssertEqual(onPhone.map(\.channel), [.wechat, .wechat])
         // Lose a complete HTTPS acknowledgement. Reconcile after reconnect,
         // then retry both the incoming App Intent and the original HTTP batch.
         let written = try await remote.push(batch)

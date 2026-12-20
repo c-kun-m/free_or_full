@@ -106,7 +106,7 @@ enum BookAction {
     var explanation: String {
         switch self {
         case .enable:
-            return "首次开启会把本机现有支出同步到当前配对电脑。之后在 App 前台同步用途、金额、分类、时间、来源和删除操作，接收电脑上的变更。图片和录音不会上传。"
+            return "首次开启会把本机现有支出同步到当前配对电脑。之后在 App 前台同步用途、金额、分类、时间、记账方式和删除操作。支付渠道字段、图片和录音不会上传。写在用途里的内容仍会同步。"
         case .pause:
             return "停止新传输。本机仍会记录待同步的更改，恢复后继续。已经发出的请求可能已到达电脑。"
         case .detach:
@@ -115,7 +115,7 @@ enum BookAction {
             if local ? conflict.local == nil : conflict.remote.deleted {
                 return "选中的版本已删除这笔支出。确认后会同步删除并清除本地更正历史。"
             }
-            return "用选中的内容解决当前冲突。另一份未同步的修改将被替换。"
+            return "用选中的内容解决当前冲突。另一份未同步的修改将被替换。保留支出时沿用手机上的支付渠道。"
         }
     }
 }

@@ -14,7 +14,10 @@ extension DayBook {
                     SELECT id,revision,payload FROM day_entries WHERE kind='expense' AND id=?
                     """, [key])
             }
-            let item = try entry.item(id: change.id, revision: (current?.revision ?? 0) + 1)
+            var item = try entry.item(id: change.id, revision: (current?.revision ?? 0) + 1)
+            // Remote edits cannot overwrite a phone-only annotation. A new
+            // or previously deleted ID has no local channel to inherit.
+            item.channel = current?.channel
             let json = String(decoding: try encoder.encode(item), as: UTF8.self)
             try conn.write("DELETE FROM day_deleted WHERE kind='expense' AND id=?", [key])
             try conn.write("""

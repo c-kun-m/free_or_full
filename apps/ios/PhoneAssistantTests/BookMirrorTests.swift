@@ -40,6 +40,84 @@ private actor InspectBookRemote: BookRemote {
 final class BookMirrorTests: XCTestCase {
     private let host = "test-pairing"
     private let item = Expense(date: Date(timeIntervalSince1970: 1735689600.2), title: "午饭", fen: 3800, kind: .food)
+    func testPhoneChannelHasNoWireRepresentationEvenWhenAReceiptIsLost() async throws {
+        let local = DayBook(url: nil)
+        let remote = InspectBookRemote()
+        let sync = BookReplicator(book: local, remote: remote)
+        try await local.enableMirror(binding: host)
+        var annotated = item
+        annotated.channel = .wechat
+        var saved = try await local.save([annotated])[0]
+        await remote.dropNext()
+        do { try await sync.exchange(for: host); XCTFail() } catch is URLError {}
+        saved.channel = .alipay
+        saved = try await local.save([saved])[0]
+        let state = try await local.mirrorStatus()
+        XCTAssertEqual(state.pending, 1)
+        try await sync.exchange(for: host)
+        let requests = await remote.requests()
+        XCTAssertEqual(requests.count, 1)
+        let wire = String(decoding: try JSONEncoder().encode(requests), as: UTF8.self)
+        for absent in ["wechat", "alipay", "channel", "微信", "支付宝"] {
+            XCTAssertFalse(wire.contains(absent))
+        }
+        // Local revisions and protocol versions may differ after local-only changes.
+        var copy = try await local.one(Expense.self, id: saved.id)
+        XCTAssertEqual(copy, saved)
+        saved.channel = nil
+        saved = try await local.save([saved])[0]
+        let clean = try await local.mirrorStatus()
+        XCTAssertEqual(clean.pending, 0)
+        saved.title = "冬日午饭"
+        saved.channel = .cash
+        saved = try await local.save([saved])[0]
+        try await sync.exchange(for: host)
+        let sent = await remote.requests()
+        XCTAssertEqual(sent.map(\.base_version), [0, 1])
+        XCTAssertEqual(sent.last?.entry?.title, "冬日午饭")
+        var changed = saved
+        changed.fen = 2900
+        changed.channel = .bankCard
+        try await remote.replace(changed)
+        try await sync.exchange(for: host)
+        copy = try await local.one(Expense.self, id: saved.id)
+        XCTAssertEqual(copy?.channel, .cash)
+        XCTAssertEqual(copy?.fen, 2900)
+        let history = try await local.history(for: saved.id)
+        XCTAssertEqual(history.map(\.channel), [.cash,nil,.alipay,.wechat])
+        let secondPhone = DayBook(url: nil)
+        try await secondPhone.enableMirror(binding: host)
+        try await BookReplicator(book: secondPhone, remote: remote).exchange(for: host)
+        let fresh = try await secondPhone.one(Expense.self, id: item.id)
+        XCTAssertEqual(fresh?.fen, 2900)
+        XCTAssertNil(fresh?.channel)
+    }
+
+    func testConflictResolutionRetainsLocalPaymentChannel() async throws {
+        for usePhone in [false, true] {
+            let local = DayBook(url: nil)
+            let remote = InspectBookRemote()
+            var phone = item
+            phone.channel = .wechat
+            try await local.save([phone])
+            try await local.enableMirror(binding: host)
+            var computer = item
+            computer.title = "本地资料之外的标题"
+            try await remote.replace(computer)
+            let sync = BookReplicator(book: local, remote: remote)
+            try await sync.exchange(for: host)
+            let conflicts = try await local.conflicts(binding: host)
+            try await local.choose(XCTUnwrap(conflicts.first), usePhone: usePhone, binding: host)
+            try await sync.exchange(for: host)
+            let row = try await local.one(Expense.self, id: item.id)
+            XCTAssertEqual(row?.channel, .wechat)
+            XCTAssertEqual(row?.title, usePhone ? item.title : computer.title)
+            let state = try await local.mirrorStatus()
+            XCTAssertEqual(state.pending, 0)
+            XCTAssertEqual(state.conflicts, 0)
+        }
+    }
+
     func testDisabledWrongPairAndPausedGenerateZeroRequests() async throws {
         let local = DayBook(url: nil)
         let remote = InspectBookRemote()

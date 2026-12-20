@@ -200,7 +200,7 @@ private struct ExpenseRow: View {
                 .frame(width: 39, height: 39).background(item.kind.tint.opacity(0.12), in: Circle())
             VStack(alignment: .leading, spacing: 4) {
                 Text(item.title).lineLimit(2)
-                Text("\(item.kind.rawValue) · \(item.date.formatted(.dateTime.month().day().hour().minute()))")
+                Text("\(item.kind.rawValue) · \(item.channelLabel) · \(item.date.formatted(.dateTime.month().day().hour().minute()))")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Spacer()

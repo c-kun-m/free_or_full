@@ -217,8 +217,16 @@ actor DayBook {
                     ON CONFLICT(kind,id) DO UPDATE SET revision=excluded.revision,stamp=excluded.stamp,
                     amount=excluded.amount,category=excluded.category,payload=excluded.payload
                     """, key + values)
-                if copying, let expense = next as? Expense { try enqueue(conn, expense.id, expense) }
                 saved.append(next)
+                if copying, let expense = next as? Expense {
+                    // A channel edit is still a revision on this phone, but
+                    // creates no computer event if its wire value is unchanged.
+                    if let prior = current as? Expense, prior.channel != expense.channel,
+                       try ExpenseValue(prior) == ExpenseValue(expense) {
+                        continue
+                    }
+                    try enqueue(conn, expense.id, expense)
+                }
             }
             return saved
         }

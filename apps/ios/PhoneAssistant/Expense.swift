@@ -32,6 +32,33 @@ enum ExpenseKind: String, CaseIterable, Codable, Identifiable, Sendable {
     }
 }
 
+/// What the user paid with. Nil means unknown, including records made before
+/// channels existed. This is independent of how an entry arrived on this phone.
+enum PaymentChannel: String, Codable, CaseIterable, Identifiable, Sendable {
+    case wechat, alipay, bankCard, cash, other
+
+    var id: Self { self }
+    var label: String {
+        switch self {
+        case .wechat: "微信支付"
+        case .alipay: "支付宝"
+        case .bankCard: "银行卡直付"
+        case .cash: "现金"
+        case .other: "其他渠道"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .wechat: "message.fill"
+        case .alipay: "qrcode"
+        case .bankCard: "creditcard.fill"
+        case .cash: "banknote.fill"
+        case .other: "ellipsis.circle.fill"
+        }
+    }
+}
+
 struct Expense: DayEntry {
     static let tableKey = "expense"
     var id = UUID()
@@ -42,6 +69,8 @@ struct Expense: DayEntry {
     var kind: ExpenseKind = .other
     var source: String?
     var offsetMinutes: Int?
+    var channel: PaymentChannel?
+    var channelLabel: String { channel?.label ?? "未标注" }
     var indexAmount: Int64 { fen }
     var indexGroup: String { kind.rawValue }
     var valid: Bool {

@@ -13,7 +13,8 @@ enum MirrorError: LocalizedError, Equatable {
 }
 
 // Narrow wire representation. Photos, speech, recognition text, reminders,
-// chat and local revision history have no representation in this protocol.
+// chat, payment channels and local revision history have no representation
+// in this protocol. Titles explicitly written by the user are still shared.
 struct ExpenseValue: Codable, Sendable, Equatable {
     let title, currency, category, source: String
     let fen: Int64
