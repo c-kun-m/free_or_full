@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise one test-only HTTPS/WSS server continuously. No device, cloud or personal data."""
 import argparse
+from collections import Counter, defaultdict
 import json
 import math
 from pathlib import Path
@@ -15,11 +16,63 @@ from evalkit.runtime import BACKEND, clean_env, source_revision
 TEST = 'TestGatewaySoak'
 
 
-def check(rows, cycles, interval, replace_every=0, signals=False):
+def phase_report(rows, replace_every):
+    """Validate ordered client-side timings against each independent Go window."""
+    by_step = defaultdict(list)
+    slow, seen = Counter(), 0
+    for row in rows:
+        record = row.get('phases_us')
+        if not isinstance(record, list) or len(record) != row['n']:
+            raise ValueError('incomplete timing window')
+        totals = []
+        faults = iter(row.get('replacements_ms', []))
+        for pair in record:
+            if (not isinstance(pair, list) or len(pair) != 2 or type(pair[0]) is not int
+                    or pair[0] != seen+1 or not isinstance(pair[1], dict)):
+                raise ValueError('timing order mismatch')
+            slot = seen % 8
+            seen += 1
+            expected = {'submit', 'events', 'read', 'retry', 'verify'}
+            if slot in (1, 3, 7):
+                expected.add('stop')
+            if slot == 5:
+                expected.add('replay')
+            elif slot == 6:
+                expected = {'stop', 'reject', 'verify'}
+            elif slot == 7 and replace_every:
+                expected.add('faultCheck')
+            parts = pair[1]
+            if (set(parts) != expected or any(type(v) is not int or v < 0 for v in parts.values())
+                    or not 0 < sum(parts.values()) < 60_000_000):
+                raise ValueError('wrong timing phases')
+            for step, us in parts.items():
+                if step == 'faultCheck':
+                    if seen % replace_every:
+                        continue
+                    if next(faults, math.inf) > us / 1000:
+                        raise ValueError('connection replacement outside timing interval')
+                by_step[step].append(us)
+            totals.append(sum(parts.values()))
+            by_step['cycle'].append(totals[-1])
+            if totals[-1] >= 100_000:
+                slow[max(sorted(parts), key=parts.get)] += 1
+        totals.sort()
+        if (totals[-1]/1000 != row['max_ms'] or totals[(len(totals)*95-1)//100]/1000 != row['p95_ms']):
+            raise ValueError('cycle times disagree with window')
+    times = {}
+    for step, values in sorted(by_step.items()):
+        values.sort()
+        n = len(values)
+        times[step] = dict(n=n, p50=statistics.median(values)/1000, p95=values[(n*95-1)//100]/1000,
+                           p99=values[(n*99-1)//100]/1000, maximum=values[-1]/1000)
+    return dict(times_ms=times, largest_step_in_cycles_ge_100_ms=dict(slow))
+
+
+def check(rows, cycles, interval, replace_every=0, signals=False, phases=False):
     if (type(cycles) is not int or type(interval) is not int or not 8 <= cycles <= 36000 or cycles % 8
             or not 1000 <= interval <= 60000 or cycles * interval > 36_000_000 or not isinstance(rows, list)
             or type(replace_every) is not int or not 0<=replace_every<=cycles or replace_every%8
-            or type(signals) is not bool):
+            or type(signals) is not bool or type(phases) is not bool):
         raise ValueError('invalid workload')
     replacements = []
     seen, previous_events, previous_elapsed = 0, 0, -1
@@ -83,6 +136,10 @@ def check(rows, cycles, interval, replace_every=0, signals=False):
                                       maximum_ms=max(replacements))
     if signals:
         result['signals_sent'] = rows[-1]['signals_sent']
+    if phases:
+        result['breakdown'] = phase_report(rows, replace_every)
+    elif any('phases_us' in r for r in rows):
+        raise ValueError('unexpected detailed timings')
     return result
 
 
@@ -90,7 +147,7 @@ def replay(folder):
     """Recompute windows and require the completed run's final checks."""
     info = json.loads((folder/'run.json').read_text(encoding='utf8'))
     required = {'schema', 'revision', 'cycles', 'interval_ms', 'platform', 'start_unix', 'upstream', 'sockets'}
-    if (not isinstance(info, dict) or not required <= info.keys() <= required | {'signals', 'replace_every'}
+    if (not isinstance(info, dict) or not required <= info.keys() <= required | {'signals', 'replace_every', 'phases'}
             or type(info['schema']) is not int or info['schema'] != 1 or info['upstream'] != 'controlled'
             or type(info['sockets']) is not int or info['sockets'] != 3
             or type(info['start_unix']) is not int or info['start_unix'] <= 0
@@ -100,7 +157,7 @@ def replay(folder):
         raise ValueError('invalid run description')
     rows = [json.loads(line) for line in (folder/'samples.jsonl').read_text(encoding='utf8').splitlines()]
     result = check(rows, info['cycles'], info['interval_ms'], info.get('replace_every', 0),
-                   info.get('signals', False))
+                   info.get('signals', False), info.get('phases', False))
     saved = json.loads((folder/'summary.json').read_text(encoding='utf8'))
     # Compare the JSON representations so booleans cannot stand in for counts.
     combined = dict(**info, **result, passed=True)
@@ -118,6 +175,8 @@ def run(args):
         info.update(replace_every=args.replace_every)
     if args.signals:
         info.update(signals=True)
+    if args.phases:
+        info.update(phases=True)
     (folder/'run.json').write_text(json.dumps(info, indent=2), encoding='utf8')
     env = clean_env()
     env.update(PA_SOAK_CYCLES=str(args.cycles), PA_SOAK_INTERVAL_MS=str(args.interval_ms))
@@ -125,9 +184,11 @@ def run(args):
         env['PA_SOAK_REPLACE_EVERY']=str(args.replace_every)
     if args.signals:
         env['PA_SOAK_SIGNALS']='1'
+    if args.phases:
+        env['PA_SOAK_PHASES']='1'
     cmd = ['go', 'test', '-tags', 'evalperf', '-count=1', '-json',
            '-timeout', str(args.cycles*args.interval_ms//1000+240)+'s', '-run', '^'+TEST+'$', './internal/gateway']
-    rows, passed = [], False
+    rows, passed, pending = [], False, []
     with (folder/'samples.jsonl').open('x',encoding='utf8') as stream, subprocess.Popen(
             cmd, cwd=BACKEND, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as proc:
         try:
@@ -137,19 +198,23 @@ def run(args):
                     continue
                 if event['Action'] == 'pass':
                     passed = True
+                elif event['Action'] == 'output' and 'PA_PHASES ' in event.get('Output',''):
+                    pending.append(json.loads(event['Output'].split('PA_PHASES ', 1)[1]))
                 elif event['Action'] == 'output' and 'PA_EVAL ' in event.get('Output',''):
                     row = json.loads(event['Output'].split('PA_EVAL ', 1)[1])
+                    if pending:
+                        row['phases_us'], pending = pending, []
                     rows.append(row)
                     stream.write(json.dumps(row,ensure_ascii=True)+'\n')
                     stream.flush()
                     print('cycles',row['counts']['Iter'],'events',row['counts']['Events'],
                           'heap',row['heap_bytes'],'elapsed',row['elapsed_s'],flush=True)
-            if proc.wait()!=0 or not passed:
+            if proc.wait()!=0 or not passed or pending:
                 raise RuntimeError('soak test did not pass, partial windows retained')
         finally:
             if proc.poll() is None:
                 proc.terminate()
-    result = check(rows,args.cycles,args.interval_ms,args.replace_every,args.signals)
+    result = check(rows,args.cycles,args.interval_ms,args.replace_every,args.signals,args.phases)
     (folder/'summary.json').write_text(json.dumps(dict(**info,**result, passed=True),indent=2)+'\n',encoding='utf8')
     print('passed',json.dumps(result),flush=True)
 
@@ -160,6 +225,7 @@ def main():
     paths.add_argument('--replay', type=Path, help='Recheck a completed output directory, no other flags')
     paths.add_argument('--output', type=Path)
     parser.add_argument('--cycles',type=int,help='Positive multiple of 8 (default 16)')
+    parser.add_argument('--phases', action='store_true', help='Record and reconcile each client wait in microseconds')
     parser.add_argument('--interval-ms',type=int,help='Interval in milliseconds (default 1000)')
     parser.add_argument('--signals', action='store_true',
                         help='Send an extra interrupt hint on one authenticated socket before each HTTPS stop')
@@ -167,7 +233,7 @@ def main():
                         help='Discard the test SQLite connection during image generation every N cycles, multiple of 8')
     args=parser.parse_args()
     if args.replay:
-        if args.signals or any(v is not None for v in (args.cycles, args.interval_ms, args.replace_every)):
+        if args.signals or args.phases or any(v is not None for v in (args.cycles, args.interval_ms, args.replace_every)):
             parser.error('Do not supply workload overrides during replay')
         print(json.dumps(replay(args.replay), indent=2))
         return

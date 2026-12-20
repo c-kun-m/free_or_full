@@ -32,6 +32,45 @@ class SoakReportTests(unittest.TestCase):
         self.assertEqual(report['windows'], 4)
         self.assertEqual(check([sample(8,8)],8,12000)['runtime_s'],84)
 
+    def test_detail_conserves_each_window_and_separates_faults(self):
+        row = sample(8, 8)
+        row.update(replacements_ms=[10], phases_us=[], p95_ms=110, max_ms=110)
+        for i in range(1, 9):
+            parts = dict(submit=5000, events=45000, read=700, retry=1200, verify=5)
+            if i in (2, 4, 8):
+                parts['stop'] = 2300
+            if i == 6:
+                parts['replay'] = 58095
+            if i == 7:
+                parts = dict(stop=2600, reject=1200, verify=0)
+            if i == 8:
+                parts['faultCheck'] = 10001
+            row['phases_us'].append([i, parts])
+        result = check([row], 8, 12000, 8, phases=True)['breakdown']
+        self.assertEqual(result['times_ms']['stop']['n'], 4)
+        self.assertEqual(result['times_ms']['cycle']['maximum'], 110)
+        self.assertEqual(result['times_ms']['faultCheck']['n'], 1)
+        self.assertEqual(result['largest_step_in_cycles_ge_100_ms'], {'replay': 1})
+        with self.assertRaises(ValueError):
+            check([row], 8, 12000, 8)
+        for change in ('phase', 'time', 'order', 'fault', 'drop', 'type'):
+            bad = deepcopy(row)
+            seq = bad['phases_us']
+            if change == 'phase':
+                seq[0][1]['stop'] = 0
+            elif change == 'time':
+                seq[5][1]['replay'] -= 1
+            elif change == 'order':
+                seq[3][0] = 5
+            elif change == 'fault':
+                seq[-1][1]['faultCheck'] = 9999
+            elif change == 'type':
+                seq[-2][1]['verify'] = False
+            else:
+                seq.pop()
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                check([bad], 8, 12000, 8, phases=True)
+
     def test_replay_requires_the_original_run_and_complete_summary(self):
         info = dict(schema=1, revision='a'*40, platform='win32', sockets=3, upstream='controlled',
                     start_unix=1234567, interval_ms=12000, cycles=56, signals=True)

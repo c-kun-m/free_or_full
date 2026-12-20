@@ -21,6 +21,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
+	"phoneassistant/internal/benchclock"
 	"phoneassistant/internal/harness"
 	"phoneassistant/internal/scheduler"
 	"phoneassistant/internal/storage"
@@ -88,6 +89,7 @@ type soakClient struct {
 	afterImageText func(int)
 	interrupts     bool
 	sent           int
+	now            func() float64
 }
 
 type soakStats struct {
@@ -160,11 +162,31 @@ func (c *soakClient) event(ctx context.Context, id string) storage.Event {
 	return first
 }
 
-func (c *soakClient) cycle(index int) float64 {
+// Sample the client-visible critical path only. For example, event wait
+// includes outstanding generation, commits and delivery to all three sockets.
+func (c *soakClient) cycle(index int, phases map[string]int64) float64 {
 	c.t.Helper()
 	ctx, cancel := context.WithTimeout(c.t.Context(), 12*time.Second)
 	defer cancel()
 	start := time.Now()
+	var origin, last int64
+	if phases != nil {
+		origin = int64(c.now())
+	}
+	mark := func(name string) {
+		if phases != nil {
+			now := int64(c.now()) - origin
+			phases[name] += now - last
+			last = now
+		}
+	}
+	finish := func() float64 {
+		if phases == nil {
+			return float64(time.Since(start).Microseconds()) / 1000
+		}
+		mark("verify")
+		return float64(last) / 1000
+	}
 	slot := index % 8
 	cmd := storage.Command{RequestID: fmt.Sprintf("cycle-%d", index), ModelID: soakChat, Prompt: "short"}
 	if slot == 1 || slot == 3 || slot == 7 {
@@ -194,12 +216,14 @@ func (c *soakClient) cycle(index int) float64 {
 		if !ack.Accepted || ack.RequestID != cmd.RequestID {
 			c.t.Fatal("stop not acknowledged")
 		}
+		mark("stop")
 	}
 	if slot == 6 {
 		stop()
 		c.request(ctx, "POST", "/v1/chats", cmd, 409, nil)
+		mark("reject")
 		c.stats.EarlyStops++
-		return float64(time.Since(start).Microseconds()) / 1000
+		return finish()
 	}
 	var body any = cmd
 	path := "/v1/chats"
@@ -211,6 +235,7 @@ func (c *soakClient) cycle(index int) float64 {
 	}
 	var rec storage.Record
 	c.request(ctx, "POST", path, body, 202, &rec)
+	mark("submit")
 	if rec.Version != 1 || rec.Chat == nil || rec.HasImage != image {
 		c.t.Fatal("bad acceptance")
 	}
@@ -221,6 +246,7 @@ func (c *soakClient) cycle(index int) float64 {
 	for {
 		before := c.cursor
 		e := c.event(ctx, rec.ID)
+		mark("events")
 		version++
 		if e.Payload.Version != version {
 			c.t.Fatal("version gap", version, e.Payload.Version)
@@ -229,9 +255,11 @@ func (c *soakClient) cycle(index int) float64 {
 			if (slot == 3 || slot == 7) && version == 2 {
 				if slot == 7 && c.afterImageText != nil {
 					c.afterImageText(index + 1)
+					mark("faultCheck")
 				}
 				interrupt()
 				c.request(ctx, "POST", "/v1/chats/"+rec.ID+"/cancel", nil, 200, nil)
+				mark("stop")
 			}
 			continue
 		}
@@ -243,10 +271,13 @@ func (c *soakClient) cycle(index int) float64 {
 				c.t.Fatal("replayed event differs", err)
 			}
 			c.stats.Replays++
+			mark("replay")
 		}
 		var final, again storage.Record
 		c.request(ctx, "GET", "/v1/chats/"+rec.ID, nil, 200, &final)
+		mark("read")
 		c.request(ctx, "POST", path, body, 202, &again)
+		mark("retry")
 		c.stats.Retries++
 		if final.Version != version || final.ID != rec.ID || final.Status != e.Payload.Status ||
 			again.ID != rec.ID || again.Version != version || again.Status != final.Status || again.Output != final.Output {
@@ -271,7 +302,7 @@ func (c *soakClient) cycle(index int) float64 {
 		}
 		break
 	}
-	return float64(time.Since(start).Microseconds()) / 1000
+	return finish()
 }
 
 func TestGatewaySoak(t *testing.T) {
@@ -305,6 +336,10 @@ func TestGatewaySoak(t *testing.T) {
 	defer server.Close()
 	defer stop()
 	c := soakClient{t: t, server: server, image: testJPEG(t, 512)}
+	trace := os.Getenv("PA_SOAK_PHASES") == "1"
+	if trace {
+		c.now = benchclock.New()
+	}
 	c.interrupts = os.Getenv("PA_SOAK_SIGNALS") == "1"
 	replacements := []float64{}
 	if value := os.Getenv("PA_SOAK_REPLACE_EVERY"); value != "" {
@@ -315,8 +350,16 @@ func TestGatewaySoak(t *testing.T) {
 		c.afterImageText = func(count int) {
 			if count%every == 0 {
 				started := time.Now()
+				var origin int64
+				if trace {
+					origin = int64(c.now())
+				}
 				replaceTestConnection(t, db)
-				replacements = append(replacements, float64(time.Since(started).Microseconds())/1000)
+				us := time.Since(started).Microseconds()
+				if trace {
+					us = int64(c.now()) - origin
+				}
+				replacements = append(replacements, float64(us)/1000)
 			}
 		}
 	}
@@ -345,7 +388,17 @@ func TestGatewaySoak(t *testing.T) {
 		if wait := time.Until(start.Add(time.Duration(i*period) * time.Millisecond)); wait > 0 {
 			time.Sleep(wait)
 		}
-		samples = append(samples, c.cycle(i))
+		var phases map[string]int64
+		if trace {
+			phases = make(map[string]int64)
+		}
+		samples = append(samples, c.cycle(i, phases))
+		if trace {
+			// Emit one short record per iteration so go test -json never
+			// splits a large aggregate across multiple output events.
+			report, _ := json.Marshal([]any{i + 1, phases})
+			t.Logf("PA_PHASES %s", report)
+		}
 		if (i+1)%window == 0 || i == 7 || i == steps-1 {
 			var records, events int
 			if db.DB.QueryRow("SELECT count(*) FROM records").Scan(&records) != nil ||
