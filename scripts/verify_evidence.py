@@ -126,6 +126,80 @@ def paired(folder, diagnostic):
     return result
 
 
+def followup(run):
+    """Independently rescore the answers and recompute the alternating client timings."""
+    require(run['schema'] == 1 and run['model'] == 'qwen3-vl:2b-instruct' and run['warmupPairs'] == 1
+            and re.fullmatch('[0-9a-f]{64}', run['binarySha256']), 'wrong follow-up conditions')
+    rows = run['rows']
+    require(len(rows) == 40, 'missing follow-up pairs')
+    metrics = ('partialMs', 'ackMs', 'submitGapMs', 'nextMs', 'stopToNextMs', 'completeMs')
+    for index, row in enumerate(rows):
+        pair = 1+index//2
+        require(all(type(row[k]) is int and row[k] > 0
+                    for k in ('partialVersion','stopVersion','partialChars','pair'))
+                and pair == row['pair'] and row['signal'] is ((pair+index%2) % 2 == 0)
+                and row['stable'] is True and 2 <= row['partialVersion'] < row['stopVersion'],
+                'wrong follow-up order or stop receipt')
+        require(isinstance(row['answer'], str) and row['correct'] is (row['answer'].strip() == str(730+pair))
+                and type(row['completeAtFirstRead']) is bool, 'wrong follow-up answer label')
+        require(all(type(row[m]) in (int, float) and math.isfinite(row[m]) and
+                    (row[m] >= 0 if m == 'submitGapMs' else row[m] > 0) for m in metrics)
+                and row['completeMs'] >= row['nextMs']
+                and (not row['completeAtFirstRead'] or row['completeMs'] == row['nextMs'])
+                and abs(row['ackMs']+row['submitGapMs']+row['nextMs']-row['stopToNextMs']) <= .00201,
+                'wrong elapsed follow-up times')
+    for name in ('http', 'signal'):
+        group = [row for row in rows if row['signal'] == (name == 'signal')]
+        report = {key: distribution(row[key] for row in group) for key in metrics}
+        report.update(correct=sum(x['correct'] for x in group),
+                      completeAtFirstRead=sum(x['completeAtFirstRead'] for x in group))
+        require(same(report, run['summary'][name]), 'follow-up summary mismatch')
+    return rows
+
+
+def followups(folder):
+    paths = sorted(folder.glob('run-*.json'))
+    require(len(paths) == 3, 'missing live follow-up runs')
+    runs = [load_file(path)[0] for path in paths]
+    require(len({r['binarySha256'] for r in runs}) == 1, 'follow-up build changed')
+    rows = [row for run in runs for row in followup(run)]
+    return {name: dict(correct=sum(r['correct'] for r in rows if r['signal'] == choice),
+                       fromStopMs=distribution(r['stopToNextMs'] for r in rows if r['signal'] == choice))
+            for choice, name in [(False, 'http'), (True, 'signal')]}
+
+
+def paired_inference(path):
+    """Recalculate the controlled ABBA GPU comparison without replaying any RPC."""
+    rows = [json.loads(line) for line in path.read_bytes().splitlines()]
+    require(len(rows) == 8, 'missing warm-up trials')
+    results = {'direct': [], 'prepared': []}
+    patterns = [r'count firstMs=(\d+) completeMs=(\d+) status=succeeded route=none',
+                r'book firstMs=(\d+) completeMs=(\d+) status=succeeded route=reranked',
+                r'afterText stopMs=(\d+) status=cancelled']
+    for i, row in enumerate(rows):
+        warm = i%4 in (1, 2)
+        require(row['trial'] == i+1 and row['warm'] is warm and row['status'] == 'pass'
+                and ('probe' in row) == warm and len(row['lines']) == 3, 'incorrect GPU trial order')
+        require(len(row['models']) == 2 and {m['name'] for m in row['models']} ==
+                {'qwen3-vl:2b-instruct', 'qwen3-embedding:0.6b'}
+                and all(m['size'] == m['vram'] > 0 for m in row['models']), 'unexpected GPU model')
+        values = []
+        for line, pattern in zip(row['lines'], patterns):
+            matched = re.fullmatch('iOS inference '+pattern, line)
+            require(matched and 0 < int(matched[1]) <= int(matched.groups()[-1]) < 150000, 'bad inference result')
+            values.append(int(matched.groups()[-1]))
+        if warm:
+            probe = row['probe']
+            ranking = probe['ranking']
+            require(probe['synthetic_image'] is True and ranking['budget_ms'] == 1200, 'wrong model preparation')
+            steps = [probe['chat_ms'], ranking['first_ms'], ranking['chat_recheck_ms'], ranking['recheck_ms']]
+            require(all(type(s) in (float,int) and math.isfinite(s) and s > 0 for s in steps), 'bad preparation')
+            values.append(sum(steps))
+        results['prepared' if warm else 'direct'].append(values)
+    return {name: dict(zip(('imageMs','bookMs','stopMs','prepareMs'),
+                           [round(median(col), 3) for col in zip(*group)])) for name, group in results.items()}
+
+
 def images(folder):
     """Check all recorded answers, including the disputed ones. Never substitute review labels."""
     inputs = folder / 'data/vision'
@@ -210,8 +284,34 @@ def simulator(folder):
         hashes.add(tuple(run[k] for k in ('archiveSha256','executableSha256','companionSha256')))
     require(len(hashes) == 1 and all(re.fullmatch('[0-9a-f]{64}', h) for h in next(iter(hashes))),
             'different release builds')
+    published, _ = load_file(tools.parent/'docs'/'V07_MAC_RELEASE.json')
+    app, trials = published['app'], published['releaseTrials']
+    require(next(iter(hashes)) == (app['archiveSha256'], app['executableSha256'], trials['companionSha256'])
+            and app['sourceStamp'] == record['sourceStamp'], 'release differs from documented build')
+    photo = published['photoPreparation']
+    require(same(photo['fixtures'], record['fixtures']) and photo['build'] == record['build']
+            and same(photo['rounds'], [r['summary'] for r in record['rounds']]),
+            'published photo timing differs from samples')
+    details = published['loopback']
+    batches = [load_file(folder/f'stoploop07{letter}.json')[0] for letter in 'abc']
+    for actual in batches:
+        require(all(same(v, details.get(k)) for k, v in actual.items() if k != 'timingMs')
+                and actual['binarySha256'] == trials['companionSha256']
+                and len(actual['passed']) == 6 and actual['syntheticPayment']['unreviewedOnHost'] == 0
+                and actual['interruption'] == dict(stoppedAfterFirstText=10, reconnectChecked=10)
+                and same(actual['syntheticLocalModels'], trials['localFixtureCountsPerRun']),
+                'inconsistent Mac observations')
+    metrics = [batch['timingMs'] for batch in batches]
+    for group in metrics:
+        require(set(group) == {'firstText', 'finalText', 'accept', 'cancel'}
+                and all(v['n'] == 100 and 0 < v['p50'] <= v['p95'] <= v['max'] for v in group.values())
+                and group['firstText']['partial'] == group['finalText']['partial'] == 100,
+                'invalid Mac timing results')
+    joined = {k: median(q[k]['p95'] for q in metrics) for k in metrics[0]}
+    require(same(metrics, details['timingMs']) and same(joined, details['medianRoundP95Ms']),
+            'published Mac timing differs from loopback receipts')
     return dict(releaseRuns=len(normal)+len(features), photoPreparations=sum(len(r['rows']) for r in record['rounds']),
-                archiveSha256=next(iter(hashes))[0])
+                medianRoundP95Ms=joined, archiveSha256=next(iter(hashes))[0])
 
 
 def mixed_archive(run):
@@ -275,7 +375,8 @@ def recheck(folder):
         soaks[name] = result['counts']['Iter']
     return dict(checkedFiles=count, taskRounds=tasks, recallQuestions=stats['questions'], archiveAnswers=generated,
                 recallPairs=len(report['items']), vision=images(folder), soakCycles=soaks,
-                simulator=simulator(data/'simulator'),
+                simulator=simulator(data/'simulator'), followups=followups(perf/'followup'),
+                pairedGpu=paired_inference(data/'simulator'/'paired07-gpu-mac1.jsonl'),
                 original=paired(perf/'wss-original', False), diagnostic=paired(perf/'wss-full', True))
 
 

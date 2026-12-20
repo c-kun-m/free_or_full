@@ -9,7 +9,7 @@ import unittest
 from eval_archive import analyze, fixtures
 from evalkit import archive_budget
 from test_eval_archive import example
-from verify_evidence import HOSTS, distribution, manifest, mixed_archive, paired
+from verify_evidence import HOSTS, distribution, followup, manifest, mixed_archive, paired, paired_inference
 
 
 def write_pairs(folder):
@@ -33,6 +33,53 @@ def write_pairs(folder):
 
 
 class EvidenceTests(unittest.TestCase):
+    def test_followup_checks_raw_answers_and_detects_composite_clock_errors(self):
+        rows = []
+        times = dict(partialMs=50, ackMs=2, submitGapMs=0, nextMs=40, stopToNextMs=42, completeMs=40)
+        for i in range(40):
+            pair = 1+i//2
+            rows.append(dict(pair=pair, signal=(pair+i%2)%2==0, partialVersion=2, stopVersion=3,
+                             answer=str(730+pair), correct=True, stable=True, partialChars=4,
+                             completeAtFirstRead=True, **times))
+        summary = dict(correct=20, completeAtFirstRead=20,
+                       **{k: dict(n=20, p50=x, p95=x, max=x) for k, x in times.items()})
+        run = dict(schema=1, model='qwen3-vl:2b-instruct', warmupPairs=1, binarySha256='a'*64,
+                   rows=rows, summary=dict(http=summary, signal=summary))
+        self.assertEqual(len(followup(run)), 40)
+        for patch in [dict(answer='wrong'), dict(stable=False), dict(ackMs=True), dict(pair=True),
+                      dict(stopVersion=2), dict(signal=0), dict(stopToNextMs=45), dict(partialChars=0)]:
+            with self.subTest(patch=patch), self.assertRaises(ValueError):
+                bad = deepcopy(run)
+                bad['rows'][0].update(patch)
+                followup(bad)
+
+    def test_gpu_warmup_requires_timing_and_ranked_answers_in_counterbalanced_order(self):
+        models = [dict(name=n, size=1, vram=1) for n in ('qwen3-vl:2b-instruct','qwen3-embedding:0.6b')]
+        lines = ['iOS inference count firstMs=10 completeMs=10 status=succeeded route=none',
+                 'iOS inference book firstMs=12 completeMs=13 status=succeeded route=reranked',
+                 'iOS inference afterText stopMs=9 status=cancelled']
+        rows = []
+        for i in range(8):
+            warm = i%4 in (1,2)
+            item = dict(trial=i+1, warm=warm, status='pass', models=models, lines=lines)
+            if warm:
+                item.update(probe=dict(synthetic_image=True, chat_ms=3,
+                            ranking=dict(first_ms=2, chat_recheck_ms=1, recheck_ms=1, budget_ms=1200)))
+            rows.append(item)
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Path(tmp)/'test.jsonl'
+            def save():
+                f.write_text(''.join(json.dumps(q)+'\n' for q in rows), encoding='utf8')
+                return paired_inference(f)
+            self.assertEqual(save()['prepared'], dict(imageMs=10, bookMs=13, stopMs=9, prepareMs=7))
+            rows[1]['warm'] = False
+            with self.assertRaises(ValueError):
+                save()
+            rows[1]['warm'] = True
+            lines[1] = lines[1].replace('reranked', 'fallback')
+            with self.assertRaises(ValueError):
+                save()
+
     def test_budget_uses_the_median_of_full_runs_and_every_original_answer(self):
         reports = [analyze(example(True), True) for _ in range(3)]
         questions = {q['id']: q for q in fixtures()[0]}

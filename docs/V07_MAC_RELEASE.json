@@ -1,0 +1,271 @@
+{
+  "schema": 1,
+  "simulator": {
+    "macOS": "15.6",
+    "architecture": "arm64",
+    "xcode": "26.3",
+    "device": "iPhone 17",
+    "system": "iOS 26.2"
+  },
+  "app": {
+    "version": "0.7.0",
+    "build": 7,
+    "sourceStamp": "phone-assistant-ios-inputs-v1:2422f7fa01e966f5b315f3da3c4fefd1ba50972aa05efc63f39bca97d556c8d1",
+    "executableSha256": "618a7f79e7cd9fa361c83f3779a5f3ba5ef282d18546fabbbfa6a0c6e607c99c",
+    "archiveSha256": "f23d40523bc5545ec53aa558ec054a72a2d04fd67f1abdb006934b7ed1189577",
+    "verifiedSignature": true,
+    "installedAndLaunched": true
+  },
+  "releaseTrials": {
+    "regularRuns": 4,
+    "steps": [
+      "launch",
+      "address",
+      "fingerprint",
+      "submit",
+      "paired",
+      "partial",
+      "restored",
+      "cancelled",
+      "terminal",
+      "answered"
+    ],
+    "localFeatureRuns": 2,
+    "localFeatureSteps": [
+      "launch",
+      "address",
+      "fingerprint",
+      "submit",
+      "paired",
+      "model",
+      "facts",
+      "exercised",
+      "reopened"
+    ],
+    "localFixtureCountsPerRun": {
+      "imageUploads": 2,
+      "embeddingBatches": 1,
+      "memoryAnswers": 1
+    },
+    "companionSha256": "6ef46f272e3217f68aae2f152a5208a86b12f4dbbd58de1f2c7275fe99befbdb"
+  },
+  "xctest": {
+    "unit": 144,
+    "ui": 8,
+    "failures": 0
+  },
+  "loopback": {
+    "environment": "ios-simulator-go-loopback",
+    "reply": "offline-demo",
+    "passed": [
+      "testLibraryRestrictionSurvivesConfirmationAndQuota",
+      "testOnlyReviewedPaymentSignalsReachThePairedBook",
+      "testPinnedPairingDreamingRecallAndInterruption",
+      "testVisibleTextTimingAndInterruptAfterFirstContent",
+      "testLocalPhotoStopAndHybridMemory",
+      "testOnlyVisibleChartValuesAreCompared"
+    ],
+    "syntheticPayment": {
+      "accepted": 5,
+      "unreviewedOnHost": 0,
+      "confirmed": 2,
+      "totalFen": 3750,
+      "duplicateCandidates": 2,
+      "refunds": 1,
+      "replayedWithoutExtraWrites": true
+    },
+    "interruption": {
+      "stoppedAfterFirstText": 10,
+      "reconnectChecked": 10
+    },
+    "syntheticLocalModels": {
+      "imageUploads": 2,
+      "embeddingBatches": 1,
+      "memoryAnswers": 1
+    },
+    "binarySha256": "6ef46f272e3217f68aae2f152a5208a86b12f4dbbd58de1f2c7275fe99befbdb",
+    "timingMs": [
+      {
+        "accept": {
+          "n": 100,
+          "p50": 1.429,
+          "p95": 2.556,
+          "max": 6.471
+        },
+        "cancel": {
+          "n": 100,
+          "p50": 1.159,
+          "p95": 1.7,
+          "max": 2.657
+        },
+        "firstText": {
+          "n": 100,
+          "p50": 46.895,
+          "p95": 52.293,
+          "max": 76.512,
+          "partial": 100
+        },
+        "finalText": {
+          "n": 100,
+          "p50": 114.392,
+          "p95": 121.731,
+          "max": 215.435,
+          "partial": 100
+        }
+      },
+      {
+        "accept": {
+          "n": 100,
+          "p50": 1.392,
+          "p95": 2.516,
+          "max": 5.107
+        },
+        "cancel": {
+          "n": 100,
+          "p50": 1.19,
+          "p95": 2.128,
+          "max": 2.558
+        },
+        "firstText": {
+          "n": 100,
+          "p50": 47.925,
+          "p95": 53.538,
+          "max": 56.944,
+          "partial": 100
+        },
+        "finalText": {
+          "n": 100,
+          "p50": 114.613,
+          "p95": 118.981,
+          "max": 125.081,
+          "partial": 100
+        }
+      },
+      {
+        "accept": {
+          "n": 100,
+          "p50": 1.413,
+          "p95": 1.947,
+          "max": 2.493
+        },
+        "cancel": {
+          "n": 100,
+          "p50": 1.226,
+          "p95": 1.594,
+          "max": 5.714
+        },
+        "firstText": {
+          "n": 100,
+          "p50": 46.86,
+          "p95": 53.818,
+          "max": 61.619,
+          "partial": 100
+        },
+        "finalText": {
+          "n": 100,
+          "p50": 113.141,
+          "p95": 120.361,
+          "max": 127.976,
+          "partial": 100
+        }
+      }
+    ],
+    "medianRoundP95Ms": {
+      "accept": 2.516,
+      "cancel": 1.7,
+      "firstText": 53.538,
+      "finalText": 120.361
+    }
+  },
+  "photoPreparation": {
+    "build": "Release with testability",
+    "prepared": 186,
+    "fixtures": {
+      "12": {
+        "size": 3892154,
+        "sha256": "d1af04fd019a98d416f9c95bdb66d49e7a332c8bf2c0b278f086ff4f708823a1"
+      },
+      "48": {
+        "size": 15565987,
+        "sha256": "b27975b549f9eb1ba2b94d141cfeff0941b61bc4ef5cf37efc68710cb89e6b0c"
+      }
+    },
+    "rounds": [
+      {
+        "before": 45195008,
+        "settled": 44326656,
+        "sampledMax": 84434752,
+        "12": {
+          "n": 30,
+          "firstMs": 115.102,
+          "p50Ms": 112.304,
+          "p95Ms": 113.238,
+          "maxMs": 113.849,
+          "fileBytes": 3892154,
+          "maxJpeg": 646865,
+          "maxIncrease": 27344960
+        },
+        "48": {
+          "n": 30,
+          "firstMs": 256.751,
+          "p50Ms": 256.725,
+          "p95Ms": 261.303,
+          "maxMs": 261.887,
+          "fileBytes": 15565987,
+          "maxJpeg": 742735,
+          "maxIncrease": 39387200
+        }
+      },
+      {
+        "before": 44687040,
+        "settled": 44506880,
+        "sampledMax": 84025088,
+        "12": {
+          "n": 30,
+          "firstMs": 117.744,
+          "p50Ms": 112.18,
+          "p95Ms": 114.506,
+          "maxMs": 114.824,
+          "fileBytes": 3892154,
+          "maxJpeg": 646865,
+          "maxIncrease": 27328512
+        },
+        "48": {
+          "n": 30,
+          "firstMs": 260.977,
+          "p50Ms": 257.6685,
+          "p95Ms": 262.519,
+          "maxMs": 262.927,
+          "fileBytes": 15565987,
+          "maxJpeg": 742735,
+          "maxIncrease": 39370752
+        }
+      },
+      {
+        "before": 44539584,
+        "settled": 44670720,
+        "sampledMax": 83975936,
+        "12": {
+          "n": 30,
+          "firstMs": 116.259,
+          "p50Ms": 112.1765,
+          "p95Ms": 113.691,
+          "maxMs": 114.261,
+          "fileBytes": 3892154,
+          "maxJpeg": 646865,
+          "maxIncrease": 27328512
+        },
+        "48": {
+          "n": 30,
+          "firstMs": 259.162,
+          "p50Ms": 257.577,
+          "p95Ms": 260.406,
+          "maxMs": 262.443,
+          "fileBytes": 15565987,
+          "maxJpeg": 742735,
+          "maxIncrease": 39288896
+        }
+      }
+    ]
+  }
+}
