@@ -23,6 +23,7 @@ jobs:
       - name: Use the same simulator for all ledger and loopback checks
         run: |
           device=$(python3 -c 'import runpy; print(runpy.run_path("scripts/check-ios-loopback.py")["first_iphone"]())')
+          xcrun simctl bootstatus "$device" -b
           echo "PA_IOS_SIMULATOR=$device" >> "$GITHUB_ENV"
       - name: Build and test native iOS client
         run: bash scripts/check-ios.sh
@@ -40,7 +41,18 @@ jobs:
           go -C backend build -trimpath -o ../.local/assistant ./cmd/assistant
           python3 scripts/check-ios-loopback.py --local-features --report apps/ios/build/loopback.json
       - name: Free the ledger simulator before booting the disposable photo devices
-        run: xcrun simctl shutdown "$PA_IOS_SIMULATOR"
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess
+          device = os.environ['PA_IOS_SIMULATOR']
+          def state():
+              devices = json.loads(subprocess.check_output(['xcrun', 'simctl', 'list', 'devices', '-j']))['devices']
+              return next(p['state'] for group in devices.values() for p in group if p['udid'] == device)
+          if state() != 'Shutdown':
+              result = subprocess.run(['xcrun', 'simctl', 'shutdown', device])
+              if state() != 'Shutdown':
+                  raise SystemExit(result.returncode or 1)
+          PY
       - name: Verify photo selection, local chart checks and one-use memory consent
         run: python3 -B scripts/check-ios-local-ui.py --binary .local/assistant --result apps/ios/build/local-ui.xcresult
       - name: Verify manual pairing and two restarts in the packaged Release
