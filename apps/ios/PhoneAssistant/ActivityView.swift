@@ -4,7 +4,7 @@ import Charts
 struct ActivityLink: View {
     @EnvironmentObject private var day: DayModel
     var body: some View {
-        NavigationLink { ActivityDashboard() } label: {
+        NavigationLink(value: TodayDestination.activities) {
             Label("事项统计", systemImage: "chart.bar.xaxis")
         }.accessibilityIdentifier("activityDashboard")
     }

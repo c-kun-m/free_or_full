@@ -24,6 +24,14 @@ final class ChannelFlowUITests: XCTestCase {
     }
 
     @MainActor
+    private func checkLedgerTransition(_ app: XCUIApplication) {
+        XCTAssertTrue(app.buttons["closeSpendingReport"].waitForNonExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["channelFilter"].waitForExistence(timeout: 12))
+        XCTAssertEqual(app.state, .runningForeground)
+        XCTAssertTrue(app.tabBars.buttons["今日"].isSelected)
+    }
+
+    @MainActor
     private func ask(_ app: XCUIApplication, _ phrase: String, expected: String, tag: String) {
         let input = app.descendants(matching: .any)["messageInput"].firstMatch
         XCTAssertTrue(input.waitForExistence(timeout: 10))
@@ -95,6 +103,7 @@ final class ChannelFlowUITests: XCTestCase {
         let unmarked = app.buttons["openUnmarkedExpenses"]
         reveal(unmarked, app)
         unmarked.tap()
+        checkLedgerTransition(app)
         check(total, contains: "40.00")
         let reset = app.buttons["clearLedgerFilter"]
         XCTAssertTrue(reset.waitForExistence(timeout: 6))
@@ -122,8 +131,21 @@ final class ChannelFlowUITests: XCTestCase {
         check(categories, contains: "餐饮")
         reset.tap()
         check(total, contains: "80.00")
+        // Leave Today two levels deep. Going back to chat must preserve
+        // the stack until the next explicit request to show ledger details.
+        let settings = app.buttons["bookSettings"]
+        reveal(settings, app)
+        settings.tap()
+        let backup = app.buttons["archiveBook"]
+        XCTAssertTrue(backup.waitForExistence(timeout: 8))
+        backup.tap()
+        let archive = app.navigationBars["加密备份与恢复"]
+        XCTAssertTrue(archive.waitForExistence(timeout: 8))
         chat.tap()
         check(reply, contains: "3 笔，共 40 元")
+        today.tap()
+        XCTAssertTrue(archive.waitForExistence(timeout: 8))
+        chat.tap()
         app.buttons["关闭本机结果"].tap()
         ask(app, "今天微信交通花了多少", expected: "1 笔，共 3 元", tag: "transport")
         expand.tap()
@@ -131,6 +153,8 @@ final class ChannelFlowUITests: XCTestCase {
         XCTAssertTrue(entries.waitForExistence(timeout: 8))
         reveal(entries, app)
         entries.tap()
+        checkLedgerTransition(app)
+        XCTAssertFalse(archive.exists)
         check(total, contains: "3.00")
         check(app.buttons["channelFilter"], contains: "微信支付")
         check(app.buttons["categoryFilter"], contains: "交通")
@@ -146,5 +170,7 @@ final class ChannelFlowUITests: XCTestCase {
         XCTAssertFalse(entries.exists)
         capture(app, "channel refund")
         app.buttons["closeSpendingReport"].tap()
+        XCTAssertTrue(app.buttons["closeSpendingReport"].waitForNonExistence(timeout: 8))
+        XCTAssertTrue(chat.isSelected, "Closing without choosing a detail must leave the current tab alone")
     }
 }

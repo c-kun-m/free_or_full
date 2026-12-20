@@ -15,7 +15,7 @@ struct AgendaSection: View {
                 let soon = agenda.entries.filter { $0.next(after: Date()) != nil }
                 if soon.isEmpty { Text("当前没有待办行程").font(.subheadline).foregroundStyle(.secondary) }
                 ForEach(soon.prefix(3)) { entry in AgendaRow(item: entry) }
-                NavigationLink { AgendaList() } label: {
+                NavigationLink(value: TodayDestination.agenda) {
                     HStack {
                         Text("全部行程")
                         Spacer()

@@ -17,7 +17,9 @@ struct ContentView: View {
     @State private var showPairing = false
     @State private var photoTarget: PhotoDestination?
     @State private var showSpendingReport = false
-    @State private var ledgerNavigation = UUID()
+    @State private var todayPath: [TodayDestination] = []
+    @State private var pendingLedger: (BookPeriod, Int, SpendingFilter)?
+    @State private var ledgerList = UUID()
     @State private var delegated: ResearchPrompt?
 
     private var conversations: [ChatTurnRecord] {
@@ -159,9 +161,11 @@ struct ContentView: View {
         TabView(selection: $tab) {
             chatFeed.tabItem { Label("聊天", systemImage: "bubble.left.and.bubble.right") }.tag(0)
 
-            NavigationStack {
-                TodayView()
-            }.id(ledgerNavigation).tabItem { Label("今日", systemImage: "calendar") }.tag(1)
+            // Preserve the navigation controller across tab changes. Replacing
+            // its identity while a sheet dismisses can crash UIKit on iOS 18.
+            NavigationStack(path: $todayPath) {
+                TodayView(path: $todayPath, listID: ledgerList)
+            }.tabItem { Label("今日", systemImage: "calendar") }.tag(1)
 
             NavigationStack {
                 MemoryView()
@@ -270,9 +274,12 @@ struct ContentView: View {
         .sheet(item: $photoTarget) { target in
             ImageQuestion(target: target, narrate: readReplies).environmentObject(model)
         }
-        .sheet(isPresented: $showSpendingReport) {
+        .sheet(isPresented: $showSpendingReport, onDismiss: finishReport) {
             if let report = day.reply?.report {
-                SpendingReportView(initial: report, openDetails: openLedger)
+                SpendingReportView(initial: report) { period, offset, filter in
+                    pendingLedger = (period, offset, filter)
+                    showSpendingReport = false
+                }
                     .environmentObject(day).environmentObject(model)
             }
         }
@@ -281,10 +288,16 @@ struct ContentView: View {
         } message: { Text(model.error ?? "") }
     }
 
+    private func finishReport() {
+        guard let (period, offset, filter) = pendingLedger else { return }
+        pendingLedger = nil
+        openLedger(period, offset, filter)
+    }
+
     private func openLedger(_ period: BookPeriod, _ offset: Int, _ filter: SpendingFilter) {
-        showSpendingReport = false
+        todayPath.removeAll()
         day.choose(period, offset: offset, filter: filter)
-        ledgerNavigation = UUID()
+        ledgerList = UUID()
         tab = 1
     }
 

@@ -144,9 +144,7 @@ struct BookSettingsLink: View {
     @EnvironmentObject private var mirror: BookCoordinator
     @EnvironmentObject private var model: AssistantModel
     var body: some View {
-        NavigationLink {
-            BookSettings()
-        } label: {
+        NavigationLink(value: TodayDestination.settings) {
             LabeledContent {
                 Text(mirror.status(model)).font(.subheadline)
             } label: {
@@ -156,7 +154,7 @@ struct BookSettingsLink: View {
     }
 }
 
-private struct BookSettings: View {
+struct BookSettings: View {
     @EnvironmentObject private var model: AssistantModel
     @EnvironmentObject private var day: DayModel
     @EnvironmentObject private var mirror: BookCoordinator
@@ -164,7 +162,7 @@ private struct BookSettings: View {
     var body: some View {
         Form {
             Section {
-                NavigationLink { ArchiveView() } label: {
+                NavigationLink(value: TodayDestination.archive) {
                     Label("加密备份与恢复", systemImage: "lock.doc")
                 }.accessibilityIdentifier("archiveBook")
             }

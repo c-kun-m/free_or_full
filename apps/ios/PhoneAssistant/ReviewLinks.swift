@@ -3,7 +3,7 @@ import SwiftUI
 /// The report and the day view share exactly the same inbox boundaries.
 /// Use individual buttons so a list row cannot activate two destinations.
 struct ReviewLinks: View {
-    @Binding var window: PaymentWindow?
+    let openReview: (PaymentWindow) -> Void
     let coverage: SpendingCoverage
     let filter: SpendingFilter
     let interval: DateInterval
@@ -11,7 +11,7 @@ struct ReviewLinks: View {
     let showUnmarked: () -> Void
 
     private func open(_ channel: ChannelSelection) {
-        window = PaymentWindow(interval: interval, channel: channel, through: through)
+        openReview(PaymentWindow(interval: interval, channel: channel, through: through))
     }
 
     var body: some View {

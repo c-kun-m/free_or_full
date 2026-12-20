@@ -107,7 +107,7 @@ struct SpendingReportView: View {
             }
             if row.coverage != SpendingCoverage() || pendingOnly {
                 if !pendingOnly { Divider() }
-                ReviewLinks(window: $review, coverage: row.coverage, filter: report.question.filter,
+                ReviewLinks(openReview: { review = $0 }, coverage: row.coverage, filter: report.question.filter,
                             interval: row.interval, through: report.created) {
                     openDetails(report.question.period, row.offset, report.question.filter.unmarked)
                 }

@@ -6,9 +6,7 @@ struct PaymentInboxLink: View {
     @State private var count = 0
 
     var body: some View {
-        NavigationLink {
-            PaymentInboxView()
-        } label: {
+        NavigationLink(value: TodayDestination.payments(nil)) {
             HStack {
                 Label("交易线索", systemImage: "tray")
                 Spacer()
@@ -176,7 +174,7 @@ struct PaymentInboxView: View {
                     }.font(.caption).foregroundStyle(.secondary)
                 }
             }
-            NavigationLink("如何设置通知自动化") { PaymentSetupView() }
+            NavigationLink("如何设置通知自动化", value: TodayDestination.paymentSetup)
                 .accessibilityIdentifier("paymentSetup")
         } header: {
             Text("允许接收")
@@ -252,7 +250,7 @@ struct PaymentInboxView: View {
     }
 }
 
-private struct PaymentSetupView: View {
+struct PaymentSetupView: View {
     var body: some View {
         List {
             Section("1  选择通知来源") {

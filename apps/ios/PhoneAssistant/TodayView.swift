@@ -15,13 +15,18 @@ extension ExpenseKind {
     }
 }
 
+enum TodayDestination: Hashable {
+    case agenda, activities, payments(PaymentWindow?), settings, archive, paymentSetup, watch
+}
+
 struct TodayView: View {
+    @Binding var path: [TodayDestination]
+    let listID: UUID
     @EnvironmentObject private var day: DayModel
     @EnvironmentObject private var agenda: AgendaModel
     @Environment(\.scenePhase) private var scenePhase
     @State private var removing: Expense?
     @State private var showBreakdown = false
-    @State private var review: PaymentWindow?
 
     private var header: String {
         if day.offset == 0 { return day.period.label(0) }
@@ -42,15 +47,15 @@ struct TodayView: View {
         List {
             AgendaSection()
             Section {
-                ExpenseOverview(header: header, showBreakdown: $showBreakdown, review: $review)
+                ExpenseOverview(header: header, showBreakdown: $showBreakdown) { window in
+                    path.append(.payments(window))
+                }
             }.listRowInsets(EdgeInsets())
             Section {
                 ActivityLink()
                 PaymentInboxLink()
                 BookSettingsLink()
-                NavigationLink {
-                    ReminderCheckView()
-                } label: {
+                NavigationLink(value: TodayDestination.watch) {
                     Label("手表提醒测试", systemImage: "applewatch")
                 }.accessibilityIdentifier("reminderCheck")
             }
@@ -115,8 +120,20 @@ struct TodayView: View {
                 Text("总额只含已保存支出。交易线索按通知或接收时间归属，核对后才会计入。")
             }
         }
+        // Reset only the scroll position when opening a report's details.
+        .id(listID)
         .navigationTitle("今日")
-        .navigationDestination(item: $review) { window in PaymentInboxView(window: window) }
+        .navigationDestination(for: TodayDestination.self) { destination in
+            switch destination {
+            case .agenda: AgendaList()
+            case .activities: ActivityDashboard()
+            case .payments(let window): PaymentInboxView(window: window)
+            case .settings: BookSettings()
+            case .archive: ArchiveView()
+            case .paymentSetup: PaymentSetupView()
+            case .watch: ReminderCheckView()
+            }
+        }
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 Button { day.sticker = StickerPrompt(text: "") } label: {
@@ -156,7 +173,7 @@ private struct ExpenseOverview: View {
     @EnvironmentObject private var day: DayModel
     let header: String
     @Binding var showBreakdown: Bool
-    @Binding var review: PaymentWindow?
+    let review: (PaymentWindow) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 17) {
@@ -212,7 +229,7 @@ private struct ExpenseOverview: View {
             }
             if day.coverage != SpendingCoverage() {
                 Divider()
-                ReviewLinks(window: $review, coverage: day.coverage, filter: day.filter, interval: day.interval,
+                ReviewLinks(openReview: review, coverage: day.coverage, filter: day.filter, interval: day.interval,
                             through: day.lastRefresh) {
                     day.apply(day.filter.unmarked)
                 }
