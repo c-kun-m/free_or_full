@@ -1,0 +1,100 @@
+"""Check independent evidence replay with small artificial artifacts."""
+import hashlib
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+from verify_evidence import HOSTS, distribution, manifest, paired
+
+
+def write_pairs(folder):
+    profile = dict(mode='original', legacy=dict(journal='wal', initial=1, synchronous=1),
+                   native=dict(journal='wal', initial=2, synchronous=2))
+    result = dict(connections=50, rounds=10, unit='ms', persistence=profile)
+    samples = {h: [dict(first=[2]*50, cancelled=[2 if h == 'legacy' else 3]*50)]*2 for h in HOSTS}
+    for i in range(1, 11):
+        run = dict(round=i, sequence=list(HOSTS if i % 2 else HOSTS[::-1]), samples=samples,
+                   persistence=profile)
+        (folder / f'round-{i:02}.json').write_text(json.dumps(run), encoding='utf8')
+    for key, b in [('first', 2), ('cancelled', 3)]:
+        old = dict(n=100, p50=2, p95=2, max=2)
+        new = dict(n=100, p50=b, p95=b, max=b)
+        result[key] = dict(perRound=[dict(round=i, legacy=old, native=new) for i in range(1, 11)],
+                           pooled=dict(legacy=dict(old, n=1000, p99=2), native=dict(new, n=1000, p99=b)),
+                           medianP95=dict(legacy=2, native=b, deltaMs=b-2, relative=b/2-1),
+                           medianPairedDeltaMs=b-2, roundsWithin10Percent=10 if b == 2 else 0,
+                           within10Percent=b == 2)
+    (folder/'summary.json').write_text(json.dumps(result), encoding='utf8')
+
+
+class EvidenceTests(unittest.TestCase):
+    def test_nearest_rank_not_interpolated_across_slow_outliers(self):
+        samples = list(range(1000, 0, -1))
+        self.assertEqual(distribution(samples), dict(n=1000, p50=500, p95=950, p99=990, max=1000))
+        self.assertNotIn('p99', distribution(samples[:100]))
+
+    def test_failing_target_is_a_valid_measurement(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write_pairs(root)
+            data = paired(root, False)
+            self.assertTrue(data['first']['within10Percent'])
+            self.assertFalse(data['cancelled']['within10Percent'])
+            with self.assertRaises(ValueError):
+                paired(root, True)
+            file = root/'summary.json'
+            base = json.loads(file.read_bytes())
+            for key, value in [('within10Percent', True), ('within10Percent', 0), ('roundsWithin10Percent', 1)]:
+                changed = dict(base, cancelled=dict(base['cancelled'], **{key: value}))
+                file.write_text(json.dumps(changed), encoding='utf8')
+                with self.assertRaises(ValueError):
+                    paired(root, False)
+
+    def test_rejects_round_order_drift_incomplete_or_invalid_raw_samples(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write_pairs(root)
+            path = root/'round-02.json'
+            original = path.read_bytes()
+            for problem in ('order', 'missing', 'boolean', 'outlier', 'persistence'):
+                with self.subTest(problem=problem):
+                    obj = json.loads(original)
+                    sample = obj['samples']['native'][0]['cancelled']
+                    if problem == 'order':
+                        obj['sequence'].reverse()
+                    elif problem == 'missing':
+                        sample.pop()
+                    elif problem == 'boolean':
+                        sample[13] = True
+                    elif problem == 'outlier':
+                        sample[-1] = 300
+                    else:
+                        obj['persistence']['legacy']['synchronous'] = 2
+                    path.write_text(json.dumps(obj), encoding='utf8')
+                    with self.assertRaises(ValueError):
+                        paired(root, False)
+
+    def test_manifest_checks_every_file_and_rejects_unsafe_names(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            index = root/'SHA256SUMS.txt'
+            app = root/'data/sample.json'
+            app.parent.mkdir()
+            app.write_bytes(b'[]')
+            digest = hashlib.sha256(app.read_bytes()).hexdigest()
+            entry = digest + '  data/sample.json\n'
+            index.write_text(entry, encoding='utf8')
+            self.assertEqual(manifest(root), 1)
+            for text in ['', entry*2, entry + digest + '  ../file', digest + '  other.json']:
+                index.write_text(text, encoding='utf8')
+                with self.assertRaises(ValueError):
+                    manifest(root)
+            index.write_text(entry, encoding='utf8')
+            app.write_bytes(b'{}')
+            with self.assertRaises(ValueError):
+                manifest(root)
+
+
+if __name__ == '__main__':
+    unittest.main()
