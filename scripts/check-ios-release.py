@@ -94,9 +94,10 @@ def run(archive, binary, features=False, compact=False):
             result = subprocess.run([
                 'xcodebuild', 'test', '-project', 'PhoneAssistant.xcodeproj', '-scheme', 'PhoneAssistant',
                 '-destination', 'platform=iOS Simulator,id=' + device, '-derivedDataPath', str(temp / 'build'),
-                '-parallel-testing-enabled', 'NO', '-only-testing:PhoneAssistantUITests/ReleaseFlowUITests',
+                '-parallel-testing-enabled', 'NO', '-enableCodeCoverage', 'NO',
+                '-only-testing:PhoneAssistantUITests/ReleaseFlowUITests',
                 'CODE_SIGNING_ALLOWED=NO'
-            ], cwd=temp, timeout=480, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace')
+            ], cwd=temp, timeout=900, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace')
             stages = check_run(result.stdout, result.returncode, features)
         if features:
             counts = models.verified_counts()

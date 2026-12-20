@@ -175,12 +175,13 @@ def payment_flow(temp, device, result, channel=False):
     subprocess.run(['xcodegen', 'generate'], cwd=temp, check=True)
     args = ['xcodebuild', 'test', '-project', 'PhoneAssistant.xcodeproj', '-scheme', 'PhoneAssistant',
             '-destination', f'platform=iOS Simulator,id={device}', '-derivedDataPath', str(temp/'build'),
-            '-parallel-testing-enabled', 'NO', f'-only-testing:PhoneAssistantUITests/{kind}FlowUITests',
+            '-parallel-testing-enabled', 'NO', '-enableCodeCoverage', 'NO',
+            f'-only-testing:PhoneAssistantUITests/{kind}FlowUITests',
             'CODE_SIGNING_ALLOWED=NO']
     if result:
         args.extend(['-resultBundlePath', str(result.resolve())])
     try:
-        subprocess.run(args, cwd=temp, check=True, timeout=480)
+        subprocess.run(args, cwd=temp, check=True, timeout=900)
     finally:
         subprocess.run(['xcrun', 'simctl', 'uninstall', device, probe], check=False)
 

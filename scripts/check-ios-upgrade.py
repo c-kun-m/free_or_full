@@ -81,7 +81,8 @@ def run(before, after, compact):
             result = subprocess.run([
                 'xcodebuild', 'test', '-project', 'PhoneAssistant.xcodeproj', '-scheme', 'PhoneAssistant',
                 '-destination', 'platform=iOS Simulator,id=' + device, '-derivedDataPath', str(temp/'build'),
-                '-parallel-testing-enabled', 'NO', '-only-testing:PhoneAssistantUITests/UpgradeFlowUITests/' + case,
+                '-parallel-testing-enabled', 'NO', '-enableCodeCoverage', 'NO',
+                '-only-testing:PhoneAssistantUITests/UpgradeFlowUITests/' + case,
                 'CODE_SIGNING_ALLOWED=NO'
             ], cwd=temp, timeout=480, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace')
             stages += check_run(result.stdout, result.returncode, case)

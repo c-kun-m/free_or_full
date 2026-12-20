@@ -92,11 +92,14 @@ def main():
             subprocess.run(['xcodegen','generate'],cwd=temp,check=True)
             cmd = ['xcodebuild','test','-project','PhoneAssistant.xcodeproj','-scheme','PhoneAssistant',
                    '-destination','platform=iOS Simulator,id='+device,'-derivedDataPath',str(temp / 'build'),
-                   '-parallel-testing-enabled','NO','-only-testing:PhoneAssistantUITests/LocalFlowUITests',
+                   '-parallel-testing-enabled','NO','-enableCodeCoverage','NO',
+                   '-only-testing:PhoneAssistantUITests/LocalFlowUITests',
                    'CODE_SIGNING_ALLOWED=NO']
             if args.result:
                 cmd.extend(['-resultBundlePath',str(args.result.resolve())])
-            subprocess.run(cmd,cwd=temp,check=True,timeout=480)
+            # Native tests already collect coverage. On a hosted Mac the UI
+            # case passed but xcodebuild was still serializing results at 480s.
+            subprocess.run(cmd,cwd=temp,check=True,timeout=900)
             models.verified_counts()
             print('iOS local UI verified one answered photo, one interrupted before text, one ranking and consent reset')
 
