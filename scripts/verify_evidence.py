@@ -7,6 +7,7 @@ External authentication, Xcode execution and inference are outside this command.
 """
 import argparse
 from collections import Counter
+from copy import deepcopy
 import hashlib
 import json
 import math
@@ -16,6 +17,7 @@ import runpy
 from statistics import median
 import tempfile
 
+import eval_archive
 import eval_delivery
 import eval_interrupt
 import eval_soak
@@ -211,6 +213,28 @@ def simulator(folder):
                 archiveSha256=next(iter(hashes))[0])
 
 
+def mixed_archive(run):
+    """Restore the original event order, then recompute grades and usage from receipts."""
+    info = run['index']
+    build = dict(id='index', count=info['records'], dimensions=info['dimensions'],
+                 build_ms=info['build_ms'], batches=run['index_batches'])
+    rows = deepcopy(run['rows'])
+    separate = run.get('separate', False)
+    require(type(separate) is bool and run['answers'] is True, 'wrong archive mode')
+    if separate:
+        rows.sort(key=lambda r: r['generation_number'])
+    result = eval_archive.analyze([build, *rows], True, run.get('scope', ''), separate, run.get('only', ''))
+    # The first two frozen revisions retained raw calls but predate the
+    # cached-input subtotal. All other fields and the raw rows must match.
+    if run['source'].startswith(('b1f27bbb444b', '53ad1715a28c')):
+        for table in [result['summary'], result['without_ambiguous'], *result['themes'].values()]:
+            for entry in table.values():
+                entry.pop('cached_input', None)
+    for key, value in result.items():
+        require(same(value, run.get(key, {})), 'shared archive mismatch in '+key)
+    return sum('output' in row for row in rows)
+
+
 def recheck(folder):
     count = manifest(folder)
     tasks = []
@@ -228,6 +252,9 @@ def recheck(folder):
     stats = {k: v for k, v in report.items() if k not in ('items', 'tasks')}
     stats.update(questions=len(report['tasks']), assessment=assessment(report, ratings), decisions_sha256=digest)
     require(same(stats, load_file(folder/'review/browser/summary.json')[0]), 'recall report differs')
+    reports = sorted((data/'index').glob('*/run-*.json'))
+    require(len(reports) == 20, 'missing archive experiments')
+    generated = sum(mixed_archive(load_file(f)[0]) for f in reports)
     perf = data / 'performance'
     for name, module in [('delivery', eval_delivery), ('interrupt', eval_interrupt)]:
         run, _ = load_file(perf/name/(name+'.json'))
@@ -240,7 +267,7 @@ def recheck(folder):
         require(same((result['cycles'], result['interval_ms'], result.get('replace_every', 0),
                       result.get('signals', False)), workload), 'wrong soak workload')
         soaks[name] = result['counts']['Iter']
-    return dict(checkedFiles=count, taskRounds=tasks, recallQuestions=stats['questions'],
+    return dict(checkedFiles=count, taskRounds=tasks, recallQuestions=stats['questions'], archiveAnswers=generated,
                 recallPairs=len(report['items']), vision=images(folder), soakCycles=soaks,
                 simulator=simulator(data/'simulator'),
                 original=paired(perf/'wss-original', False), diagnostic=paired(perf/'wss-full', True))

@@ -1,11 +1,14 @@
 """Check independent evidence replay with small artificial artifacts."""
 import hashlib
+from copy import deepcopy
 import json
 from pathlib import Path
 import tempfile
 import unittest
 
-from verify_evidence import HOSTS, distribution, manifest, paired
+from eval_archive import analyze
+from test_eval_archive import example
+from verify_evidence import HOSTS, distribution, manifest, mixed_archive, paired
 
 
 def write_pairs(folder):
@@ -29,6 +32,23 @@ def write_pairs(folder):
 
 
 class EvidenceTests(unittest.TestCase):
+    def test_shared_experiments_require_actual_grades_and_complete_usage_receipts(self):
+        run = analyze(example(True), True)
+        run.update(answers=True, source='b'*40)
+        self.assertEqual(mixed_archive(run), 616)
+        for error in ('missing', 'support', 'usage', 'order'):
+            bad = deepcopy(run)
+            if error == 'missing':
+                bad['rows'].pop()
+            elif error == 'support':
+                bad['summary']['default']['supported'] += 1
+            elif error == 'usage':
+                bad['rows'][0]['chat']['input_tokens'] += 1
+            else:
+                bad['rows'].reverse()
+            with self.subTest(error=error), self.assertRaises(ValueError):
+                mixed_archive(bad)
+
     def test_nearest_rank_not_interpolated_across_slow_outliers(self):
         samples = list(range(1000, 0, -1))
         self.assertEqual(distribution(samples), dict(n=1000, p50=500, p95=950, p99=990, max=1000))
