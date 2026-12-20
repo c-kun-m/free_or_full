@@ -1,5 +1,7 @@
 """Adversarial controls for the delivery checks. No simulator, service or model."""
 from copy import deepcopy
+import hashlib
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -9,6 +11,27 @@ import verify_v08 as check
 
 
 class DeliveryTests(unittest.TestCase):
+    def test_live_followups_require_distinct_samples_and_the_packaged_executable(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(check, 'followups', return_value={}) as compute:
+            folder = Path(tmp)
+            binary = folder / 'sample.exe'
+            binary.write_bytes(b'offline test')
+            sha = hashlib.sha256(binary.read_bytes()).hexdigest()
+            for n in (1, 2, 3):
+                sample = dict(binarySha256=sha, rows=[{'example': n}])
+                (folder / f'run-{n}.json').write_text(json.dumps(sample), encoding='utf8')
+            self.assertTrue(check.followup_runs(folder, binary)['binaryChecked'])
+            binary.write_bytes(b'different')
+            with self.assertRaises(ValueError):
+                check.followup_runs(folder, binary)
+            (folder / 'run-1.json').write_bytes((folder / 'run-3.json').read_bytes())
+            with self.assertRaises(ValueError):
+                check.followup_runs(folder)
+            (folder / 'run-1.json').unlink()
+            with self.assertRaises(ValueError):
+                check.followup_runs(folder)
+            compute.assert_called_once_with(folder)
+
     def test_text_judgment_cannot_depend_on_the_source_or_claim_unseen_results(self):
         answer = dict(status='pass', output='公交', failed=False, supported=True)
         report = dict(receipt='trial', items=[dict(id='H01', trial=1, default=answer, hybrid=answer)])

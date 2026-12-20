@@ -23,7 +23,7 @@ from eval_local_features import score_image
 from evalkit.chart_audit import audit_chart
 from evalkit.paired_memory import assessment, compare, load_file, page
 from evalkit.rescore import audit
-from verify_evidence import manifest, paired, require, same
+from verify_evidence import followups, manifest, paired, require, same
 
 HERE = Path(__file__).resolve().parent
 BENCH = runpy.run_path(str(HERE / 'check-ios-channels.py'))
@@ -223,22 +223,34 @@ def scores(folder):
     return totals
 
 
-def performance(folder):
+def followup_runs(folder, windows=None):
+    expected = [folder / f'run-{n}.json' for n in range(1, 4)]
+    require(sorted(folder.glob('run-*.json')) == expected, 'missing follow-up round')
+    runs = [read(path) for path in expected]
+    require(len({json.dumps(r['rows'], sort_keys=True) for r in runs}) == 3, 'duplicate follow-up samples')
+    if windows is not None:
+        sha = hashlib.sha256(windows.read_bytes()).hexdigest()
+        require(all(r['binarySha256'] == sha for r in runs), 'different Windows binary')
+    return dict(binaryChecked=windows is not None, **followups(folder))
+
+
+def performance(folder, windows=None):
     for name, module in [('delivery', eval_delivery), ('interrupt', eval_interrupt)]:
         data = read(folder / name / (name+'.json'))
         require(same(module.summarize(data), data['summary']), 'different performance observations')
     soak = eval_soak.replay(folder / 'soak')
     require(same((soak['cycles'], soak['interval_ms'], soak['replace_every'], soak['phases'], soak['signals']),
                  (1200, 3000, 40, True, True)), 'different soak conditions')
-    return dict(cycles=soak['counts']['Iter'], original=paired(folder / 'original', False),
+    return dict(cycles=soak['counts']['Iter'], followups=followup_runs(folder / 'followup', windows),
+                original=paired(folder / 'original', False),
                 diagnostic=paired(folder / 'diagnostic', True))
 
 
-def recheck(folder, app=None, binary=None, *, agent_only=False):
+def recheck(folder, app=None, binary=None, *, agent_only=False, windows=None):
     files = manifest(folder)
     agent = dict(files=files, tasks=scores(folder / 'tasks'),
                 memory=memory(folder / 'models'), images=vision(folder / 'models'),
-                performance=performance(folder / 'performance'))
+                performance=performance(folder / 'performance', windows))
     if agent_only:
         return dict(scope='agent only, iOS and release not checked', **agent)
     return dict(scope='full evidence', ledger=ledger(folder / 'ios'), screens=screens(folder / 'ios'),
@@ -250,12 +262,14 @@ def main():
     args.add_argument('folder', type=Path, help='Extracted PhoneAssistant-v08-Evidence directory')
     args.add_argument('--simulator', type=Path, help='Also verify the standalone simulator ZIP')
     args.add_argument('--binary', type=Path, help='Also match the packaged Mac arm64 companion')
+    args.add_argument('--windows', type=Path, help='Match the Windows executable used for real-model follow-ups')
     args.add_argument('--agent-only', action='store_true', help='Check model and agent trials only, excluding iOS')
     options = args.parse_args()
     if options.agent_only and (options.simulator or options.binary):
         args.error('Release checks require the complete iOS evidence')
     try:
-        result = recheck(options.folder, options.simulator, options.binary, agent_only=options.agent_only)
+        result = recheck(options.folder, options.simulator, options.binary, agent_only=options.agent_only,
+                         windows=options.windows)
         print(json.dumps(result, indent=2, allow_nan=False))
     except (OSError, ValueError, TypeError, LookupError, OverflowError,
             RecursionError, AttributeError, zipfile.BadZipFile) as exc:
