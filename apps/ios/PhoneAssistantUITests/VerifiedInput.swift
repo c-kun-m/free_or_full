@@ -11,8 +11,11 @@ extension XCTestCase {
         for character in question {
             expected.append(character)
             field.typeText(String(character))
+            // A single accessibility snapshot can take over four seconds on
+            // a busy hosted runner. Keep the exact prefix check for every key.
+            if field.value as? String == expected { continue }
             let typed = NSPredicate(format: "value == %@", expected)
-            XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: typed, evaluatedWith: field)], timeout: 4),
+            XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: typed, evaluatedWith: field)], timeout: 15),
                            .completed, "Typed text must exactly match the synthetic question")
         }
     }

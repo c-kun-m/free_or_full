@@ -13,13 +13,17 @@ concurrency:
 jobs:
   simulator:
     runs-on: macos-15
-    timeout-minutes: 35
+    timeout-minutes: 60
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     steps:
       - uses: actions/checkout@v4
       - name: Install project generator
         run: brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+      - name: Use the same simulator for all ledger and loopback checks
+        run: |
+          device=$(python3 -c 'import runpy; print(runpy.run_path("scripts/check-ios-loopback.py")["first_iphone"]())')
+          echo "PA_IOS_SIMULATOR=$device" >> "$GITHUB_ENV"
       - name: Build and test native iOS client
         run: bash scripts/check-ios.sh
       - name: Exercise payment delivery and review with synthetic inputs
@@ -35,6 +39,8 @@ jobs:
           mkdir -p .local
           go -C backend build -trimpath -o ../.local/assistant ./cmd/assistant
           python3 scripts/check-ios-loopback.py --local-features --report apps/ios/build/loopback.json
+      - name: Free the ledger simulator before booting the disposable photo devices
+        run: xcrun simctl shutdown "$PA_IOS_SIMULATOR"
       - name: Verify photo selection, local chart checks and one-use memory consent
         run: python3 -B scripts/check-ios-local-ui.py --binary .local/assistant --result apps/ios/build/local-ui.xcresult
       - name: Verify manual pairing and two restarts in the packaged Release
