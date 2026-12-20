@@ -81,7 +81,7 @@ struct PaymentItem: Sendable, Identifiable, Equatable {
         // The editable title can be synchronized, so do not encode the
         // notification source or the payment channel in its default value.
         return Expense(id: id, date: date, title: "日常消费", fen: match.fen,
-                       source: "import", channel: match.isWeChat ? .wechat : nil)
+                       source: "import", channel: channel)
     }
 
     var draft: ExpenseDraft? {

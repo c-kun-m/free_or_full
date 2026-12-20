@@ -97,7 +97,7 @@ enum PaymentFilter {
     // A bank app may mention WeChat in an unrelated merchant or support
     // message. Only suggest a channel from a labelled field or payment verb.
     private static let bankWeChat = try! NSRegularExpression(
-        pattern: #"(?:^|[\s,;。!()])(?:(?:交易渠道|支付渠道|渠道|支付方式|付款方式|交易方式)\s*+(?:[:为]\s*+)?微信(?:支付)?|微信支付)(?=$|[\s,;。!()]|消费|支出|扣款|退款|已扣款|实付)|(?:在|通过|经由|使用)微信支付(?=消费|支出|扣款|退款|已扣款|实付)"#)
+        pattern: #"(?:(?:^|[\s,;。!()])(?:交易渠道|支付渠道|渠道|支付方式|付款方式|交易方式)\s*+(?:[:为]\s*+)?微信(?:支付)?|(?:^|[\r\n,;。!()])[\t\p{Zs}]*+微信支付)(?=$|[\s,;。!()]|消费|支出|扣款|退款|已扣款|实付)|(?:在|通过|经由|使用)微信支付(?=消费|支出|扣款|退款|已扣款|实付)"#)
     private static let competingChannel = try! NSRegularExpression(
         pattern: #"(?:交易渠道|支付渠道|渠道|支付方式|付款方式|交易方式)\s*+(?:[:为]\s*+)?(?:支付宝|银联|云闪付|现金|银行卡直付)"#)
 

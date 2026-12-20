@@ -39,6 +39,7 @@ final class SpendingReportTests: XCTestCase {
             ("今天和昨天总共花了多少钱", .init(period: .day, offset: 0, detail: .together(-1))),
             ("今天餐饮花了多少钱", .init(period: .day, offset: 0, category: .food, detail: .category)),
             ("本月交通支出多少", .init(period: .month, offset: 0, category: .transport, detail: .category)),
+            ("本周微信支付花了多少", .init(period: .week, offset: 0, channel: .only(.wechat), detail: .category)),
             ("上个月的日用总支出", .init(period: .month, offset: -1, category: .daily, detail: .category)),
             ("前天和昨天餐饮花了多少钱", .init(period: .day, offset: -2, category: .food, detail: .separate(-1))),
             ("给我一份上周支出简报", .init(period: .week, offset: -1, detail: .brief)),
@@ -48,14 +49,16 @@ final class SpendingReportTests: XCTestCase {
         for (phrase, expected) in cases { XCTAssertEqual(try question(phrase), expected, phrase) }
         for unsupported in ["今天咖啡花了多少钱", "今天午饭和晚饭花了多少钱", "今天在哪儿花了多少钱",
                             "今天哪一笔花了多少钱", "今天午饭比昨天花了多少钱", "昨天和上个月花了多少钱",
-                            "昨天和昨日总支出", "今天和昨天还有前天花了多少", "本周微信支付花了多少",
+                            "昨天和昨日总支出", "今天和昨天还有前天花了多少", "本周微信和支付宝花了多少",
                             "给我一份下个月的支出简报", "这个月餐饮和交通花了多少钱", "昨天与今天退款多少钱"] {
             guard case .clarify = LocalCommand.parse(unsupported) else { return XCTFail(unsupported) }
         }
         let command = try XCTUnwrap(LocalCommand.parse("上周支出简报"))
         XCTAssertEqual(WakeWindow.query("上周支出简报", enabled: true), command)
         XCTAssertNil(WakeWindow.query("上周支出简报", enabled: false))
-        XCTAssertNil(WakeWindow.query("本月微信支付花了多少", enabled: true))
+        XCTAssertEqual(WakeWindow.query("本月微信支付花了多少", enabled: true),
+                       .spendingReport(.init(period: .month, offset: 0, channel: .only(.wechat), detail: .category)))
+        XCTAssertNil(WakeWindow.query("本月微信和支付宝花了多少", enabled: true))
     }
 
     func testLeapMonthBoundaryCorrectionsAndUnconfirmedSignals() async throws {

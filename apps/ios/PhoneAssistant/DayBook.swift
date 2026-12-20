@@ -63,6 +63,9 @@ final class BookConnection {
             payload TEXT NOT NULL, PRIMARY KEY(kind,id));
         CREATE INDEX IF NOT EXISTS day_range ON day_entries(kind,stamp DESC,id DESC);
         CREATE INDEX IF NOT EXISTS expense_match ON day_entries(amount,stamp) WHERE kind='expense';
+        CREATE INDEX IF NOT EXISTS expense_totals ON day_entries(stamp,category,amount) WHERE kind='expense';
+        CREATE INDEX IF NOT EXISTS expense_channel ON day_entries(json_extract(payload,'$.channel'),stamp,category,amount)
+            WHERE kind='expense';
         CREATE TABLE IF NOT EXISTS expense_history(
             id TEXT NOT NULL,revision INTEGER NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(id,revision));
         CREATE TABLE IF NOT EXISTS book_setup(
@@ -152,9 +155,9 @@ actor DayBook {
 
     func close() { opened = nil }
 
-    func transaction<T>(_ work: (BookConnection) throws -> T) throws -> T {
+    func transaction<T>(deferred: Bool = false, _ work: (BookConnection) throws -> T) throws -> T {
         let conn = try connection()
-        try conn.write("BEGIN IMMEDIATE")
+        try conn.write(deferred ? "BEGIN DEFERRED" : "BEGIN IMMEDIATE")
         do {
             let result = try work(conn)
             try conn.write("COMMIT")
@@ -307,21 +310,70 @@ actor DayBook {
     func spendingReport(_ question: SpendingQuestion, at now: Date,
                         calendar: Calendar = BookPeriod.calendar) throws -> SpendingReport {
         let intervals = question.intervals(at: now, calendar: calendar)
-        return try SpendingReport(question, intervals: intervals, groups: spendingGroups(intervals, through: now),
-                                  at: now, timeZone: calendar.timeZone)
+        let filter = question.filter
+        let pending = question.detail == .pending
+        // Keep the ledger, missing tags, and notice counts in one read
+        // transaction, including when an App Intent uses a second connection.
+        return try transaction(deferred: true) { _ in
+            let groups = pending ? Array(repeating: Spending(groups: []), count: intervals.count) :
+                try spendingGroups(intervals, filter: filter, through: now)
+            let inbox = pending || question.channel != .all ? try paymentInbox() : PaymentInbox()
+            let coverage = try intervals.map { span in
+                try spendingCoverage(filter, in: span, through: now, inbox: inbox, pendingOnly: pending)
+            }
+            return try SpendingReport(question, intervals: intervals, groups: groups, coverage: coverage,
+                                      at: now, timeZone: calendar.timeZone)
+        }
     }
 
-    // A single SELECT takes one snapshot, even if another connection imports
-    // records during a comparison. Read only aggregates and never inbox rows.
-    private func spendingGroups(_ intervals: [DateInterval], through date: Date? = nil) throws -> [Spending] {
-        guard (1...2).contains(intervals.count) else { throw BookError.invalid }
+    private func spendingCoverage(_ filter: SpendingFilter, in interval: DateInterval, through date: Date,
+                                  inbox: PaymentInbox, pendingOnly: Bool) throws -> SpendingCoverage {
+        var unmarked = 0
+        if case .only = filter.channel, !pendingOnly {
+            var args = [Field]()
+            let predicate = try expensePredicate(interval, filter: filter.unmarked, through: date, fields: &args)
+            unmarked = try connection().read("SELECT count(*) FROM day_entries WHERE " + predicate, args) {
+                Int(sqlite3_column_int64($0, 0))
+            }.first ?? 0
+        }
+        return SpendingCoverage(filter: filter, interval: interval, through: date, inbox: inbox, unmarked: unmarked)
+    }
+
+    // Use the same predicate for totals, unknown tags and paged details.
+    // The expression index is derived from the canonical Codable payload,
+    // including NULL for old rows. No second channel value can fall out of sync.
+    private func expensePredicate(_ interval: DateInterval, filter: SpendingFilter,
+                                  through date: Date?, fields: inout [Field]) throws -> String {
         let end = try date.map { try stamp($0) + 1 } ?? Int64.max
+        fields += [.number(try stamp(interval.start)), .number(min(end, try stamp(interval.end)))]
+        var sql = "kind='expense' AND stamp>=? AND stamp<?"
+        switch filter.channel {
+        case .all: break
+        case .only(let channel):
+            sql += " AND json_extract(payload,'$.channel')=?"
+            fields.append(.text(channel.rawValue))
+        case .unmarked:
+            sql += " AND json_extract(payload,'$.channel') IS NULL"
+        }
+        if let category = filter.category {
+            sql += " AND category=?"
+            fields.append(.text(category.rawValue))
+        }
+        return sql
+    }
+
+    private func spendingGroups(_ intervals: [DateInterval], filter: SpendingFilter = .init(),
+                                through date: Date? = nil) throws -> [Spending] {
+        guard (1...2).contains(intervals.count) else { throw BookError.invalid }
         var fields = [Field]()
+        // With no channel predicate SQLite may prefer day_range(kind,stamp,id)
+        // and fetch full payload pages. Expense totals need only this index.
+        let indexHint = filter.channel == .all ? "INDEXED BY expense_totals" : ""
         let parts = try intervals.enumerated().map { index, interval in
-            fields += [.number(try stamp(interval.start)), .number(min(end, try stamp(interval.end)))]
+            let predicate = try expensePredicate(interval, filter: filter, through: date, fields: &fields)
             return """
-                SELECT category,count(*),sum(amount),\(index) FROM day_entries
-                WHERE kind='expense' AND stamp>=? AND stamp<? GROUP BY category
+                SELECT category,count(*),sum(amount),\(index) FROM day_entries \(indexHint)
+                WHERE \(predicate) GROUP BY category
                 """
         }
         let sql = parts.joined(separator: " UNION ALL ") + " ORDER BY 4,3 DESC,1"
@@ -343,6 +395,30 @@ actor DayBook {
     }
 
     func overview(_ interval: DateInterval, count: Int) throws -> (Spending, [Expense]) {
-        (try spending(interval), try list(Expense.self, within: interval, limit: count))
+        try transaction(deferred: true) { _ in
+            (try spending(interval), try list(Expense.self, within: interval, limit: count))
+        }
+    }
+
+    func expensePage(_ interval: DateInterval, filter: SpendingFilter, through date: Date,
+                     limit: Int, offset: Int = 0) throws -> [Expense] {
+        guard (1...1000).contains(limit), offset >= 0 else { throw BookError.invalid }
+        var args = [Field]()
+        let predicate = try expensePredicate(interval, filter: filter, through: date, fields: &args)
+        args += [.number(Int64(limit)), .number(Int64(offset))]
+        return try connection().read("""
+            SELECT payload,revision,id FROM day_entries WHERE \(predicate)
+            ORDER BY stamp DESC,id DESC LIMIT ? OFFSET ?
+            """, args) { try decode(Expense.self, $0) }
+    }
+
+    func ledger(_ interval: DateInterval, filter: SpendingFilter, through date: Date,
+                limit: Int, offset: Int = 0) throws -> (Spending, [Expense], SpendingCoverage) {
+        try transaction(deferred: true) { _ in
+            let totals = try spendingGroups([interval], filter: filter, through: date)[0]
+            let items = try expensePage(interval, filter: filter, through: date, limit: limit, offset: offset)
+            let status = try spendingCoverage(filter, in: interval, through: date, inbox: paymentInbox(), pendingOnly: false)
+            return (totals, items, status)
+        }
     }
 }

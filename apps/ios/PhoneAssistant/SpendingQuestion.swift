@@ -4,6 +4,7 @@ import Foundation
 // bodies, model calls, mirror requests, or inference about missing purchases.
 struct SpendingQuestion: Equatable, Sendable {
     enum Detail: Equatable, Sendable {
+        case pending
         case category
         case brief
         case compare(Int)
@@ -13,78 +14,18 @@ struct SpendingQuestion: Equatable, Sendable {
     let period: BookPeriod
     let offset: Int
     var category: ExpenseKind?
+    var channel: ChannelSelection = .all
     let detail: Detail
 
     fileprivate var reference: Int? {
         switch detail {
-        case .category: nil
+        case .category, .pending: nil
         case .brief: offset - 1
         case .compare(let other), .together(let other), .separate(let other): other
         }
     }
 
-    static func parse(_ phrase: String, periods: [(String, BookPeriod, Int)]) -> LocalCommand {
-        let help = LocalCommand.clarify("请说清周期和账本分类，例如「本月餐饮支出多少」「上周支出简报」或「今天比昨天多花了多少钱」。本条未发送到电脑。")
-        var tail = phrase.trimmingCharacters(in: CharacterSet(charactersIn: "啊呢呀吗"))
-        func consume(_ choices: [String]) -> String? {
-            guard let matched = choices.first(where: { tail.hasPrefix($0) }) else { return nil }
-            tail.removeFirst(matched.count)
-            return matched
-        }
-        func interval() -> (BookPeriod, Int)? {
-            guard let match = periods.first(where: { tail.hasPrefix($0.0) }) else { return nil }
-            tail.removeFirst(match.0.count)
-            return (match.1, match.2)
-        }
-        _ = consume(["请问", "请"])
-        _ = consume(["帮我", "给我", "替我", "我想知道", "我想", "告诉我", "我"])
-        _ = consume(["生成一份", "写一份", "一份", "生成", "做个", "统计一下", "查一下", "看一下", "查看", "查查", "看看", "统计", "对比一下", "对比", "查"])
-        guard let (period, offset) = interval() else { return help }
-        let relation = consume(["相比", "比", "以及", "和", "与", "跟", "、"])
-        var other: Int?
-        if relation != nil {
-            guard let (unit, index) = interval(), unit == period, index != offset else { return help }
-            other = index
-        }
-        _ = consume(["，", ","])
-        _ = consume(["的", "我"])
-        let kind = ExpenseKind.allCases.first { tail.hasPrefix($0.rawValue) }
-        if let kind {
-            tail.removeFirst(kind.rawValue.count)
-            _ = consume(["的"])
-        }
-        func request(_ detail: Detail) -> LocalCommand {
-            .spendingReport(.init(period: period, offset: offset, category: kind, detail: detail))
-        }
-        if ["支出简报", "支出报告", "消费简报", "消费报告"].contains(tail) {
-            guard other == nil else { return help }
-            return request(.brief)
-        }
-        let modifier = consume(["总共", "一共", "合计", "合起来", "加起来", "总计", "分别", "各", "都"])
-        let direction = consume(["多", "少"])
-        let total = ["花了多少钱", "花了多少", "花多少钱", "花多少", "消费多少", "消费了多少", "消费了多少钱",
-                     "消费多少钱", "花费多少", "花费了多少", "花费多少钱", "花费了多少钱", "支出多少", "支出了多少",
-                     "支出多少钱", "支出了多少钱", "支出是多少", "总支出", "总支出多少", "总支出是多少",
-                     "支出合计", "支出统计", "账单", "花销", "花销多少", "花销是多少"]
-        let difference = ["支出差多少", "花销差多少", "支出差多少钱", "支出对比", "支出相差多少"].contains(tail)
-        guard total.contains(tail) || difference else { return help }
-        if let other {
-            let comparison = relation == "比" || relation == "相比" || difference
-            if comparison {
-                guard modifier == nil else { return help }
-                return request(.compare(other))
-            }
-            guard direction == nil else { return help }
-            if let modifier, !["分别", "各", "都"].contains(modifier) {
-                return request(.together(other))
-            }
-            if modifier == nil && ["总支出", "支出合计"].contains(tail) { return request(.together(other)) }
-            return request(.separate(other))
-        }
-        guard direction == nil, !difference, modifier != "分别", modifier != "各" else { return help }
-        if kind != nil { return request(.category) }
-        return .spending(period, offset)
-    }
+    var filter: SpendingFilter { SpendingFilter(channel: channel, category: category) }
 
     func intervals(at now: Date, calendar: Calendar = BookPeriod.calendar) -> [DateInterval] {
         ([offset] + [reference].compactMap { $0 }).map { period.interval(at: now, offset: $0, calendar: calendar) }
@@ -95,22 +36,41 @@ struct SpendingQuestion: Equatable, Sendable {
         return Spending(groups: summary.groups.filter { $0.kind == category })
     }
 
-    func answer(_ selected: [Spending]) throws -> String {
+    func answer(_ selected: [Spending], coverage: [SpendingCoverage]? = nil) throws -> String {
+        let notes = coverage ?? Array(repeating: SpendingCoverage(), count: selected.count)
+        guard selected.count == notes.count else { throw BookError.corrupt }
         guard selected.count == (reference == nil ? 1 : 2) else { throw BookError.corrupt }
         let current = selected[0]
         let label = period.label(offset)
-        func describe(_ data: Spending, _ index: Int) -> String {
+        if detail == .pending {
+            let review = notes[0].review
+            let scope = label + channel.spoken
+            var text = review.count > 0 ? scope + review.description + "。" : scope + "没有待核对的交易线索。"
+            if notes[0].unmarkedReview.count > 0 {
+                text += "另有 \(notes[0].unmarkedReview.count) 条线索渠道不明。"
+            }
+            return text + "只统计手机已收到的线索。"
+        }
+        func describe(_ data: Spending, _ index: Int, _ position: Int) -> String {
+            if channel != .all {
+                let periodName = period.label(index)
+                let scope = filter.label + "支出"
+                let amount = data.count > 0 ?
+                    "\(periodName)已确认\(scope) \(data.count) 笔，共 \(Yuan.display(data.fen))。" :
+                    "\(periodName)暂无已确认的\(scope)记录。"
+                return amount + notes[position].notes(for: filter)
+            }
             let name = period.label(index) + (index == 0 ? "截至现在" : "")
             let scope = name + (category?.rawValue ?? "")
             guard data.count > 0 else { return "\(scope)暂无记录。" }
             return "\(scope)已记 \(data.count) 笔，\(Yuan.display(data.fen))。"
         }
-        var text = describe(current, offset)
+        var text = describe(current, offset, 0)
         guard let reference else { return text }
         let previous = selected[1]
-        text += describe(previous, reference)
+        text += describe(previous, reference, 1)
         switch detail {
-        case .category, .separate: break
+        case .category, .pending, .separate: break
         case .together:
             let combined = current.fen.addingReportingOverflow(previous.fen)
             guard !combined.overflow else { throw BookError.corrupt }
@@ -155,27 +115,31 @@ struct SpendingQuestion: Equatable, Sendable {
 struct SpendingReport: Identifiable, Equatable, Sendable {
     struct Row: Identifiable, Equatable, Sendable {
         let label: String
+        let offset: Int
+        let coverage: SpendingCoverage
         let interval: DateInterval
         let totals: Spending
         var id: Date { interval.start }
     }
     let id = UUID()
+    let question: SpendingQuestion
     let created: Date
     let timeZone: TimeZone
     let rows: [Row]
     let text: String
 
     init(_ question: SpendingQuestion, intervals: [DateInterval], groups: [Spending],
-         at now: Date, timeZone: TimeZone) throws {
+         coverage: [SpendingCoverage], at now: Date, timeZone: TimeZone) throws {
+        self.question = question
         let offsets = [question.offset] + [question.reference].compactMap { $0 }
         guard offsets.count == intervals.count, offsets.count == groups.count else { throw BookError.corrupt }
         created = now
         self.timeZone = TimeZone(identifier: timeZone.identifier) ?? timeZone
         let selected = groups.map(question.select)
-        text = try question.answer(selected)
+        text = try question.answer(selected, coverage: coverage)
         rows = offsets.indices.map { i in
-            let title = question.period.label(offsets[i]) + (question.category?.rawValue ?? "")
-            return Row(label: title, interval: intervals[i], totals: selected[i])
+            let title = question.period.label(offsets[i]) + question.filter.label
+            return Row(label: title, offset: offsets[i], coverage: coverage[i], interval: intervals[i], totals: selected[i])
         }
     }
 }
