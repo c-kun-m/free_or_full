@@ -18,6 +18,7 @@ LAUNCH = runpy.run_path(str(HERE / 'try-simulator.py'))
 PACK = runpy.run_path(str(HERE / 'package-preview.py'))
 LOOP = runpy.run_path(str(HERE / 'check-ios-loopback.py'))
 INFERENCE = runpy.run_path(str(HERE / 'check-ios-inference.py'))
+RELEASE = runpy.run_path(str(HERE / 'check-ios-release.py'))
 
 
 def phone(name, state='Booted', model='iPhone-17'):
@@ -49,6 +50,23 @@ def bundle(extra=None, arch=b'\xcf\xfa\xed\xfe\x0c\x00\x00\x01', platform='iPhon
 
 
 class PreviewTests(unittest.TestCase):
+    def test_packaged_app_requires_both_restarts_and_successful_runner_exit(self):
+        stages = RELEASE['STEPS']
+        lines = ['Release check ' + s for s in stages]
+        verdict = "Test Case '-[PhoneAssistantUITests.ReleaseFlowUITests testPackagedAppPairsRestoresAndInterrupts]' passed (35 seconds)."
+        data = '\n'.join([*lines, verdict, '** TEST SUCCEEDED **'])
+        check = RELEASE['check_run']
+        self.assertEqual(check(data, 0), list(stages))
+        for failed in [data.replace('terminal', 'cancelled'), data.replace('restored', 'other'),
+                       data.replace('passed', 'failed'), data.replace('SUCCEEDED', 'FAILED'),
+                       data + '\n' + verdict, data + '\n' + lines[0]]:
+            with self.assertRaises(ValueError) as error:
+                check(failed + '\nRelease check private\nsensitive details', 0)
+            self.assertNotIn('private', str(error.exception))
+            self.assertNotIn('sensitive', str(error.exception))
+        with self.assertRaises(ValueError):
+            check(data, 1)
+
     def test_local_inference_needs_measured_answers_and_confirmed_stop(self):
         parse = INFERENCE['result_lines']
         lines = ['iOS inference count firstMs=9353 completeMs=9453 status=succeeded route=none',

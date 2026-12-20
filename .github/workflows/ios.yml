@@ -1,9 +1,9 @@
 name: iOS client
 on:
   push:
-    paths: ['apps/ios/**', 'backend/**', 'scripts/check-ios*', 'scripts/local_model_fixture.py', '.github/workflows/ios.yml']
+    paths: ['apps/ios/**', 'backend/**', 'scripts/check-ios*', 'scripts/local_model_fixture.py', 'scripts/build-simulator.py', 'scripts/simulator_inputs.py', 'scripts/package-preview.py', '.github/workflows/ios.yml']
   pull_request:
-    paths: ['apps/ios/**', 'backend/**', 'scripts/check-ios*', 'scripts/local_model_fixture.py', '.github/workflows/ios.yml']
+    paths: ['apps/ios/**', 'backend/**', 'scripts/check-ios*', 'scripts/local_model_fixture.py', 'scripts/build-simulator.py', 'scripts/simulator_inputs.py', 'scripts/package-preview.py', '.github/workflows/ios.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -35,6 +35,11 @@ jobs:
           python3 scripts/check-ios-loopback.py --local-features --report apps/ios/build/loopback.json
       - name: Verify photo selection, local chart checks and one-use memory consent
         run: python3 -B scripts/check-ios-local-ui.py --binary .local/assistant --result apps/ios/build/local-ui.xcresult
+      - name: Verify manual pairing and two restarts in the packaged Release
+        if: runner.arch == 'ARM64'
+        run: |
+          python3 -B scripts/build-simulator.py --output .local/Release.zip
+          python3 -B scripts/check-ios-release.py --archive .local/Release.zip --binary .local/assistant --report apps/ios/build/release.json
       - name: Save test results
         if: always()
         uses: actions/upload-artifact@v4
@@ -43,5 +48,6 @@ jobs:
           path: |
             apps/ios/build/*.xcresult
             apps/ios/build/loopback.json
+            apps/ios/build/release.json
           if-no-files-found: ignore
           retention-days: 7

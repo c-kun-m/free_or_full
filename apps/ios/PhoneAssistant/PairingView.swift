@@ -78,7 +78,11 @@ struct PairingView: View {
                         .accessibilityIdentifier("pairingAddress")
                     TextField("证书 SHA-256 指纹", text: $fingerprint, axis: .vertical)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .accessibilityIdentifier("pairingFingerprint")
                     SecureField("一次性配对码", text: $code)
+                        .textContentType(.oneTimeCode)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .accessibilityIdentifier("oneTimePairingCode")
                     Text("核对电脑终端显示的地址和完整指纹后再连接。配对码 5 分钟内有效，仅用一次，请勿转发。")
                         .font(.caption).foregroundStyle(.secondary)
                 }.disabled(model.isPairing)
@@ -130,9 +134,17 @@ struct PairingView: View {
 
     private func connect() {
         failure = nil
+        // The code can be used exactly once. Clear the secure field before
+        // it leaves the screen so it isn't offered as a reusable password.
+        let submitted = code
+        code = ""
         Task {
-            if await model.pair(address: address, fingerprint: fingerprint, code: code) { dismiss() }
-            else { failure = model.error; model.error = nil }
+            if await model.pair(address: address, fingerprint: fingerprint, code: submitted) { dismiss() }
+            else {
+                code = submitted
+                failure = model.error
+                model.error = nil
+            }
         }
     }
 }
