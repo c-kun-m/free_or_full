@@ -55,6 +55,7 @@
     "failures": 0
   },
   "loopback": {
+    "schema": 1,
     "environment": "ios-simulator-go-loopback",
     "reply": "offline-demo",
     "passed": [
