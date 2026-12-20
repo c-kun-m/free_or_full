@@ -58,6 +58,16 @@ struct PaymentWindow: Hashable, Sendable {
     let channel: ChannelSelection
     let through: Date
 
+    var dateLabel: String {
+        let style = Date.FormatStyle().year().month().day().locale(Locale(identifier: "zh_CN"))
+        let start = interval.start.formatted(style)
+        let end = min(through, interval.end.addingTimeInterval(-1))
+        let finish = end.formatted(style)
+        let dates = finish == start ? start : start + " 至 " + finish
+        if through >= interval.end { return dates }
+        return dates + " · 截至 " + end.formatted(.dateTime.hour().minute().locale(Locale(identifier: "zh_CN")))
+    }
+
     func includes(_ item: PaymentItem) -> Bool {
         item.date >= interval.start && item.date < interval.end && item.date <= through &&
             channel.includes(item.channel)
@@ -97,13 +107,13 @@ struct ReviewCounts: Equatable, Sendable {
         }
     }
 
-    var description: String {
+    func description(channel: ChannelSelection) -> String {
         var parts = [String]()
         if debits > 0 {
-            parts.append("\(debits) 条扣款待核对" + (duplicates > 0 ? "，其中 \(duplicates) 条疑似重复" : ""))
+            parts.append("\(debits) 条\(channel.spoken)扣款待核对" + (duplicates > 0 ? "，其中 \(duplicates) 条疑似重复" : ""))
         }
-        if refunds > 0 { parts.append("\(refunds) 条退款线索待核对，未抵扣") }
-        return parts.joined(separator: "。")
+        if refunds > 0 { parts.append("\(refunds) 条\(channel.spoken)退款线索待核对，未抵扣") }
+        return parts.joined(separator: "，")
     }
 }
 
@@ -129,15 +139,17 @@ struct SpendingCoverage: Equatable, Sendable {
     func notes(for filter: SpendingFilter) -> String {
         var parts = [String]()
         if review.count > 0 {
-            let scope = filter.category == nil ? "" : "同周期未分类线索中，"
-            parts.append(scope + filter.channel.spoken + review.description)
+            let scope = filter.category == nil ? "" : "同周期未分类线索中有 "
+            parts.append(scope + review.description(channel: filter.channel))
         }
         if unmarkedReview.count > 0 {
-            parts.append("另有 \(unmarkedReview.count) 条线索渠道不明")
+            parts.append("\(unmarkedReview.count) 条线索渠道不明")
         }
         if unmarked > 0 {
-            parts.append("另有 \(unmarked) 笔\(filter.category?.rawValue ?? "")支出未标注渠道")
+            parts.append("\(unmarked) 笔\(filter.category?.rawValue ?? "")支出未标注渠道")
         }
-        return parts.map { $0 + "。" }.joined()
+        guard !parts.isEmpty else { return "" }
+        let prefix = filter.category != nil && review.count > 0 ? "" : "另有 "
+        return prefix + parts.joined(separator: "，") + "。"
     }
 }

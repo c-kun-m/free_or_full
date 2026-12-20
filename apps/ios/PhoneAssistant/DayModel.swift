@@ -31,10 +31,19 @@ struct DayReply: Identifiable, Equatable {
 
 @MainActor
 final class DayModel: ObservableObject {
+    struct LedgerSelection: Equatable {
+        var period = BookPeriod.day
+        var offset = 0
+        var filter = SpendingFilter()
+        var start = 0
+        var limit = 50
+    }
+    static let pageSize = 200
     let book: DayBook
-    @Published var period: BookPeriod = .day
-    @Published var offset = 0
-    @Published var displayed = 50
+    @Published private(set) var selection = LedgerSelection()
+    var period: BookPeriod { selection.period }
+    var offset: Int { selection.offset }
+    var filter: SpendingFilter { selection.filter }
     @Published var sticker: StickerPrompt?
     @Published var activityDraft: ActivityDraft?
     @Published var activityRevision = UUID()
@@ -46,12 +55,14 @@ final class DayModel: ObservableObject {
     @Published var issue: String?
     @Published private(set) var saving = false
     @Published private(set) var spending = Spending(groups: [])
+    @Published private(set) var coverage = SpendingCoverage()
     @Published private(set) var expenses: [Expense] = []
     @Published private(set) var changed = UUID()
     @Published private(set) var lastRefresh = Date()
     private var generation = UUID()
     private var loadedInterval: DateInterval?
     private var latestCommand = UUID()
+    private var reportRefresh = UUID()
     var interval: DateInterval { period.interval(at: lastRefresh, offset: offset) }
 
     init(book: DayBook = .shared) { self.book = book }
@@ -59,30 +70,100 @@ final class DayModel: ObservableObject {
     func changedAfterRestore() {
         changed = UUID()
         activityRevision = UUID()
+        choose(.day, filter: SpendingFilter())
         show(nil)
     }
 
-    func choose(_ period: BookPeriod, offset: Int = 0) {
-        self.period = period
-        self.offset = offset
-        displayed = 50
+    func choose(_ period: BookPeriod, offset: Int = 0, filter: SpendingFilter? = nil) {
+        let next = LedgerSelection(period: period, offset: offset, filter: filter ?? self.filter)
+        guard next != selection else { return }
+        selection = next
+        clearLedger()
+    }
+
+    func apply(_ filter: SpendingFilter) {
+        choose(period, offset: offset, filter: filter)
+    }
+
+    func moreEntries() {
+        guard selection.start + selection.limit < spending.count else { return }
+        if selection.limit < Self.pageSize {
+            selection.limit += 50
+        } else {
+            selection.start += Self.pageSize
+            expenses = []
+        }
+    }
+
+    func previousEntries() {
+        guard selection.start > 0 else { return }
+        selection.start = max(0, selection.start - Self.pageSize)
+        expenses = []
+    }
+
+    private func clearLedger() {
+        generation = UUID()
+        spending = Spending(groups: [])
+        expenses = []
+        coverage = SpendingCoverage()
+        loadedInterval = nil
     }
 
     func refresh(at date: Date = Date()) async {
+        let selected = period.interval(at: date, offset: offset)
+        if let loadedInterval, selected != loadedInterval {
+            selection.start = 0
+            clearLedger()
+        }
         let current = UUID()
         generation = current
-        let selected = period.interval(at: date, offset: offset)
-        if selected != loadedInterval { spending = Spending(groups: []); expenses = [] }
+        let request = selection
         lastRefresh = date
         do {
-            let (summary, items) = try await book.overview(selected, count: displayed)
-            guard !Task.isCancelled, current == generation, selected == interval else { return }
+            let (summary, items, coverage) = try await book.ledger(selected, filter: request.filter, through: date,
+                                                                   limit: request.limit, offset: request.start)
+            guard !Task.isCancelled, current == generation, selected == interval, selection == request else { return }
+            if items.isEmpty, request.start > 0 {
+                selection.start = (max(summary.count - 1, 0) / Self.pageSize) * Self.pageSize
+                await refresh(at: date)
+                return
+            }
             loadedInterval = selected
             spending = summary
             expenses = items
+            self.coverage = coverage
             issue = nil
         } catch {
-            if !Task.isCancelled && current == generation { issue = error.localizedDescription }
+            guard !Task.isCancelled, current == generation, request == selection else { return }
+            clearLedger()
+            issue = error.localizedDescription
+        }
+        await refreshReport(at: date)
+    }
+
+    // Recompute the last answer in place after a review, edit, deletion,
+    // background delivery or sync. Never speak an unsolicited correction or
+    // overwrite a newer command, even if the user has already left the sheet.
+    func refreshReport(at date: Date = Date()) async {
+        guard let old = reply?.report else { return }
+        let current = UUID()
+        reportRefresh = current
+        let command = latestCommand
+        let query = old.question
+        guard query.intervals(at: date) == old.rows.map(\.interval) else {
+            show(DayReply("日期范围已改变，请重新查账。", allowAutomaticRead: false))
+            return
+        }
+        do {
+            let report = try await book.spendingReport(query, at: date)
+            guard !Task.isCancelled, command == latestCommand, current == reportRefresh,
+                  reply?.report?.id == old.id, report.rows != old.rows || report.text != old.text else { return }
+            reply = DayReply(report.text, period: query.period, offset: query.offset,
+                             allowAutomaticRead: false, report: report)
+        } catch {
+            guard !Task.isCancelled, command == latestCommand, current == reportRefresh,
+                  reply?.report?.id == old.id else { return }
+            reply = DayReply(error.localizedDescription, allowAutomaticRead: false)
         }
     }
 
@@ -163,7 +244,7 @@ final class DayModel: ObservableObject {
             }
         case .spending(let range, let back):
             do {
-                let summary = try await book.spending(range.interval(at: date, offset: back))
+                let summary = try await book.spending(range.interval(at: date, offset: back), through: date)
                 guard latestCommand == id && !Task.isCancelled else { return }
                 reply = DayReply(summary.summary(range.label(back)), period: range, offset: back)
             } catch {
@@ -194,7 +275,7 @@ final class DayModel: ObservableObject {
             let text = draft.editing ? "这笔支出已更正为 \(Yuan.display(total))。" :
                 "已在手机记录 \(result.count) 笔支出，合计 \(Yuan.display(total))。"
             reply = DayReply(text, period: today ? .day : nil)
-        } else {
+        } else if reply?.report == nil {
             reply = nil
         }
         changed = UUID()
@@ -209,7 +290,7 @@ final class DayModel: ObservableObject {
             try await book.remove(entry)
             latestCommand = UUID()
             changed = UUID()
-            reply = nil
+            if reply?.report == nil { reply = nil }
             await refresh()
         } catch { issue = error.localizedDescription }
     }

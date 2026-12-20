@@ -21,6 +21,7 @@ struct TodayView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var removing: Expense?
     @State private var showBreakdown = false
+    @State private var review: PaymentWindow?
 
     private var header: String {
         if day.offset == 0 { return day.period.label(0) }
@@ -41,7 +42,7 @@ struct TodayView: View {
         List {
             AgendaSection()
             Section {
-                ExpenseOverview(header: header, showBreakdown: $showBreakdown)
+                ExpenseOverview(header: header, showBreakdown: $showBreakdown, review: $review)
             }.listRowInsets(EdgeInsets())
             Section {
                 ActivityLink()
@@ -72,15 +73,24 @@ struct TodayView: View {
                 }
             }
             Section {
-                if day.expenses.isEmpty && day.issue == nil {
+                if day.expenses.isEmpty && day.spending.count == 0 && day.issue == nil {
                     ContentUnavailableView {
-                        Label("还没有支出", systemImage: "list.bullet.rectangle")
+                        Label(day.filter == SpendingFilter() ? "还没有支出记录" : "没有匹配的支出记录",
+                              systemImage: "list.bullet.rectangle")
                     } description: {
-                        Text("可以直接记一笔，也可以在聊天里说「午饭 25 元，地铁 3 元」。")
+                        Text(day.filter == SpendingFilter() ? "可以直接记一笔，或在聊天里说「午饭 25 元，地铁 3 元」。" :
+                             "仅显示已确认且符合筛选条件的支出。")
                     } actions: {
-                        Button("记一笔") { add() }.buttonStyle(.borderedProminent)
+                        if day.filter == SpendingFilter() {
+                            Button("记一笔") { add() }.buttonStyle(.borderedProminent)
+                        } else {
+                            Button("清除筛选") { day.apply(SpendingFilter()) }.buttonStyle(.bordered)
+                        }
                     }
                 } else {
+                    if day.selection.start > 0 {
+                        Button("上一页明细") { day.previousEntries() }
+                    }
                     ForEach(day.expenses) { item in
                         Button { day.sheet = ExpenseDraft(entries: [item]) } label: { ExpenseRow(item: item) }
                             .buttonStyle(.plain)
@@ -89,18 +99,24 @@ struct TodayView: View {
                                 Button("删除", role: .destructive) { removing = item }
                             }
                     }
-                    if day.displayed < day.spending.count {
-                        if day.displayed < 1000 {
-                            Button("加载更多明细") { day.displayed = min(day.displayed + 50, 1000) }
-                        } else { Text("金额含全部记录。可切换到更短的日期范围查看明细。").font(.caption) }
+                    if day.selection.start + day.selection.limit < day.spending.count {
+                        Button(day.selection.limit == DayModel.pageSize ? "下一页明细" : "加载更多明细") {
+                            day.moreEntries()
+                        }
                     }
                 }
-            } header: { Text("支出明细") } footer: {
-                Label("点右上角扫描图标选择付款截图，在本机识别后确认入账。", systemImage: "doc.text.viewfinder")
-                    .font(.caption)
+            } header: {
+                if day.spending.count > day.expenses.count, !day.expenses.isEmpty {
+                    Text("支出明细 · 第 \(day.selection.start + 1)–\(day.selection.start + day.expenses.count) 笔")
+                } else {
+                    Text("支出明细")
+                }
+            } footer: {
+                Text("总额只含已保存支出。交易线索按通知或接收时间归属，核对后才会计入。")
             }
         }
         .navigationTitle("今日")
+        .navigationDestination(item: $review) { window in PaymentInboxView(window: window) }
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 Button { day.sticker = StickerPrompt(text: "") } label: {
@@ -113,7 +129,7 @@ struct TodayView: View {
                     .accessibilityIdentifier("addExpense")
             }
         }
-        .task(id: "\(day.period.rawValue)-\(day.offset)-\(day.displayed)") { await day.refresh() }
+        .task(id: day.selection) { await day.refresh() }
         .task { await agenda.refresh() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await day.refresh(); await agenda.refresh() } }
@@ -140,6 +156,7 @@ private struct ExpenseOverview: View {
     @EnvironmentObject private var day: DayModel
     let header: String
     @Binding var showBreakdown: Bool
+    @Binding var review: PaymentWindow?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 17) {
@@ -158,12 +175,18 @@ private struct ExpenseOverview: View {
                     Image(systemName: "chevron.right").frame(width: 28, height: 32)
                 }.accessibilityLabel("下一\(day.period.rawValue)").disabled(day.offset >= 0)
             }.buttonStyle(.borderless)
+            LedgerFilters()
             HStack(alignment: .lastTextBaseline) {
-                Text("¥ " + Yuan.text(day.spending.fen))
-                    .font(.system(size: 37, weight: .semibold, design: .rounded)).monospacedDigit()
-                    .minimumScaleFactor(0.5).lineLimit(1).accessibilityIdentifier("expenseTotal")
+                if day.spending.count == 0 && day.filter != SpendingFilter() {
+                    Text("暂无已确认记录").font(.headline).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("expenseTotal")
+                } else {
+                    Text("¥ " + Yuan.text(day.spending.fen))
+                        .font(.system(size: 37, weight: .semibold, design: .rounded)).monospacedDigit()
+                        .minimumScaleFactor(0.5).lineLimit(1).accessibilityIdentifier("expenseTotal")
+                }
                 Spacer()
-                Text("\(day.spending.count) 笔").font(.subheadline).foregroundStyle(.secondary)
+                Text("已确认 \(day.spending.count) 笔").font(.subheadline).foregroundStyle(.secondary)
             }
             if day.spending.count > 0 {
                 GeometryReader { area in
@@ -180,15 +203,79 @@ private struct ExpenseOverview: View {
                     HStack {
                         if let first = day.spending.groups.first {
                             Image(systemName: first.kind.icon).foregroundStyle(first.kind.tint)
-                            Text("\(first.kind.rawValue)最多，\(Yuan.display(first.fen))")
+                            Text("\(first.kind.rawValue)\(day.spending.groups.count > 1 ? "最多" : "")，\(Yuan.display(first.fen))")
                         }
                         Spacer()
                         Label("分类", systemImage: showBreakdown ? "chevron.up" : "chevron.down")
                     }.font(.subheadline)
                 }.buttonStyle(.borderless)
             }
+            if day.coverage != SpendingCoverage() {
+                Divider()
+                ReviewLinks(window: $review, coverage: day.coverage, filter: day.filter, interval: day.interval,
+                            through: day.lastRefresh) {
+                    day.apply(day.filter.unmarked)
+                }
+            }
         }.padding(18)
         .background(.linearGradient(colors: [.teal.opacity(0.12), .blue.opacity(0.035)], startPoint: .topLeading, endPoint: .bottomTrailing))
+    }
+}
+
+private struct LedgerFilters: View {
+    @EnvironmentObject private var day: DayModel
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) { controls }.fixedSize(horizontal: true, vertical: false)
+            VStack(alignment: .leading, spacing: 10) { controls }
+        }
+        .font(.subheadline)
+        .buttonStyle(.borderless)
+    }
+
+    @ViewBuilder private var controls: some View {
+        Menu {
+            Picker("支付渠道", selection: Binding(get: { day.filter.channel }, set: {
+                day.apply(SpendingFilter(channel: $0, category: day.filter.category))
+            })) {
+                ForEach(ChannelSelection.choices) { option in
+                    Label(option.label, systemImage: option.icon).tag(option)
+                }
+            }
+        } label: {
+            filterLabel(day.filter.channel.label, selected: day.filter.channel != .all)
+        }
+        .accessibilityLabel(day.filter.channel.label)
+        .accessibilityIdentifier("channelFilter")
+        Menu {
+            Picker("账本分类", selection: Binding(get: { day.filter.category }, set: {
+                day.apply(SpendingFilter(channel: day.filter.channel, category: $0))
+            })) {
+                Text("全部分类").tag(ExpenseKind?.none)
+                ForEach(ExpenseKind.allCases) { kind in
+                    Label(kind.rawValue, systemImage: kind.icon).tag(Optional(kind))
+                }
+            }
+        } label: {
+            filterLabel(day.filter.category?.rawValue ?? "全部分类", selected: day.filter.category != nil)
+        }
+        .accessibilityLabel(day.filter.category?.rawValue ?? "全部分类")
+        .accessibilityIdentifier("categoryFilter")
+        if day.filter != SpendingFilter() {
+            Button("重置") { day.apply(SpendingFilter()) }.accessibilityIdentifier("clearLedgerFilter")
+        }
+    }
+
+    private func filterLabel(_ title: String, selected: Bool) -> some View {
+        HStack(spacing: 5) {
+            Text(title).fontWeight(selected ? .semibold : .regular)
+            Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
+        }
+        .padding(.horizontal, 10).padding(.vertical, 7)
+        .background(selected ? Color.accentColor.opacity(0.12) : Color(.secondarySystemGroupedBackground),
+                    in: Capsule())
+        .contentShape(Capsule())
     }
 }
 

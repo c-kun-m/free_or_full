@@ -13,7 +13,7 @@ struct PaymentInboxLink: View {
                 Label("交易线索", systemImage: "tray")
                 Spacer()
                 if count > 0 {
-                    Text("\(count) 条待核对").font(.subheadline).foregroundStyle(.secondary)
+                    Text("共 \(count) 条待核对").font(.subheadline).foregroundStyle(.secondary)
                 }
             }
         }
@@ -28,7 +28,14 @@ struct PaymentInboxLink: View {
     private func refresh() async { count = (try? await day.book.paymentCount()) ?? 0 }
 }
 
-private struct PaymentInboxView: View {
+struct PaymentInboxView: View {
+    let window: PaymentWindow?
+    @Environment(\.dismiss) private var dismiss
+    @State private var reviewDraft: ExpenseDraft?
+    @State private var request = UUID()
+
+    init(window: PaymentWindow? = nil) { self.window = window }
+
     @EnvironmentObject private var day: DayModel
     @Environment(\.scenePhase) private var scene
     @State private var inbox = PaymentInbox()
@@ -42,7 +49,7 @@ private struct PaymentInboxView: View {
     var body: some View {
         ScrollViewReader { proxy in
             contents.toolbar {
-                if !inbox.items.isEmpty {
+                if window == nil && !inbox.items.isEmpty {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button("来源") {
                             withAnimation { proxy.scrollTo("paymentSources", anchor: .top) }
@@ -66,6 +73,16 @@ private struct PaymentInboxView: View {
     private var contents: some View {
         let visible = inbox.items(matching: filter)
         return List {
+            if let window {
+                Section {
+                    Label(window.channel.label, systemImage: window.channel.icon)
+                        .font(.headline).accessibilityIdentifier("paymentWindowChannel")
+                    Text(window.dateLabel)
+                        .font(.caption).foregroundStyle(.secondary)
+                    Text("按通知时间筛选，缺失时用接收时间。尚未分类，不计入支出。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
             if let error {
                 Section {
                     Text(error).foregroundStyle(.red)
@@ -76,6 +93,10 @@ private struct PaymentInboxView: View {
                 if inbox.items.isEmpty {
                     Label("暂无待核对线索", systemImage: "tray").foregroundStyle(.secondary)
                         .accessibilityIdentifier("paymentEmpty")
+                    if window != nil {
+                        Button("返回查看结果") { dismiss() }
+                            .accessibilityIdentifier("leavePaymentReview")
+                    }
                 } else {
                     if typeSize.isAccessibilitySize { filters.pickerStyle(.menu) }
                     else { filters.pickerStyle(.segmented) }
@@ -85,7 +106,7 @@ private struct PaymentInboxView: View {
                 }
                 if filter == .all || filter == .ready, let batch = inbox.batchDraft {
                     Button("集中核对 \(batch.entries.count) 笔支出", systemImage: "checklist") {
-                        day.sheet = batch
+                        reviewDraft = batch
                     }
                     .accessibilityIdentifier("reviewPaymentBatch")
                     .disabled(busy)
@@ -98,55 +119,10 @@ private struct PaymentInboxView: View {
             } footer: {
                 Text("只在你核对并保存支出后计入统计。退款留作核对，不会自动冲销。最多保留 \(DayBook.paymentLimit) 条待核对线索。")
             }
-            Section {
-                ForEach(PaymentSource.allCases) { source in
-                    let stats = inbox.stats[source] ?? PaymentStats()
-                    Toggle(isOn: Binding(get: { stats.enabled }, set: { enabled in
-                        update { try await day.book.setPaymentSource(source, enabled: enabled) }
-                    })) {
-                        Text(source.label)
-                        if stats.received > 0 {
-                            Text("接收 \(stats.received) 次 · 生成 \(stats.accepted) 条 · 重放 \(stats.replayed) 次")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    .accessibilityIdentifier("paymentSource-" + source.rawValue)
-                    .disabled(busy || error != nil)
-                    if stats.received > stats.accepted + stats.replayed {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("\(source.label) · 未生成线索")
-                            if stats.noBody > 0 {
-                                Text("正文为空 \(stats.noBody) 次。检查「通知正文」是否关联了通知内容。")
-                                    .accessibilityIdentifier("missingPaymentBody-" + source.rawValue)
-                            }
-                            if stats.headerMismatch > 0 {
-                                Text("支付标题未匹配 \(stats.headerMismatch) 次。请先过滤聊天，核对标题和副标题。")
-                                    .accessibilityIdentifier("paymentHeaderMismatch")
-                            }
-                            Text("未匹配 \(stats.ignored) 次 · 缺少金额 \(stats.missing) 次 · 有歧义 \(stats.ambiguous) 次")
-                            if stats.overLimit > 0 {
-                                Text("有 \(stats.overLimit) 次因收件箱已满而未保存，请对照账单核对。")
-                                    .foregroundStyle(.orange)
-                            }
-                        }.font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                NavigationLink("如何设置通知自动化") { PaymentSetupView() }
-                    .accessibilityIdentifier("paymentSetup")
-            } header: {
-                Text("允许接收")
-            } footer: {
-                Text("还需在快捷指令中设置自动化。计数只反映本机能处理的投递次数。停用来源保留已有线索。")
-            }
-            .id("paymentSources")
-            Section {
-                Button("停用并清空交易线索", role: .destructive) { reset = true }
-                    .disabled(busy)
-            } footer: {
-                Text("不保存通知原文。待核对线索只留在本机，不进入备份、电脑同步或模型。已确认支出遵循账本的同步设置。支付渠道随加密备份保存，不通过账本同步。")
-            }
+            if window == nil { settings }
         }
-        .navigationTitle("交易线索")
+        .navigationTitle(window == nil ? "交易线索" : "核对交易")
+        .sheet(item: $reviewDraft) { draft in ExpenseEditor(draft: draft) }
         .navigationBarTitleDisplayMode(.inline)
         .task(id: day.changed) { await refresh() }
         .refreshable { await refresh() }
@@ -164,6 +140,56 @@ private struct PaymentInboxView: View {
         ), presenting: discard) { item in
             Button("确认忽略", role: .destructive) { update { try await day.book.dismissPayment(item.id) } }
         } message: { _ in Text("不会修改已保存的支出。") }
+    }
+
+    @ViewBuilder private var settings: some View {
+        Section {
+            ForEach(PaymentSource.allCases) { source in
+                let stats = inbox.stats[source] ?? PaymentStats()
+                Toggle(isOn: Binding(get: { stats.enabled }, set: { enabled in
+                    update { try await day.book.setPaymentSource(source, enabled: enabled) }
+                })) {
+                    Text(source.label)
+                    if stats.received > 0 {
+                        Text("接收 \(stats.received) 次 · 生成 \(stats.accepted) 条 · 重放 \(stats.replayed) 次")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .accessibilityIdentifier("paymentSource-" + source.rawValue)
+                .disabled(busy || error != nil)
+                if stats.received > stats.accepted + stats.replayed {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("\(source.label) · 未生成线索")
+                        if stats.noBody > 0 {
+                            Text("正文为空 \(stats.noBody) 次。检查「通知正文」是否关联了通知内容。")
+                                .accessibilityIdentifier("missingPaymentBody-" + source.rawValue)
+                        }
+                        if stats.headerMismatch > 0 {
+                            Text("支付标题未匹配 \(stats.headerMismatch) 次。请先过滤聊天，核对标题和副标题。")
+                                .accessibilityIdentifier("paymentHeaderMismatch")
+                        }
+                        Text("未匹配 \(stats.ignored) 次 · 缺少金额 \(stats.missing) 次 · 有歧义 \(stats.ambiguous) 次")
+                        if stats.overLimit > 0 {
+                            Text("有 \(stats.overLimit) 次因收件箱已满而未保存，请对照账单核对。")
+                                .foregroundStyle(.orange)
+                        }
+                    }.font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            NavigationLink("如何设置通知自动化") { PaymentSetupView() }
+                .accessibilityIdentifier("paymentSetup")
+        } header: {
+            Text("允许接收")
+        } footer: {
+            Text("还需在快捷指令中设置自动化。计数只反映本机能处理的投递次数。停用来源保留已有线索。")
+        }
+        .id("paymentSources")
+        Section {
+            Button("停用并清空交易线索", role: .destructive) { reset = true }
+                .disabled(busy)
+        } footer: {
+            Text("不保存通知原文。待核对线索只留在本机，不进入备份、电脑同步或模型。已确认支出遵循账本的同步设置。支付渠道随加密备份保存，不通过账本同步。")
+        }
     }
 
     private func row(_ item: PaymentItem) -> some View {
@@ -184,7 +210,7 @@ private struct PaymentInboxView: View {
             }
             HStack {
                 if let draft = item.draft {
-                    Button("核对支出") { day.sheet = draft }.buttonStyle(.borderedProminent)
+                    Button("核对支出") { reviewDraft = draft }.buttonStyle(.borderedProminent)
                         .accessibilityIdentifier("reviewPayment")
                 }
                 Spacer()
@@ -194,13 +220,19 @@ private struct PaymentInboxView: View {
     }
 
     private func refresh() async {
+        let token = UUID()
+        request = token
         do {
-            let snapshot = try await day.book.paymentInbox()
-            guard !Task.isCancelled else { return }
+            let snapshot = try await day.book.paymentInbox().within(window)
+            guard !Task.isCancelled, request == token else { return }
             inbox = snapshot
             if snapshot.items.isEmpty { filter = .all }
             error = nil
-        } catch { self.error = error.localizedDescription }
+        } catch {
+            guard !Task.isCancelled, request == token else { return }
+            inbox = PaymentInbox()
+            self.error = error.localizedDescription
+        }
     }
 
     private func update(_ action: @escaping @MainActor () async throws -> Void) {

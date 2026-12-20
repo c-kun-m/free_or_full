@@ -44,8 +44,8 @@ struct SpendingQuestion: Equatable, Sendable {
         let label = period.label(offset)
         if detail == .pending {
             let review = notes[0].review
-            let scope = label + channel.spoken
-            var text = review.count > 0 ? scope + review.description + "。" : scope + "没有待核对的交易线索。"
+            var text = review.count > 0 ? label + "有 " + review.description(channel: channel) + "。" :
+                label + channel.spoken + "没有待核对的交易线索。"
             if notes[0].unmarkedReview.count > 0 {
                 text += "另有 \(notes[0].unmarkedReview.count) 条线索渠道不明。"
             }
@@ -138,7 +138,8 @@ struct SpendingReport: Identifiable, Equatable, Sendable {
         let selected = groups.map(question.select)
         text = try question.answer(selected, coverage: coverage)
         rows = offsets.indices.map { i in
-            let title = question.period.label(offsets[i]) + question.filter.label
+            let scope = question.filter.label
+            let title = question.period.label(offsets[i]) + (scope.isEmpty ? "" : " · " + scope)
             return Row(label: title, offset: offsets[i], coverage: coverage[i], interval: intervals[i], totals: selected[i])
         }
     }

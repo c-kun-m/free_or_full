@@ -166,15 +166,16 @@ def isolated_bundle(temp, prefix):
     return probe
 
 
-def payment_flow(temp, device, result):
-    probe = isolated_bundle(temp, 'paymentprobe')
+def payment_flow(temp, device, result, channel=False):
+    kind = 'Channel' if channel else 'Payment'
+    probe = isolated_bundle(temp, kind.lower() + 'probe')
     fixtures = IOS / 'PhoneAssistantIntegrationTests'
-    shutil.copy2(fixtures / 'PaymentProbeApp.swift', temp / 'PhoneAssistant' / 'PhoneAssistantApp.swift')
-    shutil.copy2(fixtures / 'PaymentFlowUITests.swift', temp / 'PhoneAssistantUITests')
+    shutil.copy2(fixtures / f'{kind}ProbeApp.swift', temp / 'PhoneAssistant' / 'PhoneAssistantApp.swift')
+    shutil.copy2(fixtures / f'{kind}FlowUITests.swift', temp / 'PhoneAssistantUITests')
     subprocess.run(['xcodegen', 'generate'], cwd=temp, check=True)
     args = ['xcodebuild', 'test', '-project', 'PhoneAssistant.xcodeproj', '-scheme', 'PhoneAssistant',
             '-destination', f'platform=iOS Simulator,id={device}', '-derivedDataPath', str(temp/'build'),
-            '-parallel-testing-enabled', 'NO', '-only-testing:PhoneAssistantUITests/PaymentFlowUITests',
+            '-parallel-testing-enabled', 'NO', f'-only-testing:PhoneAssistantUITests/{kind}FlowUITests',
             'CODE_SIGNING_ALLOWED=NO']
     if result:
         args.extend(['-resultBundlePath', str(result.resolve())])
@@ -191,15 +192,18 @@ def main():
     parser.add_argument('--report', type=Path, help='Save checked loopback metrics in a new JSON file')
     parser.add_argument('--local-features', action='store_true',
                         help='Also verify local vision and ranking with an isolated fixture on unused 127.0.0.1:11434')
-    parser.add_argument('--payment-flow', action='store_true', help='Run the isolated payment UI test without Go')
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--payment-flow', action='store_true', help='Run the isolated payment UI test without Go')
+    modes.add_argument('--channel-flow', action='store_true', help='Run channel queries and in-report review without Go')
     parser.add_argument('--payment-result', type=Path, help='Save the payment test in a new .xcresult bundle')
     args = parser.parse_args()
-    if args.payment_flow and args.local_features:
+    standalone = args.payment_flow or args.channel_flow
+    if standalone and args.local_features:
         parser.error('Use --local-features only with the Go integration tests')
-    if args.payment_result and (not args.payment_flow or args.payment_result.exists()
+    if args.payment_result and (not standalone or args.payment_result.exists()
                                 or args.payment_result.suffix != '.xcresult'):
-        parser.error('Select an unused .xcresult path with --payment-flow')
-    if args.report and (args.payment_flow or args.report.exists() or args.report.suffix != '.json'):
+        parser.error('Select an unused .xcresult path with --payment-flow or --channel-flow')
+    if args.report and (standalone or args.report.exists() or args.report.suffix != '.json'):
         parser.error('Select an unused .json path for the Go loopback report')
     device = first_iphone(args.device or os.environ.get('PA_IOS_SIMULATOR'))
     with tempfile.TemporaryDirectory(prefix='phone-assistant-test-') as scratch:
@@ -212,8 +216,8 @@ def main():
         catalog = Path('PhoneAssistant') / 'Assets.xcassets'
         shutil.copytree(IOS / catalog, temp / catalog)
         shutil.copy2(IOS / 'project.yml', temp)
-        if args.payment_flow:
-            payment_flow(temp, device, args.payment_result)
+        if standalone:
+            payment_flow(temp, device, args.payment_result, args.channel_flow)
             return
         tests = temp / 'PhoneAssistantTests'
         probe = isolated_bundle(temp, 'loopback')

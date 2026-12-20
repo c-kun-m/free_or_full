@@ -123,7 +123,7 @@ final class ChannelQueryTests: XCTestCase {
         XCTAssertEqual(before.rows.first?.coverage.unmarked, 1)
         XCTAssertEqual(before.rows.first?.coverage.review.debits, 1)
         XCTAssertTrue(before.text.contains("28 元"))
-        XCTAssertTrue(before.text.contains("1 条扣款待核对"))
+        XCTAssertEqual(before.text, "今天已确认微信支出 2 笔，共 28 元。另有 1 条微信扣款待核对，1 笔支出未标注渠道。")
         XCTAssertFalse(before.text.contains("12 元"))
         XCTAssertFalse(before.text.contains("午饭"))
         let total = try await book.spending(interval)

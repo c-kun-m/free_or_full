@@ -29,6 +29,8 @@ jobs:
         run: bash scripts/check-ios.sh
       - name: Exercise payment delivery and review with synthetic inputs
         run: python3 scripts/check-ios-loopback.py --payment-flow --payment-result apps/ios/build/payment.xcresult
+      - name: Verify local channel filters, in-report confirmation and independent refund counts
+        run: python3 -B scripts/check-ios-loopback.py --channel-flow --payment-result apps/ios/build/channels.xcresult
       - uses: actions/setup-go@v5
         with:
           go-version-file: backend/go.mod

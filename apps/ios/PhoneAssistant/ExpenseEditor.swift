@@ -179,6 +179,7 @@ private struct ExpenseFields: View {
             }
         }
         .accessibilityIdentifier("expenseChannel")
+        .accessibilityValue(item.base.channelLabel)
         .accessibilityHint("微信绑定银行卡付款仍选微信支付。不能确定时可留空。")
         DatePicker("时间", selection: $item.base.date, in: ...Date(), displayedComponents: [.date, .hourAndMinute])
     }

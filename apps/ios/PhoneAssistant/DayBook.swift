@@ -303,8 +303,8 @@ actor DayBook {
         return !hits.isEmpty
     }
 
-    func spending(_ interval: DateInterval) throws -> Spending {
-        try spendingGroups([interval])[0]
+    func spending(_ interval: DateInterval, through date: Date? = nil) throws -> Spending {
+        try spendingGroups([interval], through: date)[0]
     }
 
     func spendingReport(_ question: SpendingQuestion, at now: Date,
@@ -319,7 +319,8 @@ actor DayBook {
                 try spendingGroups(intervals, filter: filter, through: now)
             let inbox = pending || question.channel != .all ? try paymentInbox() : PaymentInbox()
             let coverage = try intervals.map { span in
-                try spendingCoverage(filter, in: span, through: now, inbox: inbox, pendingOnly: pending)
+                try spendingCoverage(filter, in: span, through: now, inbox: inbox,
+                                     countUnmarked: !pending && filter.channel != .all)
             }
             return try SpendingReport(question, intervals: intervals, groups: groups, coverage: coverage,
                                       at: now, timeZone: calendar.timeZone)
@@ -327,9 +328,9 @@ actor DayBook {
     }
 
     private func spendingCoverage(_ filter: SpendingFilter, in interval: DateInterval, through date: Date,
-                                  inbox: PaymentInbox, pendingOnly: Bool) throws -> SpendingCoverage {
+                                  inbox: PaymentInbox, countUnmarked: Bool) throws -> SpendingCoverage {
         var unmarked = 0
-        if case .only = filter.channel, !pendingOnly {
+        if countUnmarked && filter.channel != .unmarked {
             var args = [Field]()
             let predicate = try expensePredicate(interval, filter: filter.unmarked, through: date, fields: &args)
             unmarked = try connection().read("SELECT count(*) FROM day_entries WHERE " + predicate, args) {
@@ -417,7 +418,8 @@ actor DayBook {
         try transaction(deferred: true) { _ in
             let totals = try spendingGroups([interval], filter: filter, through: date)[0]
             let items = try expensePage(interval, filter: filter, through: date, limit: limit, offset: offset)
-            let status = try spendingCoverage(filter, in: interval, through: date, inbox: paymentInbox(), pendingOnly: false)
+            let status = try spendingCoverage(filter, in: interval, through: date, inbox: paymentInbox(),
+                                              countUnmarked: filter.channel != .all || totals.count > 0)
             return (totals, items, status)
         }
     }
