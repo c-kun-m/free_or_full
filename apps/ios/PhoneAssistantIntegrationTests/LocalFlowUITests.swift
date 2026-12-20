@@ -103,9 +103,21 @@ final class LocalFlowUITests: XCTestCase {
         XCTAssertTrue(context.label.contains("本地模型"))
         enter("茶园", in: field)
         app.buttons["sendMessage"].tap()
-        XCTAssertTrue(app.staticTexts["南门或西门"].waitForExistence(timeout: 9))
-        XCTAssertTrue(app.staticTexts["已用本地模型重排记忆"].exists)
+        let answer = app.staticTexts["南门或西门"]
+        let source = app.staticTexts["已用本地模型重排记忆"]
+        XCTAssertTrue(answer.waitForExistence(timeout: 9))
+        XCTAssertTrue(source.waitForExistence(timeout: 5))
         XCTAssertTrue(context.label.contains("普通消息"))
+        // Off-screen rows can still exist in the accessibility tree.
+        // A reply must actually be visible above the composer after sending.
+        let limit = Date().addingTimeInterval(6)
+        while Date() < limit, !answer.isHittable || !source.isHittable || answer.frame.maxY > context.frame.minY {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        }
+        print("PA_CHAT_VIEW key=\(app.keyboards.count) answer=\(answer.isHittable) maxY=\(answer.frame.maxY) context=\(context.frame.minY)")
+        XCTAssertTrue(answer.isHittable)
+        XCTAssertTrue(source.isHittable)
+        XCTAssertLessThanOrEqual(answer.frame.maxY, context.frame.minY)
         capture(app, "hybrid answer")
 
         enter("合成图片打断", in: field)

@@ -12,6 +12,7 @@ struct ContentView: View {
     @AppStorage("pa.deviceOnlyVoice") private var deviceOnlyVoice = true
     @AppStorage("pa.wakeLocalQueries") private var wakeLocalQueries = false
     @State private var tab = 0
+    @FocusState private var typingMessage: Bool
     @State private var dictationPrefix = ""
     @State private var showPairing = false
     @State private var photoTarget: PhotoDestination?
@@ -24,6 +25,13 @@ struct ContentView: View {
     }
 
     @State private var briefing: MorningBrief?
+
+    // The row grows once the first text and any retrieval label arrive.
+    // Further streaming updates should leave the reader's position alone.
+    private var replyAnchor: String? {
+        guard let last = model.visibleChats.last else { return nil }
+        return (last.output.isEmpty ? "waiting-" : "reply-") + last.id
+    }
 
     private var chatFeed: some View {
         NavigationStack {
@@ -88,13 +96,16 @@ struct ContentView: View {
                                 if !turn.output.isEmpty && !turn.isRunning {
                                     Button { read(turn.output) } label: { Label("朗读", systemImage: "speaker.wave.2") }
                                 }
-                            }
-                        }.id(turn.id)
+                            }.id("answer-" + turn.id)
+                        }
                     }
                 }
                 .buttonStyle(.borderless)
-                .onChange(of: model.visibleChats.last?.id) { _, id in
-                    if let id { withAnimation { proxy.scrollTo(id, anchor: .bottom) } }
+                .scrollDismissesKeyboard(.interactively)
+                .task(id: replyAnchor) {
+                    await Task.yield()
+                    guard !Task.isCancelled, let id = model.visibleChats.last?.id else { return }
+                    withAnimation { proxy.scrollTo("answer-" + id, anchor: .bottom) }
                 }
             }
             .background(BriefingTrigger(foreground: tab == 0 && !showPairing, card: $briefing))
@@ -281,6 +292,7 @@ struct ContentView: View {
 
     private func submit() {
         hush()
+        typingMessage = false
         let text = model.draft
         if let request = ResearchPrompt.parse(text), !model.isConnected || model.chatModels != nil {
             model.nextContext = .regular
@@ -383,6 +395,7 @@ struct ContentView: View {
                 if let name = model.visionTarget {
                     Button {
                         hush()
+                        typingMessage = false
                         photoTarget = PhotoDestination(modelID: name, generation: model.connectionGeneration, draft: model.draft)
                     } label: { Image(systemName: "photo").font(.title2) }
                     .accessibilityLabel("看图提问").accessibilityIdentifier("askAboutImage")
@@ -403,6 +416,7 @@ struct ContentView: View {
                     .disabled(model.isPairing || model.pendingError != nil)
                 TextField("输入消息，或点麦克风说话", text: $model.draft, axis: .vertical)
                     .lineLimit(1...6).textFieldStyle(.roundedBorder)
+                    .focused($typingMessage)
                     .disabled((voice.isRecording || voice.isStarting) && !voice.monitoring || model.pending != nil)
                     .accessibilityIdentifier("messageInput")
                 Button(action: submit) { Image(systemName: "arrow.up.circle.fill").font(.title) }
