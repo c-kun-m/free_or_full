@@ -4,6 +4,7 @@ import argparse
 import json
 import math
 from pathlib import Path
+import re
 import statistics
 import subprocess
 import sys
@@ -85,6 +86,29 @@ def check(rows, cycles, interval, replace_every=0, signals=False):
     return result
 
 
+def replay(folder):
+    """Recompute windows and require the completed run's final checks."""
+    info = json.loads((folder/'run.json').read_text(encoding='utf8'))
+    required = {'schema', 'revision', 'cycles', 'interval_ms', 'platform', 'start_unix', 'upstream', 'sockets'}
+    if (not isinstance(info, dict) or not required <= info.keys() <= required | {'signals', 'replace_every'}
+            or type(info['schema']) is not int or info['schema'] != 1 or info['upstream'] != 'controlled'
+            or type(info['sockets']) is not int or info['sockets'] != 3
+            or type(info['start_unix']) is not int or info['start_unix'] <= 0
+            or not isinstance(info['platform'], str) or not info['platform']
+            or not isinstance(info['revision'], str)
+            or not re.fullmatch(r'(?:[0-9a-f]{40}|[0-9a-f]{64}|unknown)', info['revision'])):
+        raise ValueError('invalid run description')
+    rows = [json.loads(line) for line in (folder/'samples.jsonl').read_text(encoding='utf8').splitlines()]
+    result = check(rows, info['cycles'], info['interval_ms'], info.get('replace_every', 0),
+                   info.get('signals', False))
+    saved = json.loads((folder/'summary.json').read_text(encoding='utf8'))
+    # Compare the JSON representations so booleans cannot stand in for counts.
+    combined = dict(**info, **result, passed=True)
+    if json.dumps(combined, sort_keys=True) != json.dumps(saved, sort_keys=True):
+        raise ValueError('summary does not match complete windows')
+    return combined
+
+
 def run(args):
     folder = args.output
     folder.mkdir(parents=True, exist_ok=False)
@@ -132,14 +156,27 @@ def run(args):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--cycles',type=int,default=16,help='Positive multiple of 8')
-    parser.add_argument('--interval-ms',type=int,default=1000)
+    paths = parser.add_mutually_exclusive_group(required=True)
+    paths.add_argument('--replay', type=Path, help='Recheck a completed output directory, no other flags')
+    paths.add_argument('--output', type=Path)
+    parser.add_argument('--cycles',type=int,help='Positive multiple of 8 (default 16)')
+    parser.add_argument('--interval-ms',type=int,help='Interval in milliseconds (default 1000)')
     parser.add_argument('--signals', action='store_true',
                         help='Send an extra interrupt hint on one authenticated socket before each HTTPS stop')
-    parser.add_argument('--replace-every',type=int,default=0,
+    parser.add_argument('--replace-every',type=int,
                         help='Discard the test SQLite connection during image generation every N cycles, multiple of 8')
-    parser.add_argument('--output',type=Path,required=True)
     args=parser.parse_args()
+    if args.replay:
+        if args.signals or any(v is not None for v in (args.cycles, args.interval_ms, args.replace_every)):
+            parser.error('Do not supply workload overrides during replay')
+        print(json.dumps(replay(args.replay), indent=2))
+        return
+    if args.cycles is None:
+        args.cycles = 16
+    if args.interval_ms is None:
+        args.interval_ms = 1000
+    if args.replace_every is None:
+        args.replace_every = 0
     if (not 8<=args.cycles<=36000 or args.cycles%8 or not 1000<=args.interval_ms<=60000
             or args.cycles*args.interval_ms>36_000_000):
         parser.error('At most 10 hours, with 1–60 seconds between cycles')

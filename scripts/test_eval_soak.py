@@ -1,9 +1,11 @@
 """Independent checks for the long-running experiment, with no live service."""
 from copy import deepcopy
 import json
+from pathlib import Path
+import tempfile
 import unittest
 
-from eval_soak import check
+from eval_soak import check, replay
 
 
 def sample(total, n):
@@ -29,6 +31,35 @@ class SoakReportTests(unittest.TestCase):
         self.assertEqual(report['maximum_cycle_ms'], 83.2)
         self.assertEqual(report['windows'], 4)
         self.assertEqual(check([sample(8,8)],8,12000)['runtime_s'],84)
+
+    def test_replay_requires_the_original_run_and_complete_summary(self):
+        info = dict(schema=1, revision='a'*40, platform='win32', sockets=3, upstream='controlled',
+                    start_unix=1234567, interval_ms=12000, cycles=56, signals=True)
+        for row in self.rows:
+            row['signals_sent'] = row['counts']['Iter']//2
+        summary = {**info, **check(self.rows,56,12000,signals=True), 'passed':True}
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)
+            run, data, out = (path / name for name in ('run.json','samples.jsonl','summary.json'))
+            data.write_text(''.join(json.dumps(row)+'\n' for row in self.rows))
+            run.write_text(json.dumps(info))
+            with self.assertRaises(FileNotFoundError):
+                replay(path)
+            for k, v in [('passed',1),('windows',4.0),('signals_sent',27),('start_unix',1234568),
+                         ('revision','b'*40),('counts',{}),('resources',{})]:
+                out.write_text(json.dumps({**summary,k:v}))
+                with self.subTest(field=k), self.assertRaises(ValueError):
+                    replay(path)
+            out.write_text(json.dumps(summary))
+            self.assertEqual(replay(path),summary)
+            for k,v in [('schema',True), ('revision','unexpected'), ('sockets',1), ('upstream','different')]:
+                run.write_text(json.dumps({**info,k:v}))
+                with self.subTest(field=k), self.assertRaises(ValueError):
+                    replay(path)
+            run.write_text(json.dumps(info))
+            data.write_text(''.join(json.dumps(row)+'\n' for row in self.rows[:-1]))
+            with self.assertRaises(ValueError):
+                replay(path)
 
     def test_cycles_and_windows(self):
         for bad in [[], None, self.rows[:-1], self.rows[1:], self.rows[::-1],
