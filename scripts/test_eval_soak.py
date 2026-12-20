@@ -5,7 +5,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from eval_soak import check, replay
+from eval_soak import check, replay, within_image_rate
 
 
 def sample(total, n):
@@ -20,6 +20,12 @@ def sample(total, n):
 
 
 class SoakReportTests(unittest.TestCase):
+    def test_pacing_accounts_for_image_retries(self):
+        self.assertTrue(within_image_rate(24, 1000))
+        self.assertFalse(within_image_rate(32, 1000))
+        self.assertFalse(within_image_rate(4320, 2499))
+        self.assertTrue(within_image_rate(1440, 3000))
+
     def setUp(self):
         self.rows = [sample(8,8), sample(24,16), sample(48,24), sample(56,8)]
 

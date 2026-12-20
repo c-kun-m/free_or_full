@@ -31,6 +31,9 @@ SOAKS = {
     'rank': (4320, 5000, 0, False),
     'reset': (3000, 6000, 120, False),
     'signals-long': (2880, 4000, 120, True),
+    'plain': (1440, 3000, 0, False),
+    'hint': (1440, 3000, 0, True),
+    'detailed': (1440, 3000, 120, True),
 }
 
 
@@ -201,6 +204,8 @@ def recheck(folder):
     soaks = {}
     for name, workload in SOAKS.items():
         result = eval_soak.replay(data/'soak'/name)
+        require(result.get('phases', False) is (name in ('plain', 'hint', 'detailed')),
+                'wrong timing mode')
         require(same((result['cycles'], result['interval_ms'], result.get('replace_every', 0),
                       result.get('signals', False)), workload), 'wrong soak workload')
         soaks[name] = result['counts']['Iter']

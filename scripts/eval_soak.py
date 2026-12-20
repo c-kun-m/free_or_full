@@ -16,6 +16,13 @@ from evalkit.runtime import BACKEND, clean_env, source_revision
 TEST = 'TestGatewaySoak'
 
 
+def within_image_rate(cycles, interval):
+    # Two image turns per eight operations. Each upload is retried to
+    # exercise idempotency, and all four POSTs cost rate-limit credits.
+    # The same slot recurs after three groups (12 credits).
+    return cycles <= 24 or 24 * interval >= 60_000
+
+
 def phase_report(rows, replace_every):
     """Validate ordered client-side timings against each independent Go window."""
     by_step = defaultdict(list)
@@ -189,6 +196,7 @@ def run(args):
     cmd = ['go', 'test', '-tags', 'evalperf', '-count=1', '-json',
            '-timeout', str(args.cycles*args.interval_ms//1000+240)+'s', '-run', '^'+TEST+'$', './internal/gateway']
     rows, passed, pending = [], False, []
+    reason = ''
     with (folder/'samples.jsonl').open('x',encoding='utf8') as stream, subprocess.Popen(
             cmd, cwd=BACKEND, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as proc:
         try:
@@ -198,6 +206,8 @@ def run(args):
                     continue
                 if event['Action'] == 'pass':
                     passed = True
+                elif 'unexpected reply POST /v2/image-chats 429 ' in event.get('Output', ''):
+                    reason = ' Image rate limit reached. Allow at least 3000 ms between cycles.'
                 elif event['Action'] == 'output' and 'PA_PHASES ' in event.get('Output',''):
                     pending.append(json.loads(event['Output'].split('PA_PHASES ', 1)[1]))
                 elif event['Action'] == 'output' and 'PA_EVAL ' in event.get('Output',''):
@@ -210,7 +220,7 @@ def run(args):
                     print('cycles',row['counts']['Iter'],'events',row['counts']['Events'],
                           'heap',row['heap_bytes'],'elapsed',row['elapsed_s'],flush=True)
             if proc.wait()!=0 or not passed or pending:
-                raise RuntimeError('soak test did not pass, partial windows retained')
+                raise RuntimeError('Soak test did not pass. Partial windows retained.' + reason)
         finally:
             if proc.poll() is None:
                 proc.terminate()
@@ -248,6 +258,9 @@ def main():
         parser.error('At most 10 hours, with 1–60 seconds between cycles')
     if not 0<=args.replace_every<=args.cycles or args.replace_every%8:
         parser.error('Choose 0 (no faults) or a multiple of 8 no larger than the cycle count')
+    if not within_image_rate(args.cycles, args.interval_ms):
+        parser.error('The workload would exceed 12 image POSTs per minute including retries. '
+                     'Use --interval-ms 3000 or limit a short run to 24 cycles.')
     run(args)
 
 
