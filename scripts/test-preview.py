@@ -19,6 +19,7 @@ PACK = runpy.run_path(str(HERE / 'package-preview.py'))
 LOOP = runpy.run_path(str(HERE / 'check-ios-loopback.py'))
 INFERENCE = runpy.run_path(str(HERE / 'check-ios-inference.py'))
 RELEASE = runpy.run_path(str(HERE / 'check-ios-release.py'))
+PHOTO_LOAD = runpy.run_path(str(HERE / 'check-ios-photo-load.py'))
 
 
 def phone(name, state='Booted', model='iPhone-17'):
@@ -50,6 +51,30 @@ def bundle(extra=None, arch=b'\xcf\xfa\xed\xfe\x0c\x00\x00\x01', platform='iPhon
 
 
 class PreviewTests(unittest.TestCase):
+    def test_large_photos_require_both_orientations_and_complete_footprint_samples(self):
+        rows = [dict(mp=mp, iteration=i, fileBytes=mp*1000, jpegBytes=2000,
+                     width=1440 if mp==12 else 1080, height=1080 if mp==12 else 1440,
+                     preparationUs=i*1000 if i else 98000, readings=10,
+                     before=200, withInput=220, sampledMax=245, after=210)
+                for i in range(31) for mp in ([12,48] if i % 2 == 0 else [48,12])]
+        lines = ['PA_PHOTO_LOAD ' + json.dumps(row) for row in rows]
+        verdict = "Test Case '-[PhoneAssistantTests.PhotoLoadTests testFullResolutionInputs]' passed (4 seconds)."
+        log = '\n'.join([*lines, 'PA_PHOTO_SETTLED 225', verdict, '** TEST EXECUTE SUCCEEDED **'])
+        result = PHOTO_LOAD['parse'](log)
+        self.assertEqual(result['rows'], rows)
+        for size in ('12','48'):
+            item = result['summary'][size]
+            self.assertEqual((item['n'], item['firstMs'], item['p50Ms'], item['p95Ms'], item['maxMs']),
+                             (30, 98, 15.5, 29, 30))
+        for key,value in [('height',1440), ('readings',3), ('sampledMax',205),
+                          ('preparationUs',True), ('fileBytes',20_000_001), ('jpegBytes',768*1024+1)]:
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                PHOTO_LOAD['summarize']([{**rows[0], key:value}, *rows[1:]], 225)
+        for invalid in [log.replace('passed', 'failed'), log.replace('225', '0'),
+                        log.replace(lines[0], lines[1]), log.replace(lines[-1]+'\n', '')]:
+            with self.assertRaises(ValueError):
+                PHOTO_LOAD['parse'](invalid)
+
     def test_packaged_app_requires_both_restarts_and_successful_runner_exit(self):
         stages = RELEASE['STEPS']
         lines = ['Release check ' + s for s in stages]

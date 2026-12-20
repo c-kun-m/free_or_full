@@ -12,6 +12,7 @@ import json
 import math
 from pathlib import Path
 import re
+import runpy
 from statistics import median
 import tempfile
 
@@ -180,6 +181,36 @@ def images(folder):
     return dict(rows=len(results), passed=dict(passes), agreementWithAssistant=dict(compared))
 
 
+def simulator(folder):
+    """Recompute the sampled iOS summaries and reconcile the release receipts."""
+    tools = Path(__file__).resolve().parent
+    release = runpy.run_path(str(tools/'check-ios-release.py'))
+    measure = runpy.run_path(str(tools/'check-ios-photo-load.py'))['summarize']
+    record, _ = load_file(folder/'mobile-photo-final.json')
+    require(record['platform'] == 'iOS Simulator' and len(record['rounds']) == 3,
+            'missing large photo trials')
+    for run in record['rounds']:
+        require(same(run['summary'], measure(run['rows'], run['settled']))
+                and all(run['summary'][mp]['fileBytes'] == record['fixtures'][mp]['size'] for mp in ('12','48')),
+                'wrong large photo timings')
+    hashes = set()
+    normal = sorted(folder.glob('rel07-check*.json'))
+    features = sorted(folder.glob('rel07-features*.json'))
+    require(len(normal) == 4 and len(features) == 2, 'wrong release trial count')
+    for file in normal + features:
+        run, _ = load_file(file)
+        expected = 'FEATURE_STEPS' if file in features else 'STEPS'
+        counts = dict(imageUploads=2, embeddingBatches=1, memoryAnswers=1) if file in features else None
+        require(same(run['stages'], release[expected]) and same(run.get('simulatedModels'), counts)
+                and run['platform'] == record['platform'] and run['sourceStamp'] == record['sourceStamp'],
+                'wrong release observations')
+        hashes.add(tuple(run[k] for k in ('archiveSha256','executableSha256','companionSha256')))
+    require(len(hashes) == 1 and all(re.fullmatch('[0-9a-f]{64}', h) for h in next(iter(hashes))),
+            'different release builds')
+    return dict(releaseRuns=len(normal)+len(features), photoPreparations=sum(len(r['rows']) for r in record['rounds']),
+                archiveSha256=next(iter(hashes))[0])
+
+
 def recheck(folder):
     count = manifest(folder)
     tasks = []
@@ -211,6 +242,7 @@ def recheck(folder):
         soaks[name] = result['counts']['Iter']
     return dict(checkedFiles=count, taskRounds=tasks, recallQuestions=stats['questions'],
                 recallPairs=len(report['items']), vision=images(folder), soakCycles=soaks,
+                simulator=simulator(data/'simulator'),
                 original=paired(perf/'wss-original', False), diagnostic=paired(perf/'wss-full', True))
 
 
