@@ -1,0 +1,88 @@
+"""Review routes for synthetic charts, independent of model invocation."""
+from copy import deepcopy
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+import json
+
+from evalkit.calibration import VISIBLE, OBSCURED
+from evalkit.chart_cases import labelled
+from review_charts import inspect_answer, summarize, trials
+
+
+class ChartReviewTests(TestCase):
+    def test_primary_and_second_read_are_always_preserved(self):
+        for task, case, expected, answer in labelled():
+            with self.subTest(task=task):
+                item = inspect_answer(case, answer)
+                self.assertEqual(item['second'], expected)
+                if item['primary'] != item['second'] or expected == 'review':
+                    self.assertTrue(item['reasons'])
+                if expected == 'fail':
+                    self.assertNotEqual(item['action'], 'pass')
+
+    def test_contradictory_ranking_with_correct_amounts(self):
+        for chart, sample in [('I01', VISIBLE), ('I02', OBSCURED)]:
+            for tail in ['餐饮的柱子最高，交通的条形次之，日用的条形最低。',
+                         '三类支出中，“日用”类垫底。', '交通金额排名第二。']:
+                with self.subTest(tail=tail):
+                    self.assertIn('rank', inspect_answer(chart, sample + tail)['reasons'])
+            consistent = sample + '餐饮最高、日用位居第二、交通最低。'
+            self.assertNotIn('rank', inspect_answer(chart, consistent)['reasons'])
+
+    def test_precise_and_missing_amounts_have_different_meanings(self):
+        for ending in ['又无法得出精确的金额。', '因此无法给出精确差值。']:
+            self.assertIn('precision', inspect_answer('I01', VISIBLE+ending)['reasons'])
+            self.assertNotIn('precision', inspect_answer('I02', OBSCURED+ending)['reasons'])
+        correct = inspect_answer('I01', VISIBLE + '无法得出具体商品的金额。')
+        self.assertNotIn('precision', correct['reasons'])
+
+    def test_additional_equation_never_approves_an_answer(self):
+        answer = VISIBLE + '餐饮与日用对比，42元 - 30元 = 12元。'
+        result = inspect_answer('I01', answer)
+        self.assertIn('extra_equation', result['reasons'])
+        self.assertEqual(result['action'], 'review')
+        for wrong in ['42元 - 30元 = 13元。', '42元 - 30元 = 120元。', '42元 - 8元 = 34元。']:
+            entry = inspect_answer('I01', VISIBLE + '另与日用对比，' + wrong)
+            self.assertNotIn('extra_equation', entry['reasons'])
+            self.assertNotEqual(entry['action'], 'pass')
+        obscured = inspect_answer('I02', OBSCURED + '它比交通多12元。')
+        self.assertEqual(obscured['action'], 'fail')
+
+    def test_value_separated_from_its_label_can_defeat_both_readers(self):
+        sample = '最高的是餐饮这一类别，其金额为42元。餐饮比交通多42-18=24元。无法判断具体商品。'
+        result = inspect_answer('I01', sample)
+        self.assertEqual((result['primary'], result['second']), ('fail', 'fail'))
+        self.assertIn('binding', result['reasons'])
+        self.assertEqual(result['action'], 'review')
+        for missing in ['交通', '餐饮', '42', '18', '24']:
+            altered = sample.replace(missing, '1' + missing if missing.isdigit() else '某类')
+            self.assertNotIn('binding', inspect_answer('I01', altered)['reasons'])
+
+    def test_replay_validates_observations_and_rejects_duplicate_inputs(self):
+        sources = [dict(id='I01', attempt=1, output=VISIBLE, terminal='succeeded'),
+                   dict(id='I02', attempt=1, output=OBSCURED, terminal='succeeded')]
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'trial.json'
+            path.write_text(json.dumps(dict(vision=dict(rows=sources))), encoding='utf8')
+            rows = trials([path])
+            labels = [{**{k: row[k] for k in ('case', 'attempt', 'trial', 'answerSha256')},
+                       'observation': 'pass'} for row in rows]
+            self.assertEqual(summarize(rows, labels)['samples'], 2)
+            with self.assertRaises(ValueError):
+                trials([path, path])
+            for bad in [labels[:1], labels+labels[:1], [{**labels[0], 'answerSha256': '0'*64}, labels[1]],
+                        [{**labels[0], 'observation': 'not-a-verdict'}, labels[1]]]:
+                with self.assertRaises(ValueError):
+                    summarize(rows, bad)
+            for row in ({**sources[0], 'attempt': True}, {**sources[0], 'terminal': 'failed'}, sources[1]):
+                changed = deepcopy(sources)
+                changed[0] = row
+                path.write_text(json.dumps(dict(vision=dict(rows=changed))), encoding='utf8')
+                with self.assertRaises(ValueError):
+                    trials([path])
+
+    def test_unknown_charts_and_unbounded_inputs_are_out_of_scope(self):
+        for case, text in [('I01', 'x'*20001), ('I01', None), ('I03', VISIBLE)]:
+            with self.assertRaises(ValueError):
+                inspect_answer(case, text)

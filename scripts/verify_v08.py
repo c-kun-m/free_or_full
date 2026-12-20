@@ -18,6 +18,7 @@ import zipfile
 import eval_delivery
 import eval_interrupt
 import eval_soak
+import review_charts
 from eval_local_features import score_image
 from evalkit.chart_audit import audit_chart
 from evalkit.paired_memory import assessment, compare, load_file, page
@@ -204,7 +205,12 @@ def vision(folder):
                 require(same(row['second_read'], audit_chart(case, answer)), 'wrong second image verdict')
             passes[case] += int(grade['status'] == 'pass')
         require(not pending, 'missing image trials')
-    return dict(passes)
+    answers = review_charts.trials([folder / f'run-{i}-vision.json' for i in range(1, 4)])
+    labels = read(folder / 'observations.json')['labels']
+    summary = review_charts.summarize(answers, labels)
+    require(same(dict(summary=summary, rows=answers), read(folder / 'review/queue.json')),
+            'different chart samples or review decisions')
+    return dict(passes=passes, review=summary)
 
 
 def scores(folder):
@@ -231,7 +237,7 @@ def performance(folder):
 def recheck(folder, app=None, binary=None, *, agent_only=False):
     files = manifest(folder)
     agent = dict(files=files, tasks=scores(folder / 'tasks'),
-                memory=memory(folder / 'models'), imagePasses=vision(folder / 'models'),
+                memory=memory(folder / 'models'), images=vision(folder / 'models'),
                 performance=performance(folder / 'performance'))
     if agent_only:
         return dict(scope='agent only, iOS and release not checked', **agent)
