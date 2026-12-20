@@ -9,7 +9,8 @@ import unittest
 from eval_archive import analyze, fixtures
 from evalkit import archive_budget
 from test_eval_archive import example
-from verify_evidence import HOSTS, distribution, followup, manifest, mixed_archive, paired, paired_inference
+from verify_evidence import (HOSTS, distribution, followup, manifest, mixed_archive, pacing_failure,
+                             paired, paired_inference)
 
 
 def write_pairs(folder):
@@ -33,6 +34,17 @@ def write_pairs(folder):
 
 
 class EvidenceTests(unittest.TestCase):
+    def test_rate_limit_failures_cannot_be_silently_replaced_with_successes(self):
+        phases = [json.dumps(dict(Output='soak_test.go:400: PA_PHASES '+json.dumps([i, {}])))
+                  for i in range(1, 27)]
+        error = json.dumps(dict(Output='soak_test.go:395: unexpected reply POST /v2/image-chats 429 <nil>'))
+        failure = json.dumps(dict(Action='fail'))
+        self.assertEqual(pacing_failure(phases+[error, failure]), 27)
+        for bad in (phases[1:]+[error, failure], phases+[error.replace('429','500'), failure],
+                    phases+[error, json.dumps(dict(Action='pass'))], phases+[failure], []):
+            with self.assertRaises(ValueError):
+                pacing_failure(bad)
+
     def test_followup_checks_raw_answers_and_detects_composite_clock_errors(self):
         rows = []
         times = dict(partialMs=50, ackMs=2, submitGapMs=0, nextMs=40, stopToNextMs=42, completeMs=40)

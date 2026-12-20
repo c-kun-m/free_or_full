@@ -273,12 +273,15 @@ def simulator(folder):
     hashes = set()
     normal = sorted(folder.glob('rel07-check*.json'))
     features = sorted(folder.glob('rel07-features*.json'))
-    require(len(normal) == 4 and len(features) == 2, 'wrong release trial count')
+    compact = sorted(folder.glob('compact-pack*.json'))
+    require(len(normal) == 4 and len(features) == 2 and len(compact) == 1, 'wrong release trial count')
+    features += compact
     for file in normal + features:
         run, _ = load_file(file)
         expected = 'FEATURE_STEPS' if file in features else 'STEPS'
         counts = dict(imageUploads=2, embeddingBatches=1, memoryAnswers=1) if file in features else None
-        require(same(run['stages'], release[expected]) and same(run.get('simulatedModels'), counts)
+        require(run.get('compact', False) is (file in compact)
+                and same(run['stages'], release[expected]) and same(run.get('simulatedModels'), counts)
                 and run['platform'] == record['platform'] and run['sourceStamp'] == record['sourceStamp'],
                 'wrong release observations')
         hashes.add(tuple(run[k] for k in ('archiveSha256','executableSha256','companionSha256')))
@@ -310,7 +313,8 @@ def simulator(folder):
     joined = {k: median(q[k]['p95'] for q in metrics) for k in metrics[0]}
     require(same(metrics, details['timingMs']) and same(joined, details['medianRoundP95Ms']),
             'published Mac timing differs from loopback receipts')
-    return dict(releaseRuns=len(normal)+len(features), photoPreparations=sum(len(r['rows']) for r in record['rounds']),
+    return dict(releaseRuns=len(normal)+len(features), compactRuns=len(compact),
+                photoPreparations=sum(len(r['rows']) for r in record['rounds']),
                 medianRoundP95Ms=joined, archiveSha256=next(iter(hashes))[0])
 
 
@@ -334,6 +338,24 @@ def mixed_archive(run):
     for key, value in result.items():
         require(same(value, run.get(key, {})), 'shared archive mismatch in '+key)
     return sum('output' in row for row in rows)
+
+
+def pacing_failure(lines):
+    """Keep the three failed one-second diagnostics separate from completed workloads."""
+    finished = []
+    rejection = 'unexpected reply POST /v2/image-chats 429 <nil>'
+    errors = []
+    for line in lines:
+        event = json.loads(line)
+        text = event.get('Output', '')
+        if 'PA_PHASES ' in text:
+            require(not errors, 'phases continued after failure')
+            finished.append(json.loads(text.split('PA_PHASES ', 1)[1])[0])
+        if 'unexpected reply' in text:
+            errors.append(text.strip().split(': ', 1)[-1])
+    require(finished == list(range(1, 27)) and errors == [rejection]
+            and json.loads(lines[-1])['Action'] == 'fail', 'missing original image limit failure')
+    return len(finished) + 1
 
 
 def recheck(folder):
@@ -365,6 +387,8 @@ def recheck(folder):
     for name, module in [('delivery', eval_delivery), ('interrupt', eval_interrupt)]:
         run, _ = load_file(perf/name/(name+'.json'))
         require(same(module.summarize(run), run['summary']), 'performance summary mismatch')
+    rejected = [pacing_failure((data/'pacing'/f'failed-{letter}.jsonl').read_bytes().splitlines())
+                for letter in 'abc']
     soaks = {}
     for name, workload in SOAKS.items():
         result = eval_soak.replay(data/'soak'/name)
@@ -375,6 +399,7 @@ def recheck(folder):
         soaks[name] = result['counts']['Iter']
     return dict(checkedFiles=count, taskRounds=tasks, recallQuestions=stats['questions'], archiveAnswers=generated,
                 recallPairs=len(report['items']), vision=images(folder), soakCycles=soaks,
+                pacingFailureAt=rejected,
                 simulator=simulator(data/'simulator'), followups=followups(perf/'followup'),
                 pairedGpu=paired_inference(data/'simulator'/'paired07-gpu-mac1.jsonl'),
                 original=paired(perf/'wss-original', False), diagnostic=paired(perf/'wss-full', True))
