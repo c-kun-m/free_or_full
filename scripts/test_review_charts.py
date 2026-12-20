@@ -7,10 +7,28 @@ import json
 
 from evalkit.calibration import VISIBLE, OBSCURED
 from evalkit.chart_cases import labelled
-from review_charts import controls, contradiction, inspect_answer, summarize, trials
+from review_charts import PROBE, TRANSFER, controls, contradiction, inspect_answer, summarize, trials
 
 
 class ChartReviewTests(TestCase):
+    def test_transfer_pairs_are_disjoint_and_keep_residual_mistakes_visible(self):
+        train = {r['answer'] for r in json.loads(PROBE.read_text(encoding='utf8'))['rows']}
+        test = {r['answer'] for r in json.loads(TRANSFER.read_text(encoding='utf8'))['rows']}
+        self.assertFalse(train & test)
+        report = controls(transfer=True)
+        self.assertEqual(report['inputSha256'], 'ce0c7a1dd710661eeed14e951227ca03196c1a66c36d3f1c1c1f99e2b9626ba8')
+        self.assertEqual(len(report['verdicts']), 24)
+        self.assertEqual(report['summary']['primary'], dict(correct=16, falsePass=6, falseFail=2, review=0))
+        self.assertEqual(report['summary']['second'], dict(correct=16, falsePass=7, falseFail=1, review=0))
+        for current in report['summary'].values():
+            self.assertEqual(sum(current.values()), 24)
+        # A future improvement is allowed. Do not trade all automated
+        # decisions for a superficially perfect false-positive count.
+        self.assertLessEqual(report['summary']['action']['falsePass'], 4)
+        self.assertEqual(report['summary']['action']['falseFail'], 0)
+        self.assertGreaterEqual(report['summary']['action']['correct'], 13)
+        self.assertLessEqual(report['summary']['action']['review'], 7)
+
     def test_controls_keep_the_reference_results_and_count_abstentions(self):
         report = controls()
         self.assertEqual(report['inputSha256'], 'cb237729c465f536dbd814d02a950a764b60879197ed832aa30a950bb081b6d4')
