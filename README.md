@@ -1,10 +1,12 @@
-# 小管家 · Phone Assistant 0.7.0
+# 小管家 · Phone Assistant 0.8.0
 
-**[先看体验手册](docs/V07_HANDOFF.md)**　[功能和性能验收](docs/V07_VALIDATION.md) · [架构与协议](TECHNICAL_ARCHITECTURE.md) · [配置模型与额度](docs/BACKGROUND_BUDGET.md) · [记忆与 Dreaming](docs/MEMORY_DREAMING.md) · [Go 服务和开发接口](docs/HARNESS_VALIDATION.md)
+**[先看体验手册](docs/V08_HANDOFF.md)**　[功能和性能验收](docs/V08_VALIDATION.md) · [架构与协议](TECHNICAL_ARCHITECTURE.md) · [配置模型与额度](docs/BACKGROUND_BUDGET.md) · [记忆与 Dreaming](docs/MEMORY_DREAMING.md) · [Go 服务和开发接口](docs/HARNESS_VALIDATION.md)
 
 这是一个可独立打开的 SwiftUI 手机 App。账本、事项统计、支付截图识别、行程、闹钟与表情包可以在未配对时使用。电脑上的自研 Go Harness 负责模型对话、长期记忆、定时整理、人格成长和受限的研究目标。聊天和后台分析分别选模型，后台计费、聊天采集、账本同步、联网和只读 Codex 委托均需主动开启。无需 Siri。
 
-「今日 → 交易线索」支持自动收集、试运行、分类筛选和改动后的查重。iOS 27 起，用户可配置通知自动化，把微信或银行 App 的可读付款通知交给「接收交易线索」。日常接收无需逐笔截图。小管家在本机筛选，集中核对后记账。没有系统通知的消费和未付款订单仍可能漏掉。微信实际通知覆盖率和 Apple Watch 腕上朗读有待[实机验证](docs/V07_DEVICE.md)。
+**0.8 可以在本机按渠道查账。** 输入「记账，用微信支付午饭 25 元，微信 地铁 3 元」，核对保存，再问「今天微信花了多少钱」。空账本开始会显示 2 笔共 28 元。可展开简报核对同周期线索，或进入「今日」按渠道和分类看明细。旧记录保留未标注状态。支付渠道随本机加密备份保存，电脑同步协议保持不变。
+
+「今日 → 交易线索」支持自动收集、试运行、分类筛选和改动后的查重。iOS 27 起，用户可配置[通知自动化](https://support.apple.com/zh-cn/149045)，把微信或银行 App 的可读付款通知交给「接收交易线索」。日常接收无需逐笔截图。小管家在本机筛选，集中核对后记账。没有系统通知的消费和未付款订单仍可能漏掉。微信实际通知覆盖率和 Apple Watch 腕上朗读有待[实机验证](docs/V07_DEVICE.md)。
 
 0.7 增加了两个**默认关闭**的实验功能。电脑可分别配置[看图提问](docs/V07_VISION.md)和[长期记忆混合检索](docs/V07_RETRIEVAL.md)。手机发图前有预览，混合检索逐次授权。遇到遮挡时请先用本机柱状图核对，不把模型生成的金额直接入账。聊天输入「今天支出简报」能在手机上查看已确认总额、分类和对比日期。
 
@@ -19,6 +21,8 @@
 在 App 里试试「午饭 25 元，地铁 3 块」「今天花了多少钱」「明早八点提醒我带合同」「今天阅读半小时」「做个表情包 下班啦」。记账、改行程和外发问题都提供确认步骤。语音入口在 App 内。详情见[手机操作手册](docs/V05_HANDOFF.md)。
 
 ## 设计与兼容
+
+[0.8 五小时计划](docs/V08_5H_PLAN.md)记录了查账、查重、旧数据兼容与万笔账本的预定验收标准。[0.8 验收结果](docs/V08_VALIDATION.md)给出逐项结果、模拟器测试条件和复现步骤。
 
 [十小时开发计划](docs/V07_10H_PLAN.md)保留了预定验收条件。[支付来源调研](docs/V06_WECHAT_RESEARCH.md)整理了开源项目和漏单验证方法。构建 Go 依赖后，运行 `python -B scripts/eval_agent.py --perf` 可离线验证账本、权限、记忆、打断和评分器。真实模型实验需要显式指定本地文件或本地模型。参见[打断和性能](docs/V07_PERFORMANCE.md)及[记忆合库实验](docs/V07_SHARED_RESULTS.md)。[0.6 记录](docs/V06_VALIDATION.md)保留上轮基线。
 

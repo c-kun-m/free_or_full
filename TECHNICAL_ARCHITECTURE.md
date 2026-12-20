@@ -1,13 +1,14 @@
 # Phone Assistant 技术选型与架构设计
 
-## 0.7 已实现架构
+## 0.8 已实现架构
 
-2026 年 12 月 20 日。SwiftUI 独立客户端负责日常交互，电脑运行自研 Go Harness，默认端口 4319。使用[体验手册](docs/V07_HANDOFF.md)选择演示或正式模型，按[验收结果](docs/V07_VALIDATION.md)判断已测范围。下方 v0.2 记录旧版 TypeScript 原型，独立监听 4318。新服务无需 LangChain。
+2026 年 12 月 21 日。SwiftUI 独立客户端负责日常交互，电脑运行自研 Go Harness，默认端口 4319。使用[体验手册](docs/V08_HANDOFF.md)选择演示或正式模型，按[验收结果](docs/V08_VALIDATION.md)判断已测范围。下方 v0.2 记录旧版 TypeScript 原型，独立监听 4318。新服务无需 LangChain。
 
 | 模块 | 决策和状态存放位置 | 实现与验证 |
 |---|---|---|
 | 手机文字和前台语音 | SwiftUI 接受文字或本机听写。本地命令优先，账本、行程、表情包、设备通知、有限历史查询可以离线运行。传到电脑的消息先保留请求号和必要的文字，设备凭证保存在钥匙串 | [手机路由](apps/ios/PhoneAssistant/ContentView.swift)、[聊天状态](apps/ios/PhoneAssistant/AssistantModel.swift) |
 | 支付与行程 | 用户按来源设置快捷指令。动作在手机解析、判断歧义并暂存结构化线索，核对后才写本地账本。已确认记录可以单独授权同步。提醒由 iOS 排定，手表走系统通知路由 | [设备流程](docs/V07_DEVICE.md) |
+| 支付渠道与本机简报 | 通知来源、记账方式和支付渠道各自独立。手机先解析完整问题，在同一 SQLite 读事务内按本机周期汇总已确认支出、统计待核对线索。金额使用整数分。通过审核后刷新结果，退款线索单列。支付渠道字段可加密备份，电脑同步继续沿用原有字段 | [指令](apps/ios/PhoneAssistant/SpendingParser.swift)、[查询](apps/ios/PhoneAssistant/DayBook.swift)、[恢复](apps/ios/PhoneAssistant/BookArchive.swift) |
 | 配对和打断 | HTTPS 指纹固定、按设备认证、请求幂等。WSS 按事件序号重放，版本有变化才拉取正文。协商后可从实时连接给本设备当前请求发送停止信号。正式停止仍走 HTTPS，提交后确认 | [协议与实测](docs/V07_PERFORMANCE.md)、[数据存储](backend/internal/storage/store.go) |
 | 图片 | 单独授权的本机模型与单次发送。独立图片请求不接受历史和检索参数。用户可先在手机核对柱状图，不必发给电脑 | [数据去向、误读和测试](docs/V07_VISION.md) |
 | 记忆和 Dreaming | 手机只缓存允许离线查看的内容。电脑管理来源、冲突、权限、删除和候选。额外的本地嵌入排序须按次授权。后台按已启用的模型、日周次数和付费限额安排整理与目标 | [记忆和整理](docs/MEMORY_DREAMING.md)、[检索](docs/V07_RETRIEVAL.md)、[预算](docs/BACKGROUND_BUDGET.md) |
