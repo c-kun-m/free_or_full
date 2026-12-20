@@ -9,6 +9,19 @@ import verify_v08 as check
 
 
 class DeliveryTests(unittest.TestCase):
+    def test_text_judgment_cannot_depend_on_the_source_or_claim_unseen_results(self):
+        answer = dict(status='pass', output='公交', failed=False, supported=True)
+        report = dict(receipt='trial', items=[dict(id='H01', trial=1, default=answer, hybrid=answer)])
+        votes = [dict(id='H01', trial=1, variant=k, revealed=True, rating='correct') for k in ('default', 'hybrid')]
+        ratings = dict(schema=1, receipt='trial', decisions=votes)
+        count, tally = check.assess_text(report, ratings)
+        self.assertEqual(count, 1)
+        self.assertEqual(tally['after']['overall']['compared'], 2)
+        for changed in [votes[:1], [votes[0], {**votes[1], 'revealed': False}],
+                        [votes[0], {**votes[1], 'rating': 'incorrect'}]]:
+            with self.assertRaises(ValueError):
+                check.assess_text(report, {**ratings, 'decisions': changed})
+
     def test_test_receipts_cannot_replace_a_missing_case_with_a_second_success(self):
         expected = [('PhoneAssistantTests.Channel', 'testA'), ('PhoneAssistantUITests.Flow', 'testB')]
         lines = [f"Test Case '-[{group} {name}]' passed (0.002 seconds)." for group, name in expected]

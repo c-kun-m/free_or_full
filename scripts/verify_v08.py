@@ -20,7 +20,7 @@ import eval_interrupt
 import eval_soak
 from eval_local_features import score_image
 from evalkit.chart_audit import audit_chart
-from evalkit.paired_memory import compare, load_file, page
+from evalkit.paired_memory import assessment, compare, load_file, page
 from evalkit.rescore import audit
 from verify_evidence import manifest, paired, require, same
 
@@ -148,7 +148,25 @@ def simulator(folder, app=None, binary=None):
 def ledger(folder):
     before, after = (read(folder / (name+'.json')) for name in ('reference', 'candidate'))
     require(after['sourceStamp'] == RELEASE['staged_stamp_for_release']().decode(), 'wrong ledger version')
+    for name, record in [('REFERENCE', before), ('CANDIDATE', after)]:
+        require(same(record, read(HERE.parent / 'docs' / ('V08_LEDGER_'+name+'.json'))),
+                'measurement differs from published samples')
     return BENCH['compare'](before, after)
+
+
+def assess_text(report, ratings):
+    # Repeated answers to the same question share one textual judgment.
+    # Aggregate grades were already visible. Do not count this as blind review.
+    tally = assessment(report, ratings)
+    require(tally['unrated'] == 0 and tally['before']['overall']['total'] == 0, 'unexpected review scope')
+    choices = {(r['id'], r['trial'], r['variant']): r['rating'] for r in ratings['decisions']}
+    decisions = {}
+    for item in report['items']:
+        for variant in ('default', 'hybrid'):
+            key = (item['id'], item[variant]['output'])
+            rating = choices[(item['id'], item['trial'], variant)]
+            require(decisions.setdefault(key, rating) == rating, 'inconsistent judgment of identical text')
+    return len(decisions), tally
 
 
 def memory(folder):
@@ -161,7 +179,13 @@ def memory(folder):
             and same(summary, read(folder / 'review/summary.json'))
             and page(report) == (folder / 'review/index.html').read_text(encoding='utf8'),
             'paired recall review differs')
-    return [{k: r[k]['strict']['n'] for k in ('default', 'hybrid')} for r in summary['rounds']]
+    ratings, digest = load_file(folder / 'review/assistant.json')
+    count, tally = assess_text(report, ratings)
+    recorded = read(folder / 'review/assessment.json')
+    require(recorded['decisionsSha256'] == digest and same(recorded['uniqueQuestionAnswers'], count)
+            and same(recorded['assessment'], tally), 'changed assessment')
+    return dict(strict=[{k: r[k]['strict']['n'] for k in ('default', 'hybrid')} for r in summary['rounds']],
+                textReview=tally['after']['overall'])
 
 
 def vision(folder):
