@@ -50,7 +50,7 @@ def relative(name):
         raise ValueError(f'unsafe archive name {name!r}')
 
 
-def check_sim(raw, expected_stamp=None):
+def check_sim(raw, expected_stamp=None, *, expected_version=VERSION):
     with zipfile.ZipFile(io.BytesIO(raw)) as archive:
         if expected_stamp is not None and archive.comment != expected_stamp:
             raise ValueError('Simulator build is missing its source stamp or uses different iOS sources. Rebuild it.')
@@ -81,7 +81,7 @@ def check_sim(raw, expected_stamp=None):
         except (KeyError, TypeError, json.JSONDecodeError) as exc:
             raise ValueError('missing or malformed payment shortcut') from exc
         if (info.get('CFBundleIdentifier') != 'com.phoneassistant.mobile'
-                or info.get('CFBundleShortVersionString') != VERSION
+                or info.get('CFBundleShortVersionString') != expected_version
                 or info.get('CFBundleSupportedPlatforms') != ['iPhoneSimulator']
                 or not info.get('NSAlarmKitUsageDescription')
                 or not archive.read(APP + 'Assets.car')

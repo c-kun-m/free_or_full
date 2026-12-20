@@ -19,6 +19,7 @@ PACK = runpy.run_path(str(HERE / 'package-preview.py'))
 LOOP = runpy.run_path(str(HERE / 'check-ios-loopback.py'))
 INFERENCE = runpy.run_path(str(HERE / 'check-ios-inference.py'))
 RELEASE = runpy.run_path(str(HERE / 'check-ios-release.py'))
+UPGRADE = runpy.run_path(str(HERE / 'check-ios-upgrade.py'))
 PHOTO_LOAD = runpy.run_path(str(HERE / 'check-ios-photo-load.py'))
 
 
@@ -51,6 +52,30 @@ def bundle(extra=None, arch=b'\xcf\xfa\xed\xfe\x0c\x00\x00\x01', platform='iPhon
 
 
 class PreviewTests(unittest.TestCase):
+    def test_installed_upgrade_needs_each_stage_and_both_verified_releases(self):
+        inspect = UPGRADE['inspect']
+        with self.assertRaises(ValueError):
+            inspect(bundle(), legacy=True)
+        with self.assertRaises(ValueError):
+            inspect(bundle(stamp=b'not this build'), legacy=False)
+        sample = bundle(stamp=RELEASE['staged_stamp_for_release']())
+        self.assertEqual(inspect(sample, legacy=False)['version'], PACK['VERSION'])
+        with self.assertRaises(ValueError):
+            PACK['check_sim'](sample, expected_version='0.7.0')
+        check = UPGRADE['check_run']
+        for case, stages in UPGRADE['CASES'].items():
+            proof = [f'Ledger upgrade {s}' for s in stages]
+            ok = f"Test Case '-[PhoneAssistantUITests.UpgradeFlowUITests {case}]' passed (1.0 seconds)."
+            end = '** TEST SUCCEEDED **'
+            output = '\n'.join([*proof, ok, end])
+            self.assertEqual(check(output, 0, case), stages)
+            with self.assertRaises(ValueError):
+                check(output, 1, case)
+            for altered in [[*proof[1:], ok, end], [*proof, ok], [*proof, ok, ok, end],
+                            [*proof, ok.replace(case, 'unknown'), end], [*reversed(proof), ok, end]]:
+                with self.assertRaises(ValueError):
+                    check('\n'.join(altered), 0, case)
+
     def test_disposable_model_selects_the_compact_type_only_when_requested(self):
         select = RELEASE['UI']['select_device_type']
         ios = 'com.apple.CoreSimulator.SimRuntime.iOS-26-2'

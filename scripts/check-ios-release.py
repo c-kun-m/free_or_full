@@ -47,6 +47,24 @@ def executable(device, digest):
         raise ValueError("Installed app differs from the packaged Release")
 
 
+def prepare_runner(temp, cases):
+    # Build a runner whose declared target has a different ID. Only the
+    # runner receives the short-lived fixture, never the installed app.
+    for group in ('PhoneAssistant', 'PhoneAssistantTests', 'PhoneAssistantUITests'):
+        (temp / group).mkdir()
+    shutil.copy2(IOS / 'project.yml', temp)
+    LOOP['isolated_bundle'](temp, 'releaserunner')
+    (temp / 'PhoneAssistant/Stub.swift').write_text(
+        'import SwiftUI\n@main struct Stub: App { var body: some Scene { WindowGroup { Text("Runner") } } }\n')
+    shutil.copytree(IOS / 'PhoneAssistant/Assets.xcassets', temp / 'PhoneAssistant/Assets.xcassets')
+    (temp / 'PhoneAssistantTests/Stub.swift').write_text('import XCTest\n')
+    tests = temp / 'PhoneAssistantUITests'
+    for name in cases:
+        shutil.copy2(IOS / 'PhoneAssistantIntegrationTests' / name, tests)
+    shutil.copy2(IOS / 'PhoneAssistantUITests/VerifiedInput.swift', tests)
+    return tests
+
+
 def run(archive, binary, features=False, compact=False):
     # Verify the app before installation, and again after the runner exits.
     pack = runpy.run_path(str(HERE / 'package-preview.py'))
@@ -62,20 +80,7 @@ def run(archive, binary, features=False, compact=False):
         subprocess.run(['codesign', '--verify', '--strict', app], check=True)
         UI['simctl']('install', device, str(app))
         executable(device, digest)
-        # Build a runner whose declared target has a different ID. Only the
-        # runner receives the short-lived fixture, never the installed app.
-        for group in ('PhoneAssistant', 'PhoneAssistantTests', 'PhoneAssistantUITests'):
-            (temp / group).mkdir()
-        shutil.copy2(IOS / 'project.yml', temp)
-        LOOP['isolated_bundle'](temp, 'releaserunner')
-        (temp / 'PhoneAssistant/Stub.swift').write_text(
-            'import SwiftUI\n@main struct Stub: App { var body: some Scene { WindowGroup { Text("Runner") } } }\n')
-        shutil.copytree(IOS / 'PhoneAssistant/Assets.xcassets', temp / 'PhoneAssistant/Assets.xcassets')
-        (temp / 'PhoneAssistantTests/Stub.swift').write_text('import XCTest\n')
-        tests = temp / 'PhoneAssistantUITests'
-        for name in ('ReleaseFlowUITests.swift', 'LocalFlowUITests.swift'):
-            shutil.copy2(IOS / 'PhoneAssistantIntegrationTests' / name, tests)
-        shutil.copy2(IOS / 'PhoneAssistantUITests/VerifiedInput.swift', tests)
+        tests = prepare_runner(temp, ('ReleaseFlowUITests.swift', 'LocalFlowUITests.swift'))
         counts = None
         with contextlib.ExitStack() as stack:
             if features:
