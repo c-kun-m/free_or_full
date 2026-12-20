@@ -65,7 +65,7 @@ private enum ExpenseCommands {
 
     // Catch unsupported qualifiers too. An incomplete local match must
     // not turn a private question into a model request or a new expense.
-    static func isPaymentQuestion(_ text: String) -> Bool {
+    static func isPaymentQuestion(_ text: String, questionMark: Bool = false) -> Bool {
         let payment = ["微信", "支付宝", "银行卡", "刷卡", "现金", "渠道", "银联", "花呗", "信用卡",
                        "借记卡", "储蓄卡", "云闪付", "零钱通", "零钱", "余额宝", "数字人民币"].contains(where: text.contains)
         let pending = ["待核对", "待确认", "未确认", "未核对", "没确认", "没核对", "没有确认", "没有核对"]
@@ -84,7 +84,14 @@ private enum ExpenseCommands {
                         "前十", "金额", "几块钱", "总和", "开销"]
             .contains(where: text.contains)
         let dated = periods.contains(where: { text.contains($0.0) })
-        if payment && question && (money || text.contains("钱") || dated && !text.contains("消息")) { return true }
+        if payment && question {
+            if money || text.contains("钱") { return true }
+            let messaging = ["消息", "个字", "好友", "联系人", "聊天", "表情", "语音", "视频", "图片", "文件"]
+                .contains(where: text.contains)
+            if dated && !messaging { return true }
+        }
+        if payment && (money || text.contains("元") || text.contains("块")) &&
+            (questionMark || text.hasSuffix("吗") || text.hasSuffix("么") || text.hasSuffix("?") || text.hasSuffix("？")) { return true }
         if payment && ["转账", "余额", "退款", "收款", "退回", "红包", "返现"].contains(where: text.contains) { return true }
         if money && (text.contains("净额") || text.contains("净支出") || text.contains("实际支出")) { return true }
         if payment && money && !text.contains(where: \.isNumber) && !text.contains("元") && !text.contains("块") {
@@ -103,7 +110,7 @@ private enum ExpenseCommands {
                     "付了多少","付款多少","扣款多少","支出净额","退款多少"]
         let financial = ["花","付","支出","账单","消费","花销","记账","退款","扣款","扣了"].contains { compact.contains($0) }
         if ["查账单", "查账", "查看支出统计"].contains(compact) { return .spending(.day, 0) }
-        if isPaymentQuestion(compact) {
+        if isPaymentQuestion(compact, questionMark: input.hasSuffix("?") || input.hasSuffix("？")) {
             return SpendingQuestion.parse(compact, periods: periods)
         }
         let looksLikeQuery = financial && (asks.contains { compact.contains($0) } ||

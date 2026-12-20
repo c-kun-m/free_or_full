@@ -26,7 +26,9 @@ final class ChannelQueryTests: XCTestCase {
                         "今日的微信支付消费是多少", "查看 今天 微信 支出明细", "今天微信支付了多少钱",
                         "今天微信支付了多少", "今天微信消费有几笔", "今天微信总支出是多少",
                         "今天我在微信上花了多少钱", "今天通过微信支付一共花了多少钱", "今天微信里共花了多少",
-                        "今天使用微信支付的支出明细", "今天微信花了几块钱", "今天微信支付金额是多少"]
+                        "今天使用微信支付的支出明细", "今天微信花了几块钱", "今天微信支付金额是多少",
+                        "今天微信用了多少钱", "今天微信支付了多少笔", "今天微信总共几笔", "今天微信支付几笔",
+                        "今天微信支出了几笔", "今天在微信上花了几笔钱", "今天微信消费记录", "今天微信花了多少元"]
         let daily = SpendingQuestion(period: .day, offset: 0, channel: wechat, detail: .category)
         for text in everyday {
             XCTAssertEqual(try question(text), daily, text)
@@ -50,6 +52,7 @@ final class ChannelQueryTests: XCTestCase {
             ("今天还有哪些消费没有确认", .init(period: .day, offset: 0, detail: .pending)),
             ("今天还有哪些微信扣款没核对", .init(period: .day, offset: 0, channel: wechat, detail: .pending)),
             ("上周微信有几笔待确认", .init(period: .week, offset: -1, channel: wechat, detail: .pending)),
+            ("今天微信还有几条待核对的线索", .init(period: .day, offset: 0, channel: wechat, detail: .pending)),
             ("微信上周支出简报", .init(period: .week, offset: -1, channel: wechat, detail: .brief)),
             ("微信上个月消费总额", .init(period: .month, offset: -1, channel: wechat, detail: .category)),
             ("本月微信待核对的扣款", .init(period: .month, offset: 0, channel: wechat, detail: .pending))
@@ -75,6 +78,7 @@ final class ChannelQueryTests: XCTestCase {
             "今天微信餐饮和日用总消费", "今天微信我实际花了多少钱", "今天微信扣款金额",
             "微信上上周花了多少钱", "今天信用卡扣了多少", "上月云闪付消费总额", "我花呗的余额是多少",
             "今天微信超过100元的有几笔", "上月微信消费最多的三笔", "我微信付款的总金额是多少",
+            "今天微信花了25元吗", "微信支付25元？", "今天微信午餐25元?", "微信支付了二十五块么",
             "今天微信花了多少" + String(repeating: "字", count: 520),
             String(repeating: "字", count: 522) + "昨天微信支付了多少"
         ]
@@ -87,6 +91,9 @@ final class ChannelQueryTests: XCTestCase {
         XCTAssertNil(LocalCommand.parse("微信怎么换头像"))
         XCTAssertNil(LocalCommand.parse("微信能发多少个字"))
         XCTAssertNil(LocalCommand.parse("今天微信能发多少条消息"))
+        XCTAssertNil(LocalCommand.parse("今天微信能发多少个字"))
+        XCTAssertNil(LocalCommand.parse("今天微信可以加多少好友"))
+        XCTAssertNil(LocalCommand.parse("今天微信可以发多少张图片"))
         XCTAssertNil(LocalCommand.parse("帮我介绍一下微信读书"))
         print("PA_CHANNEL clarification=\(inputs.count) incorrect=\(wrong.count)")
     }

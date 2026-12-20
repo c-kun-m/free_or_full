@@ -474,7 +474,7 @@ private struct WelcomeSection: View {
                     .font(.system(size: 38, weight: .medium)).foregroundStyle(.tint)
                     .accessibilityHidden(true)
                 Text("先从今天开始").font(.title2.bold())
-                Text("输入「午饭 25 元」「上周支出简报」或「明早八点提醒我带电脑」。记账、查账和行程都能离线使用。")
+                Text("试试「用微信支付午饭 25 元」，核对后再问「今天微信花了多少钱」。记账、查账和行程都能离线使用。")
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Button(action: pair) {
                     Text("配对电脑").frame(maxWidth: .infinity)

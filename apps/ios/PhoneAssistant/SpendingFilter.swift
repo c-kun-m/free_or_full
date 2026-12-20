@@ -139,17 +139,17 @@ struct SpendingCoverage: Equatable, Sendable {
     func notes(for filter: SpendingFilter) -> String {
         var parts = [String]()
         if review.count > 0 {
-            let scope = filter.category == nil ? "" : "同周期未分类线索中有 "
-            parts.append(scope + review.description(channel: filter.channel))
+            parts.append(review.description(channel: filter.channel))
         }
         if unmarkedReview.count > 0 {
             parts.append("\(unmarkedReview.count) 条线索渠道不明")
         }
-        if unmarked > 0 {
-            parts.append("\(unmarked) 笔\(filter.category?.rawValue ?? "")支出未标注渠道")
+        if let category = filter.category, !parts.isEmpty {
+            let pending = "同周期未分类线索中有 " + parts.joined(separator: "，") + "。"
+            return pending + (unmarked > 0 ? "另有 \(unmarked) 笔\(category.rawValue)支出未标注渠道。" : "")
         }
+        if unmarked > 0 { parts.append("\(unmarked) 笔\(filter.category?.rawValue ?? "")支出未标注渠道") }
         guard !parts.isEmpty else { return "" }
-        let prefix = filter.category != nil && review.count > 0 ? "" : "另有 "
-        return prefix + parts.joined(separator: "，") + "。"
+        return "另有 " + parts.joined(separator: "，") + "。"
     }
 }

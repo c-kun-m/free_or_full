@@ -1,7 +1,7 @@
 import XCTest
 @testable import PhoneAssistant
 
-// These examples are printed in README and V05_HANDOFF.md. Exercise the
+// These examples are printed in the app and the handoff guides. Exercise the
 // ordering used by the chat composer so an example cannot silently fall
 // through to a cloud model when a new intent is added.
 final class GuideExamplesTests: XCTestCase {
@@ -22,6 +22,17 @@ final class GuideExamplesTests: XCTestCase {
         XCTAssertEqual(change.fen, 2800)
         XCTAssertTrue(change.titles.contains("午饭"))
         XCTAssertEqual(local("今天花了多少钱"), .spending(.day, 0))
+    }
+
+    func testChannelExamplesDoNotRequirePairingOrAChatRequest() {
+        for input in ["用微信支付午饭 25 元", "记账，用微信支付午饭 25 元，微信 地铁 3 元"] {
+            guard case .expenses(let rows) = local(input) else { XCTFail(input); continue }
+            XCTAssertEqual(rows.map(\.fen), input.contains("地铁") ? [2500, 300] : [2500])
+            XCTAssertTrue(rows.allSatisfy { $0.channel == .wechat })
+            XCTAssertEqual(rows.first?.title, "午饭")
+        }
+        XCTAssertEqual(local("今天微信花了多少钱"),
+                       .spendingReport(.init(period: .day, offset: 0, channel: .only(.wechat), detail: .category)))
     }
 
     func testActivityAndScheduleReview() {

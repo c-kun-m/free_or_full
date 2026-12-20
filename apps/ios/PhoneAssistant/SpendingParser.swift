@@ -23,7 +23,9 @@ private struct SpendingParser {
         "支出明细", "消费明细", "支出有几笔", "消费有几笔", "消费了几笔", "有几笔支出", "有几笔消费",
         "有多少笔支出", "有多少笔消费", "消费了多少笔", "支出多少笔", "消费多少笔", "花了几笔",
         "花了几块钱", "扣了多少钱", "扣了多少", "花掉了多少钱", "花掉多少钱", "总金额是多少",
-        "支付金额", "支付金额是多少", "付款金额", "消费总额", "支出总额", "支出总额是多少", "消费总额是多少"
+        "支付金额", "支付金额是多少", "付款金额", "消费总额", "支出总额", "支出总额是多少", "消费总额是多少",
+        "支付几笔", "支付了几笔", "支付了多少笔", "支出了几笔", "支出了多少笔", "付了几笔", "付了多少笔",
+        "花了几笔钱", "用了多少钱", "消费记录", "支出记录", "花了多少元"
     ]
     private static let pending: Set<String> = [
         "待核对", "待确认", "未核对", "未确认", "没确认", "没核对", "没有确认", "没有核对",
@@ -57,7 +59,8 @@ private struct SpendingParser {
             (value.hasPrefix("上") || value.hasPrefix("里")) {
             value.removeFirst()
         }
-        if match.0.hasSuffix("支付") && ["了多少", "了多少钱", "多少", "多少钱", "金额", "金额是多少"].contains(value) {
+        if match.0.hasSuffix("支付") && ["了多少", "了多少钱", "多少", "多少钱", "金额", "金额是多少",
+                                      "了几笔", "几笔", "了多少笔"].contains(value) {
             value = "支付" + value
         }
         tail = value
@@ -78,7 +81,8 @@ private struct SpendingParser {
     private mutating func pendingQuestion(_ filter: SpendingFilter) -> ChannelSelection? {
         guard filter.category == nil else { return nil }
         var copy = self
-        copy.consume(["还有哪些", "有哪些", "还有几笔", "有几笔", "还有多少笔", "有多少笔", "哪些", "还有什么", "有什么"])
+        copy.consume(["还有哪些", "有哪些", "还有几笔", "有几笔", "还有多少笔", "有多少笔",
+                      "还有几条", "有几条", "还有多少条", "有多少条", "哪些", "还有什么", "有什么"])
         let channel = filter.channel == .all ? copy.channel() ?? .all : filter.channel
         copy.consume(["消费", "扣款", "交易", "支出", "线索", "账单"])
         return Self.pending.contains(copy.tail) ? channel : nil
@@ -131,7 +135,8 @@ private struct SpendingParser {
         if modifier != nil, filter == SpendingFilter() { filter = scope() }
         let direction = consume(["多", "少"])
         let difference = ["支出差多少", "花销差多少", "支出差多少钱", "支出对比", "支出相差多少"].contains(tail)
-        let shortPayment = filter.channel != .all && ["支付多少", "支付多少钱", "多少钱", "支出", "消费"].contains(tail)
+        let shortPayment = filter.channel != .all && ["支付多少", "支付多少钱", "多少钱", "支出", "消费",
+                                                      "几笔", "有几笔", "有多少笔"].contains(tail)
         guard Self.totals.contains(tail) || shortPayment || difference else { return help }
         if let other {
             if relation == "比" || relation == "相比" || difference {
