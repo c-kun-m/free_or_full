@@ -47,7 +47,7 @@ def executable(device, digest):
         raise ValueError("Installed app differs from the packaged Release")
 
 
-def run(archive, binary, features=False):
+def run(archive, binary, features=False, compact=False):
     # Verify the app before installation, and again after the runner exits.
     pack = runpy.run_path(str(HERE / 'package-preview.py'))
     raw = archive.read_bytes()
@@ -55,7 +55,7 @@ def run(archive, binary, features=False):
     pack['check_sim'](raw, stamp)
     with zipfile.ZipFile(archive) as z:
         digest = hashlib.sha256(z.read("PhoneAssistant.app/PhoneAssistant")).hexdigest()
-    with tempfile.TemporaryDirectory(prefix='release-check-') as work, UI['disposable_iphone']() as device:
+    with tempfile.TemporaryDirectory(prefix='release-check-') as work, UI['disposable_iphone'](compact) as device:
         temp = Path(work)
         subprocess.run(['ditto', '-x', '-k', archive, temp], check=True)
         app = temp / 'PhoneAssistant.app'
@@ -99,7 +99,7 @@ def run(archive, binary, features=False):
     return dict(schema=1, platform="iOS Simulator", stages=stages, simulatedModels=counts,
                 archiveSha256=hashlib.sha256(raw).hexdigest(), executableSha256=digest,
                 companionSha256=hashlib.sha256(binary.read_bytes()).hexdigest(),
-                sourceStamp=stamp.decode("ascii"))
+                sourceStamp=stamp.decode("ascii"), compact=compact)
 
 
 def staged_stamp_for_release():
@@ -115,12 +115,13 @@ def main():
     parser.add_argument('--archive', type=Path, required=True)
     parser.add_argument('--binary', type=Path, required=True)
     parser.add_argument('--report', type=Path)
+    parser.add_argument('--compact', action='store_true', help='Use a fresh iPhone SE (3rd generation).')
     parser.add_argument('--local-features', action='store_true',
                         help='Use isolated simulated models and Photos on a new simulator. Needs a free port 11434.')
     args = parser.parse_args()
     if args.report and (args.report.exists() or args.report.suffix != '.json'):
         parser.error('Select an unused JSON path')
-    report = run(args.archive.resolve(strict=True), args.binary.resolve(strict=True), args.local_features)
+    report = run(args.archive.resolve(strict=True), args.binary.resolve(strict=True), args.local_features, args.compact)
     if args.report:
         with args.report.open('x', encoding='utf-8') as stream:
             json.dump(report, stream, indent=2)

@@ -65,7 +65,13 @@ extension XCTestCase {
         if !check.isHittable { app.swipeUp() }
         check.tap()
         let missing = app.staticTexts["chartDifference"]
-        XCTAssertTrue(missing.waitForExistence(timeout: 15))
+        // The comparison lives below the original chart and its three rows.
+        // Wait for actual OCR output before scrolling a compact device.
+        let unreadable = app.staticTexts["交通, 未读到"]
+        XCTAssertTrue(unreadable.waitForExistence(timeout: 15))
+        if !missing.exists || !missing.isHittable { app.swipeUp() }
+        XCTAssertTrue(missing.waitForExistence(timeout: 5))
+        XCTAssertTrue(missing.isHittable)
         XCTAssertEqual(missing.label, "交通未读到金额，无法计算精确差额。")
         capture(app, "chart review")
         let choice = app.descendants(matching: .any)["chartRightCategory"].firstMatch
@@ -134,6 +140,7 @@ extension XCTestCase {
         XCTAssertTrue(app.staticTexts["waitingForVision"].waitForExistence(timeout: 6))
         let stop = app.buttons["打断回答"]
         XCTAssertTrue(stop.waitForExistence(timeout: 3))
+        XCTAssertTrue(stop.isHittable)
         capture(app, "waiting for photo")
         stop.tap()
         XCTAssertTrue(app.staticTexts["已停止回答"].waitForExistence(timeout: 6))

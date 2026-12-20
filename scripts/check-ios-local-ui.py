@@ -21,23 +21,33 @@ def simctl(*args):
     return subprocess.check_output(['xcrun', 'simctl', *args], text=True).strip()
 
 
-@contextlib.contextmanager
-def disposable_iphone():
-    devices = json.loads(simctl('list', 'devices', 'available', '-j'))['devices']
+def select_device_type(devices, compact=False):
+    """Select a runtime and model, never the identifier of a user's device."""
     choices = [(runtime, phone['deviceTypeIdentifier']) for runtime, items in devices.items()
-               if '.iOS-' in runtime for phone in items if phone.get('isAvailable')
+               if re.fullmatch(r'.*\.iOS-\d+(?:-\d+)*', runtime)
+               and int(runtime.split('.iOS-')[1].split('-')[0]) >= 18
+               for phone in items if phone.get('isAvailable')
                and '.iPhone-' in phone.get('deviceTypeIdentifier', '')]
     if not choices:
-        raise ValueError('Install an iPhone simulator first')
+        raise ValueError('Install an iPhone simulator running iOS 18 or later first')
     runtime, kind = max(choices, key=lambda item: (tuple(map(int,item[0].split('.iOS-')[1].split('-'))),
                                                    item[1].endswith('.iPhone-17')))
+    if compact:
+        kind = 'com.apple.CoreSimulator.SimDeviceType.iPhone-SE-3rd-generation'
+    return runtime, kind
+
+
+@contextlib.contextmanager
+def disposable_iphone(compact=False):
+    devices = json.loads(simctl('list', 'devices', 'available', '-j'))['devices']
+    runtime, kind = select_device_type(devices, compact)
     name = 'PhoneAssistant-UI-' + uuid.uuid4().hex
     target = simctl('create', name, kind, runtime)
     if not re.fullmatch('[a-fA-F0-9-]{36}', target) or any(
             phone['udid'] == target for items in devices.values() for phone in items):
         raise ValueError('Expected a fresh simulator')
     try:
-        if not any(p['name'] == name and p['udid'] == target for p in
+        if not any(p['name'] == name and p['udid'] == target and p.get('deviceTypeIdentifier') == kind for p in
                    json.loads(simctl('list', 'devices', '-j'))['devices'].get(runtime, [])):
             raise RuntimeError('Cannot verify the newly created simulator')
         subprocess.run(['xcrun','simctl','bootstatus',target,'-b'],check=True,timeout=180)
@@ -52,6 +62,7 @@ def disposable_iphone():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--binary', type=Path, required=True)
+    parser.add_argument('--compact', action='store_true', help='Use a fresh iPhone SE (3rd generation).')
     parser.add_argument('--result', type=Path, help='Optional new .xcresult path for synthetic UI attachments')
     args = parser.parse_args()
     binary = args.binary.resolve(strict=True)
@@ -59,7 +70,8 @@ def main():
         parser.error('Select an unused .xcresult path')
     inputs = IOS / 'PhoneAssistantIntegrationTests'
     models = SimulatorModels(simulate_cold_start=True)
-    with tempfile.TemporaryDirectory(prefix='photo-test-') as work, local_bridge(models.respond), disposable_iphone() as device:
+    with (tempfile.TemporaryDirectory(prefix='photo-test-') as work, local_bridge(models.respond),
+          disposable_iphone(args.compact) as device):
         temp = Path(work)
         # Only this new, empty simulator receives the synthetic asset. Never
         # boot the user's designated device or change their Photos permissions.

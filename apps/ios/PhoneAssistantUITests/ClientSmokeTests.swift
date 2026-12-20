@@ -43,6 +43,9 @@ final class ClientSmokeTests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.tabBars.buttons["今日"].waitForExistence(timeout: 10))
         app.tabBars.buttons["今日"].tap()
+        let total = app.staticTexts["expenseTotal"]
+        guard total.waitForExistence(timeout: 5) else { return XCTFail("Missing expense summary") }
+        let original = total.label
         let addButton = app.buttons["addExpense"]
         XCTAssertTrue(addButton.waitForExistence(timeout: 5))
         addButton.tap()
@@ -58,20 +61,29 @@ final class ClientSmokeTests: XCTestCase {
         title.typeText(name)
         XCTAssertTrue(save.isEnabled)
         save.tap()
+        XCTAssertTrue(save.waitForNonExistence(timeout: 6))
+        let updated = NSPredicate(format: "label != %@", original)
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: updated, evaluatedWith: total)], timeout: 6), .completed)
         let row = app.buttons.matching(identifier: "expenseRow").matching(NSPredicate(format: "label CONTAINS[c] %@", name)).firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 6))
-        guard row.exists else { return }
-        XCTAssertTrue(app.staticTexts["expenseTotal"].exists)
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "Local spending summary"
         shot.lifetime = .keepAlways
         add(shot)
+        // SwiftUI List creates the detail row only after scrolling on a 4.7" display.
+        for _ in 0..<3 where !row.isHittable { app.swipeUp() }
+        guard row.waitForExistence(timeout: 5), row.isHittable else {
+            return XCTFail("Saved expense cannot be reached from today's summary")
+        }
         row.tap()
         let delete = app.buttons["删除这笔支出"]
+        if !delete.isHittable { app.swipeUp() }
         XCTAssertTrue(delete.waitForExistence(timeout: 5))
         delete.tap()
         app.buttons["确认删除"].tap()
         XCTAssertTrue(row.waitForNonExistence(timeout: 5))
+        if !total.isHittable { app.swipeDown() }
+        let restored = NSPredicate(format: "label == %@", original)
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: restored, evaluatedWith: total)], timeout: 6), .completed)
     }
 
     #if targetEnvironment(simulator)

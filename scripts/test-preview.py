@@ -51,6 +51,17 @@ def bundle(extra=None, arch=b'\xcf\xfa\xed\xfe\x0c\x00\x00\x01', platform='iPhon
 
 
 class PreviewTests(unittest.TestCase):
+    def test_disposable_model_selects_the_compact_type_only_when_requested(self):
+        select = RELEASE['UI']['select_device_type']
+        ios = 'com.apple.CoreSimulator.SimRuntime.iOS-26-2'
+        old = {'com.apple.CoreSimulator.SimRuntime.iOS-17-5': [phone('old')],
+               'com.apple.CoreSimulator.SimRuntime.watchOS-26-3': [phone('watch')]}
+        with self.assertRaises(ValueError):
+            select(old, True)
+        devices = {**old, ios: [phone('a', model='iPhone-16'), phone('b')]}
+        self.assertEqual(select(devices), (ios, phone('b')['deviceTypeIdentifier']))
+        self.assertEqual(select(devices, True), (ios, 'com.apple.CoreSimulator.SimDeviceType.iPhone-SE-3rd-generation'))
+
     def test_large_photos_require_both_orientations_and_complete_footprint_samples(self):
         rows = [dict(mp=mp, iteration=i, fileBytes=mp*1000, jpegBytes=2000,
                      width=1440 if mp==12 else 1080, height=1080 if mp==12 else 1440,
