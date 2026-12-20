@@ -66,6 +66,13 @@ class PreviewTests(unittest.TestCase):
             self.assertNotIn('sensitive', str(error.exception))
         with self.assertRaises(ValueError):
             check(data, 1)
+        feature_run = data.replace('\n'.join(lines), '\n'.join('Release check ' + step
+                                                               for step in RELEASE['FEATURE_STEPS']))
+        self.assertEqual(check(feature_run, 0, features=True), list(RELEASE['FEATURE_STEPS']))
+        for log, features in [(data, True), (feature_run, False),
+                              (feature_run.replace('exercised', 'facts'), True)]:
+            with self.assertRaises(ValueError):
+                check(log, 0, features=features)
 
     def test_local_inference_needs_measured_answers_and_confirmed_stop(self):
         parse = INFERENCE['result_lines']

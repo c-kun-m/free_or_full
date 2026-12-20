@@ -13,7 +13,7 @@ concurrency:
 jobs:
   simulator:
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - name: Install project generator
@@ -40,6 +40,9 @@ jobs:
         run: |
           python3 -B scripts/build-simulator.py --output .local/Release.zip
           python3 -B scripts/check-ios-release.py --archive .local/Release.zip --binary .local/assistant --report apps/ios/build/release.json
+      - name: Select local test models and add six memories through the Release UI
+        if: runner.arch == 'ARM64'
+        run: python3 -B scripts/check-ios-release.py --archive .local/Release.zip --binary .local/assistant --local-features --report apps/ios/build/release-features.json
       - name: Save test results
         if: always()
         uses: actions/upload-artifact@v4
@@ -49,5 +52,6 @@ jobs:
             apps/ios/build/*.xcresult
             apps/ios/build/loopback.json
             apps/ios/build/release.json
+            apps/ios/build/release-features.json
           if-no-files-found: ignore
           retention-days: 7

@@ -2,6 +2,7 @@
 """Pair, restart and interrupt the already packaged Release app on a new simulator."""
 
 import argparse
+import contextlib
 import hashlib
 import json
 from pathlib import Path
@@ -12,6 +13,7 @@ import subprocess
 import tempfile
 import zipfile
 
+from local_model_fixture import SimulatorModels, local_bridge
 from simulator_inputs import app_stamp
 
 HERE = Path(__file__).resolve().parent
@@ -20,16 +22,18 @@ LOOP = UI['loop']
 IOS = LOOP['IOS']
 BUNDLE = 'com.phoneassistant.mobile'
 STEPS = ('launch', 'address', 'fingerprint', 'submit', 'paired', 'partial', 'restored', 'cancelled', 'terminal', 'answered')
+FEATURE_STEPS = STEPS[:5] + ('model', 'facts', 'exercised', 'reopened')
 
 
-def check_run(output, exit_code):
+def check_run(output, exit_code, features=False):
+    required = FEATURE_STEPS if features else STEPS
     stages = re.findall(r'^Release check ([a-z]+)\s*$', output, re.M)
     passed = re.findall(r"^Test Case '-\[PhoneAssistantUITests\.ReleaseFlowUITests "
                         r"testPackagedAppPairsRestoresAndInterrupts\]' passed ", output, re.M)
-    if exit_code or tuple(stages) != STEPS or len(passed) != 1 or '** TEST SUCCEEDED **' not in output:
+    if exit_code or tuple(stages) != required or len(passed) != 1 or '** TEST SUCCEEDED **' not in output:
         # No XCTest action trace, screenshots, temporary address or code in the report.
-        progress = [s for s in stages if s in STEPS]
-        lines = re.findall(r'ReleaseFlowUITests\.swift:(\d+):', output)
+        progress = [s for s in stages if s in required]
+        lines = re.findall(r'(ReleaseFlowUITests|LocalFlowUITests|VerifiedInput)\.swift:(\d+):', output)
         categories = [key for key in ('keyboard focus', 'not hittable', 'timed out', 'multiple matching',
                                       'failed to synthesize', 'not equal to', 'failed to get matching snapshot')
                       if key in output.lower()]
@@ -43,7 +47,7 @@ def executable(device, digest):
         raise ValueError("Installed app differs from the packaged Release")
 
 
-def run(archive, binary):
+def run(archive, binary, features=False):
     # Verify the app before installation, and again after the runner exits.
     pack = runpy.run_path(str(HERE / 'package-preview.py'))
     raw = archive.read_bytes()
@@ -69,9 +73,18 @@ def run(archive, binary):
         shutil.copytree(IOS / 'PhoneAssistant/Assets.xcassets', temp / 'PhoneAssistant/Assets.xcassets')
         (temp / 'PhoneAssistantTests/Stub.swift').write_text('import XCTest\n')
         tests = temp / 'PhoneAssistantUITests'
-        shutil.copy2(IOS / 'PhoneAssistantIntegrationTests/ReleaseFlowUITests.swift', tests)
-        with LOOP['companion'](binary, temp) as pairing:
-            (tests / 'ReleaseFixture.json').write_text(json.dumps(pairing))
+        for name in ('ReleaseFlowUITests.swift', 'LocalFlowUITests.swift'):
+            shutil.copy2(IOS / 'PhoneAssistantIntegrationTests' / name, tests)
+        shutil.copy2(IOS / 'PhoneAssistantUITests/VerifiedInput.swift', tests)
+        counts = None
+        with contextlib.ExitStack() as stack:
+            if features:
+                chart = LOOP['copy_chart']('panel-b.png', temp)
+                UI['simctl']('addmedia', device, str(chart))
+                models = SimulatorModels(simulate_cold_start=True)
+                stack.enter_context(local_bridge(models.respond))
+            pairing = stack.enter_context(LOOP['companion'](binary, temp, features=features))
+            (tests / 'ReleaseFixture.json').write_text(json.dumps(dict(pairing, features=features)))
             subprocess.run(['xcodegen', 'generate'], cwd=temp, check=True)
             result = subprocess.run([
                 'xcodebuild', 'test', '-project', 'PhoneAssistant.xcodeproj', '-scheme', 'PhoneAssistant',
@@ -79,9 +92,11 @@ def run(archive, binary):
                 '-parallel-testing-enabled', 'NO', '-only-testing:PhoneAssistantUITests/ReleaseFlowUITests',
                 'CODE_SIGNING_ALLOWED=NO'
             ], cwd=temp, timeout=480, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace')
-            stages = check_run(result.stdout, result.returncode)
+            stages = check_run(result.stdout, result.returncode, features)
+        if features:
+            counts = models.verified_counts()
         executable(device, digest)
-    return dict(schema=1, platform="iOS Simulator", stages=stages,
+    return dict(schema=1, platform="iOS Simulator", stages=stages, simulatedModels=counts,
                 archiveSha256=hashlib.sha256(raw).hexdigest(), executableSha256=digest,
                 companionSha256=hashlib.sha256(binary.read_bytes()).hexdigest(),
                 sourceStamp=stamp.decode("ascii"))
@@ -100,10 +115,12 @@ def main():
     parser.add_argument('--archive', type=Path, required=True)
     parser.add_argument('--binary', type=Path, required=True)
     parser.add_argument('--report', type=Path)
+    parser.add_argument('--local-features', action='store_true',
+                        help='Use isolated simulated models and Photos on a new simulator. Needs a free port 11434.')
     args = parser.parse_args()
     if args.report and (args.report.exists() or args.report.suffix != '.json'):
         parser.error('Select an unused JSON path')
-    report = run(args.archive.resolve(strict=True), args.binary.resolve(strict=True))
+    report = run(args.archive.resolve(strict=True), args.binary.resolve(strict=True), args.local_features)
     if args.report:
         with args.report.open('x', encoding='utf-8') as stream:
             json.dump(report, stream, indent=2)

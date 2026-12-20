@@ -1,8 +1,19 @@
 import XCTest
 
-// check-ios-local-ui.py always creates a fresh simulator for this test.
+// Both runners always create a fresh simulator for this test.
 // Never install this target on a phone or a simulator with a personal library.
 final class LocalFlowUITests: XCTestCase {
+    @MainActor
+    func testPhotoConfirmationAndSingleUseMemory() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments += ["-AppleLanguages", "(en)"]
+        app.launch()
+        exercisePhotoAndMemory(app)
+    }
+}
+
+extension XCTestCase {
     @MainActor
     private func capture(_ app: XCUIApplication, _ name: String) {
         let shot = XCTAttachment(screenshot: app.screenshot())
@@ -33,11 +44,7 @@ final class LocalFlowUITests: XCTestCase {
     }
 
     @MainActor
-    func testPhotoConfirmationAndSingleUseMemory() throws {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launchArguments += ["-AppleLanguages", "(en)"]
-        app.launch()
+    func exercisePhotoAndMemory(_ app: XCUIApplication) {
         let start = app.buttons["askAboutImage"]
         guard start.waitForExistence(timeout: 20) else {
             let failure = app.staticTexts["fixtureFailed"]

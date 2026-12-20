@@ -6,6 +6,58 @@ import XCTest
 final class ReleaseFlowUITests: XCTestCase {
     private struct Pairing: Decodable {
         let address, fingerprint, code: String
+        let features: Bool
+    }
+
+    // Use the same controls and editor as the person installing the archive.
+    // This path is only run with an isolated local model fixture.
+    @MainActor
+    private func checkFeatures(_ app: XCUIApplication) {
+        app.tabBars.buttons["设置"].tap()
+        let menu = app.buttons["chatModel"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 8))
+        XCTAssertTrue(menu.label.contains("请选择"))
+        menu.tap()
+        let model = app.buttons["ollama/pa-eye:1 · 可看图"]
+        XCTAssertTrue(model.waitForExistence(timeout: 5))
+        model.tap()
+        XCTAssertTrue(menu.label.contains("ollama/pa-eye:1"))
+        print("Release check model")
+
+        app.tabBars.buttons["记忆"].tap()
+        for item in ["最早去南门", "备用去西门", "有红茶", "可以散步", "可以停车", "午后休息"] {
+            let add = app.buttons["记住一件事或安排整理"]
+            XCTAssertTrue(add.waitForExistence(timeout: 6))
+            add.tap()
+            // SwiftUI exposes the multi-line TextField as a text field.
+            // Its placeholder disappears after the first character.
+            let editor = app.textFields.firstMatch
+            XCTAssertTrue(editor.waitForExistence(timeout: 5))
+            let note = "茶园 " + item
+            enter(note, in: editor)
+            let save = app.buttons["确认保存"]
+            XCTAssertTrue(save.isEnabled)
+            save.tap()
+            XCTAssertTrue(save.waitForNonExistence(timeout: 6))
+            let entry = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", note)).firstMatch
+            XCTAssertTrue(entry.waitForExistence(timeout: 6))
+        }
+        print("Release check facts")
+        app.tabBars.buttons["聊天"].tap()
+        let field = app.descendants(matching: .any)["messageInput"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        enter("合成图片描述", in: field)
+        exercisePhotoAndMemory(app)
+        print("Release check exercised")
+        app.terminate()
+        app.launch()
+        let context = app.buttons["chatContext"]
+        XCTAssertTrue(context.waitForExistence(timeout: 10))
+        XCTAssertTrue(context.label.contains("普通消息"))
+        XCTAssertTrue(app.buttons["askAboutImage"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["已停止回答"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["打断回答"].exists)
+        print("Release check reopened")
     }
 
     @MainActor
@@ -20,6 +72,7 @@ final class ReleaseFlowUITests: XCTestCase {
             return XCTFail("Bad temporary fixture")
         }
         let app = XCUIApplication(bundleIdentifier: "com.phoneassistant.mobile")
+        if pairing.features { app.launchArguments += ["-AppleLanguages", "(en)"] }
         app.launch()
         print("Release check launch")
         let pair = app.buttons["配对电脑"].firstMatch
@@ -47,7 +100,8 @@ final class ReleaseFlowUITests: XCTestCase {
         connect.tap()
         print("Release check submit")
         XCTAssertTrue(connect.waitForNonExistence(timeout: 12))
-        XCTAssertTrue(app.staticTexts["有什么可以帮你？"].waitForExistence(timeout: 12))
+        let welcome = pairing.features ? "请先在「设置」里选择对话模型。" : "有什么可以帮你？"
+        XCTAssertTrue(app.staticTexts[welcome].waitForExistence(timeout: 12))
         XCTAssertFalse(app.buttons["askAboutImage"].exists)
         // Never accept or dismiss a save-password prompt on behalf of the
         // user. The one-time code should not create such a prompt at all.
@@ -56,6 +110,10 @@ final class ReleaseFlowUITests: XCTestCase {
             XCTFail("Unexpected sheet after pairing")
         }
         print("Release check paired")
+        if pairing.features {
+            checkFeatures(app)
+            return
+        }
         func submit(_ message: String) {
             let input = app.textFields["messageInput"]
             XCTAssertTrue(input.waitForExistence(timeout: 8))
