@@ -91,6 +91,22 @@ final class BookMirrorTests: XCTestCase {
         let fresh = try await secondPhone.one(Expense.self, id: item.id)
         XCTAssertEqual(fresh?.fen, 2900)
         XCTAssertNil(fresh?.channel)
+        let encrypted = try await local.archive()
+        let preview = try await secondPhone.previewArchive(encrypted.bytes, key: encrypted.key)
+        XCTAssertEqual(preview.expenseCount, 0)
+        XCTAssertEqual(preview.missingChannelCount, 1)
+        XCTAssertEqual(RestoreChoice().count(preview), 0)
+        let options = RestoreChoice(expenses: false, fillChannels: true)
+        let count = try await secondPhone.restoreArchive(preview, choice: options)
+        XCTAssertEqual(count, 1)
+        let restored = try await secondPhone.one(Expense.self, id: item.id)
+        XCTAssertEqual(restored?.channel, .cash)
+        XCTAssertEqual(restored?.fen, fresh?.fen)
+        let status = try await secondPhone.mirrorStatus()
+        XCTAssertEqual(status.pending, 0)
+        try await BookReplicator(book: secondPhone, remote: remote).exchange(for: host)
+        let after = await remote.requests()
+        XCTAssertEqual(after, sent)
     }
 
     func testConflictResolutionRetainsLocalPaymentChannel() async throws {

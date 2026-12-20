@@ -96,10 +96,12 @@ struct BookArchive: Codable, Sendable {
 struct ArchivePreview: Sendable {
     fileprivate let entries: BookArchive
     fileprivate let lease: String?
+    fileprivate let supplements: [Expense]
     let skipped: Int
     var date: Date { entries.created }
     var expenseCount: Int { entries.expenses.count }
     var channelCount: Int { entries.expenses.lazy.filter { $0.channel != nil }.count }
+    var missingChannelCount: Int { supplements.count }
     var activityCount: Int { entries.activities.count }
     var agendaCount: Int { entries.agenda.count }
     var linked: Bool { lease != nil }
@@ -110,8 +112,12 @@ struct RestoreChoice: Sendable {
     var activities = true
     var agenda = true
     var includeMirror = false
-    func count(_ p: ArchivePreview) -> Int {
+    var fillChannels = false
+    func additions(_ p: ArchivePreview) -> Int {
         (expenses ? p.expenseCount : 0) + (activities ? p.activityCount : 0) + (agenda ? p.agendaCount : 0)
+    }
+    func count(_ p: ArchivePreview) -> Int {
+        additions(p) + (fillChannels ? p.missingChannelCount : 0)
     }
 }
 
@@ -165,20 +171,61 @@ extension DayBook {
     func previewArchive(at url: URL, key: String) throws -> ArchivePreview {
         try previewArchive(BookArchive.read(url), key: key)
     }
+
+    // A new phone can have received the purchase from a paired computer
+    // before a local backup is opened. Never join by title, amount or date
+    // alone. Also respect a previously tagged row that was explicitly cleared.
+    private func channelSupplements(_ rows: [Expense], _ conn: BookConnection) throws -> [Expense] {
+        let tagged = rows.filter { $0.channel != nil }
+        var result = [Expense]()
+        for start in stride(from: 0, to: tagged.count, by: 250) {
+            try Task.checkCancellation()
+            let batch = tagged[start..<min(start + 250, tagged.count)]
+            let slots = Array(repeating: "?", count: batch.count).joined(separator: ",")
+            let local = try conn.read("""
+                SELECT e.payload,e.revision,e.id FROM day_entries e
+                WHERE e.kind='expense' AND e.id IN (\(slots))
+                  AND json_extract(e.payload,'$.channel') IS NULL
+                  AND NOT EXISTS(SELECT 1 FROM expense_history h WHERE h.id=e.id
+                                 AND json_extract(h.payload,'$.channel') IS NOT NULL)
+                """, batch.map { .text($0.id.uuidString) }) { try decode(Expense.self, $0) }
+            let found = Dictionary(uniqueKeysWithValues: local.map { ($0.id, $0) })
+            for archived in batch {
+                guard var item = found[archived.id], item.channel == nil,
+                      let exact = try? ExpenseValue(item), (try? ExpenseValue(archived)) == exact else { continue }
+                item.channel = archived.channel
+                result.append(item)
+            }
+        }
+        return result
+    }
+
     func previewArchive(_ bytes: Data, key: String) throws -> ArchivePreview {
         var data = try BookArchive.open(bytes, key: key)
         let count = data.count
-        let conn = try connection()
-        data.expenses = try missing(data.expenses, conn)
-        data.activities = try missing(data.activities, conn)
-        data.agenda = try missing(data.agenda, conn)
-        return ArchivePreview(entries: data, lease: try mirrorLease(conn), skipped: count - data.count)
+        return try transaction(deferred: true) { conn in
+            let supplements = try channelSupplements(data.expenses, conn)
+            data.expenses = try missing(data.expenses, conn)
+            data.activities = try missing(data.activities, conn)
+            data.agenda = try missing(data.agenda, conn)
+            return ArchivePreview(entries: data, lease: try mirrorLease(conn), supplements: supplements,
+                                  skipped: count - data.count)
+        }
     }
 
     @discardableResult func restoreArchive(_ p: ArchivePreview, choice: RestoreChoice) throws -> Int {
         let count = choice.count(p)
         guard count > 0 else { throw ArchiveProblem.empty }
         return try transaction { conn in
+            if choice.fillChannels && !p.supplements.isEmpty {
+                guard try mirrorLease(conn) == p.lease,
+                      try channelSupplements(p.supplements, conn) == p.supplements else { throw ArchiveProblem.changed }
+                for start in stride(from: 0, to: p.supplements.count, by: 500) {
+                    try Task.checkCancellation()
+                    let end = min(start + 500, p.supplements.count)
+                    try saveBatch(Array(p.supplements[start..<end]), in: conn)
+                }
+            }
             if choice.expenses && p.expenseCount > 0 {
                 guard try mirrorLease(conn) == p.lease, !p.linked || choice.includeMirror else { throw ArchiveProblem.changed }
             }

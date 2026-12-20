@@ -71,12 +71,14 @@ struct ArchiveView: View {
         }
         .onChange(of: phase) { _, next in if next != .active { revealed = false } }
         .onChange(of: model.connectionGeneration) { _, _ in preview = nil; confirm = false }
-        .alert("只新增所选记录？", isPresented: $confirm, presenting: preview) { p in
+        .alert("恢复所选内容？", isPresented: $confirm, presenting: preview) { p in
             Button("确认恢复") { restore(p) }
             Button("取消", role: .cancel) {}
         } message: { p in
             let mirror = p.linked && choice.expenses && p.expenseCount > 0
-            Text("将新增 \(choice.count(p)) 条。不会覆盖本地修改，行程和闹钟先保持暂停。" +
+            Text("将新增 \(choice.additions(p)) 条。" +
+                 (choice.fillChannels ? "另给 \(p.missingChannelCount) 笔已有支出补充支付渠道。" : "") +
+                 "不会替换已标注的渠道，恢复的行程和闹钟先保持暂停。" +
                  (mirror ? "新支出会加入当前绑定的电脑同步队列。" : ""))
         }
     }
@@ -123,7 +125,13 @@ struct ArchiveView: View {
     private func review(_ p: ArchivePreview) -> some View {
         Section {
             LabeledContent("备份时间", value: p.date.formatted(date: .abbreviated, time: .shortened))
-            LabeledContent("跳过已有或删除过的记录", value: String(p.skipped))
+            LabeledContent("已有或删除过，不重复新增", value: String(p.skipped))
+            if p.missingChannelCount > 0 {
+                Toggle("补充已有 \(p.missingChannelCount) 笔支出的缺失渠道", isOn: $choice.fillChannels)
+                    .accessibilityIdentifier("restoreMissingChannels")
+                Text("仅补编号和同步内容均相同的支出，不改金额、时间或用途。已有渠道和本机有清除记录的支出会跳过。补充渠道不会上传。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
             if p.expenseCount > 0 {
                 Toggle("支出 · 新增 \(p.expenseCount) 笔", isOn: $choice.expenses)
                 if p.channelCount > 0 {
@@ -152,7 +160,10 @@ struct ArchiveView: View {
             preview = nil
             await day.refresh()
             await agenda.refresh()
-            notice = "已新增 \(count) 条。恢复的行程需在「全部行程」逐一开启。"
+            let added = options.additions(p)
+            notice = "已新增 \(added) 条。" +
+                (count > added ? "已在本机补充 \(count - added) 笔支付渠道。" : "") +
+                (options.agenda && p.agendaCount > 0 ? "恢复的行程需在「全部行程」逐一开启。" : "")
         }
     }
     private func work(_ action: @escaping @MainActor () async throws -> Void) {

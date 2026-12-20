@@ -185,54 +185,60 @@ actor DayBook {
     // Zero means a new entry. A lost response can repeat exactly the same
     // operation, but an old editor cannot overwrite or resurrect a record.
     @discardableResult func save<T: DayEntry>(_ entries: [T], accepting review: PaymentReview? = nil) throws -> [T] {
+        try transaction { conn in try saveBatch(entries, accepting: review, in: conn) }
+    }
+
+    // The caller holds the write transaction. Sharing this path keeps
+    // archive supplements subject to normal revision, history and sync rules.
+    @discardableResult
+    func saveBatch<T: DayEntry>(_ entries: [T], accepting review: PaymentReview? = nil,
+                                in conn: BookConnection) throws -> [T] {
         guard (1...500).contains(entries.count), entries.allSatisfy({ $0.valid && (0..<Int.max).contains($0.revision) })
             else { throw BookError.invalid }
         guard Set(entries.map(\.id)).count == entries.count else { throw BookError.duplicate }
-        return try transaction { conn in
-            if let review {
-                guard let expenses = entries as? [Expense] else { throw BookError.invalid }
-                try acceptPayments(conn, expenses: expenses, review: review)
-            }
-            let copying = T.tableKey == Expense.tableKey ? try hasMirror(conn) : false
-            var saved: [T] = []
-            for entry in entries {
-                var next = entry
-                next.revision += 1
-                let current = try one(T.self, id: entry.id)
-                if let current, current == next { saved.append(current); continue }
-                guard (current?.revision ?? 0) == entry.revision else { throw BookError.changed }
-                let key = [Field.text(T.tableKey), .text(entry.id.uuidString)]
-                if current == nil {
-                    let deleted = try conn.read("SELECT 1 FROM day_deleted WHERE kind=? AND id=?", key) { _ in true }
-                    guard deleted.isEmpty else { throw BookError.changed }
-                }
-                if current != nil && T.tableKey == Expense.tableKey {
-                    try conn.write("""
-                        INSERT INTO expense_history(id,revision,payload)
-                        SELECT id,revision,payload FROM day_entries WHERE kind=? AND id=?
-                        """, key)
-                }
-                let json = String(decoding: try encoder.encode(next), as: UTF8.self)
-                let values: [Field] = [.number(Int64(next.revision)), .number(try stamp(next.date)),
-                                       .number(next.indexAmount), .text(next.indexGroup), .text(json)]
-                try conn.write("""
-                    INSERT INTO day_entries(kind,id,revision,stamp,amount,category,payload) VALUES(?,?,?,?,?,?,?)
-                    ON CONFLICT(kind,id) DO UPDATE SET revision=excluded.revision,stamp=excluded.stamp,
-                    amount=excluded.amount,category=excluded.category,payload=excluded.payload
-                    """, key + values)
-                saved.append(next)
-                if copying, let expense = next as? Expense {
-                    // A channel edit is still a revision on this phone, but
-                    // creates no computer event if its wire value is unchanged.
-                    if let prior = current as? Expense, prior.channel != expense.channel,
-                       try ExpenseValue(prior) == ExpenseValue(expense) {
-                        continue
-                    }
-                    try enqueue(conn, expense.id, expense)
-                }
-            }
-            return saved
+        if let review {
+            guard let expenses = entries as? [Expense] else { throw BookError.invalid }
+            try acceptPayments(conn, expenses: expenses, review: review)
         }
+        let copying = T.tableKey == Expense.tableKey ? try hasMirror(conn) : false
+        var saved: [T] = []
+        for entry in entries {
+            var next = entry
+            next.revision += 1
+            let current = try one(T.self, id: entry.id)
+            if let current, current == next { saved.append(current); continue }
+            guard (current?.revision ?? 0) == entry.revision else { throw BookError.changed }
+            let key = [Field.text(T.tableKey), .text(entry.id.uuidString)]
+            if current == nil {
+                let deleted = try conn.read("SELECT 1 FROM day_deleted WHERE kind=? AND id=?", key) { _ in true }
+                guard deleted.isEmpty else { throw BookError.changed }
+            }
+            if current != nil && T.tableKey == Expense.tableKey {
+                try conn.write("""
+                    INSERT INTO expense_history(id,revision,payload)
+                    SELECT id,revision,payload FROM day_entries WHERE kind=? AND id=?
+                    """, key)
+            }
+            let json = String(decoding: try encoder.encode(next), as: UTF8.self)
+            let values: [Field] = [.number(Int64(next.revision)), .number(try stamp(next.date)),
+                                   .number(next.indexAmount), .text(next.indexGroup), .text(json)]
+            try conn.write("""
+                INSERT INTO day_entries(kind,id,revision,stamp,amount,category,payload) VALUES(?,?,?,?,?,?,?)
+                ON CONFLICT(kind,id) DO UPDATE SET revision=excluded.revision,stamp=excluded.stamp,
+                amount=excluded.amount,category=excluded.category,payload=excluded.payload
+                """, key + values)
+            saved.append(next)
+            if copying, let expense = next as? Expense {
+                // A channel edit is still a revision on this phone, but
+                // creates no computer event if its wire value is unchanged.
+                if let prior = current as? Expense, prior.channel != expense.channel,
+                   try ExpenseValue(prior) == ExpenseValue(expense) {
+                    continue
+                }
+                try enqueue(conn, expense.id, expense)
+            }
+        }
+        return saved
     }
 
     func remove<T: DayEntry>(_ entry: T) throws {

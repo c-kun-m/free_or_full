@@ -75,6 +75,103 @@ final class ChannelPersistenceTests: XCTestCase {
         await book.close()
     }
 
+    func testBackupSupplementsOnlyExactMatchesAndNeverReversesExplicitClearing() async throws {
+        let original = DayBook(url: nil)
+        let target = DayBook(url: nil)
+        let now = Date()
+        let samples = (0..<9).map { _ in
+            Expense(date: now, title: "午饭", fen: 2500, kind: .food, source: "import",
+                    offsetMinutes: 480, channel: .wechat)
+        }
+        try await original.save(samples)
+        let backup = try await original.archive()
+        var existing = samples
+        for index in existing.indices { existing[index].channel = nil }
+        existing[1].title = "另一笔"
+        existing[2].fen = 100
+        existing[3].date = now.addingTimeInterval(1)
+        existing[4].channel = .cash
+        existing[5].channel = .wechat
+        existing[6].kind = .transport
+        existing[7].source = "manual"
+        let saved = try await target.save(existing)
+        var deliberatelyCleared = saved[5]
+        deliberatelyCleared.channel = nil
+        try await target.save([deliberatelyCleared])
+        try await target.remove(saved[8])
+        let preview = try await target.previewArchive(backup.bytes, key: backup.key)
+        XCTAssertEqual(preview.skipped, samples.count)
+        XCTAssertEqual(preview.expenseCount, 0)
+        XCTAssertEqual(preview.missingChannelCount, 1)
+        XCTAssertEqual(RestoreChoice().count(preview), 0)
+        let options = RestoreChoice(fillChannels: true)
+        try await target.restoreArchive(preview, choice: options)
+        let after = try await target.list(Expense.self)
+        XCTAssertEqual(after.count, 8)
+        XCTAssertEqual(after.filter { $0.channel == .wechat }.map(\.id), [saved[0].id])
+        XCTAssertEqual(after.filter { $0.channel == .cash }.map(\.id), [saved[4].id])
+        let history = try await target.history(for: saved[0].id)
+        XCTAssertEqual(history, [saved[0]])
+        let replay = try await target.previewArchive(backup.bytes, key: backup.key)
+        XCTAssertEqual(options.count(replay), 0)
+    }
+
+    func testStaleSupplementCancelsNewEntriesAndAllChannelFills() async throws {
+        let initial = DayBook(url: nil)
+        let target = DayBook(url: nil)
+        let inputs = (0..<3).map { n in Expense(title: "合成 \(n)", fen: 100, channel: .cash) }
+        try await initial.save(inputs)
+        let backup = try await initial.archive()
+        var existing = Array(inputs.prefix(2))
+        existing[0].channel = nil
+        existing[1].channel = nil
+        let saved = try await target.save(existing)
+        let preview = try await target.previewArchive(backup.bytes, key: backup.key)
+        XCTAssertEqual(preview.missingChannelCount, 2)
+        XCTAssertEqual(preview.expenseCount, 1)
+        var edit = saved[1]
+        edit.channel = .alipay
+        try await target.save([edit])
+        do {
+            try await target.restoreArchive(preview, choice: RestoreChoice(fillChannels: true))
+            XCTFail("A stale preview must not write anything")
+        } catch ArchiveProblem.changed {}
+        let rows = try await target.list(Expense.self)
+        XCTAssertEqual(rows.count, 2)
+        XCTAssertFalse(rows.contains { $0.channel == .cash })
+        let changed = try await target.previewArchive(backup.bytes, key: backup.key)
+        try await target.enableMirror(binding: "replacement")
+        do {
+            try await target.restoreArchive(changed, choice: RestoreChoice(expenses: false, fillChannels: true))
+            XCTFail("Switching computers must invalidate the preview")
+        } catch ArchiveProblem.changed {}
+    }
+
+    func testBulkTagRestoreAcrossBatchesIsOptInAndAtomicWithNewInserts() async throws {
+        let original = DayBook(url: nil)
+        let target = DayBook(url: nil)
+        for size in [500, 12] {
+            let rows = (0..<size).map { n in Expense(title: "备份 \(n)", fen: Int64(n + 1), channel: .other) }
+            try await original.save(rows)
+            try await target.save(rows.map { row in var value = row; value.channel = nil; return value })
+        }
+        try await original.save([Expense(title: "新记录", fen: 1, channel: .wechat)])
+        let archive = try await original.archive()
+        let pending = try await target.previewArchive(archive.bytes, key: archive.key)
+        XCTAssertEqual(pending.missingChannelCount, 512)
+        let added = try await target.restoreArchive(pending, choice: RestoreChoice())
+        XCTAssertEqual(added, 1)
+        let again = try await target.previewArchive(archive.bytes, key: archive.key)
+        let options = RestoreChoice(fillChannels: true)
+        XCTAssertEqual(options.additions(again), 0)
+        XCTAssertEqual(options.count(again), 512)
+        let count = try await target.restoreArchive(again, choice: options)
+        XCTAssertEqual(count, 512)
+        let rows = try await target.list(Expense.self, limit: 1000)
+        XCTAssertEqual(rows.count, 513)
+        XCTAssertTrue(rows.allSatisfy { $0.channel != nil })
+    }
+
     func testBankNeedsAnExplicitChannelAndDoesNotExposeItInDefaultTitle() async throws {
         let cases: [(String, PaymentChannel?)] = [
             ("消费 12 元，交易渠道微信", .wechat),
