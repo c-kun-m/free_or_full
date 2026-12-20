@@ -22,6 +22,7 @@ import eval_delivery
 import eval_interrupt
 import eval_soak
 from eval_local_features import score_image
+from evalkit import archive_budget
 from evalkit.chart_audit import audit_chart
 from evalkit.paired_memory import assessment, compare, load_file
 from evalkit.rescore import audit
@@ -254,7 +255,12 @@ def recheck(folder):
     require(same(stats, load_file(folder/'review/browser/summary.json')[0]), 'recall report differs')
     reports = sorted((data/'index').glob('*/run-*.json'))
     require(len(reports) == 20, 'missing archive experiments')
-    generated = sum(mixed_archive(load_file(f)[0]) for f in reports)
+    records = {f.relative_to(folder).as_posix(): load_file(f)[0] for f in reports}
+    generated = sum(mixed_archive(run) for run in records.values())
+    require(generated == 6128, 'wrong number of shared archive answers')
+    comparison = archive_budget.comparison(records)
+    require(archive_budget.render(comparison) == (folder/'budget.html').read_bytes(),
+            'usage calculator disagrees with trial results')
     perf = data / 'performance'
     for name, module in [('delivery', eval_delivery), ('interrupt', eval_interrupt)]:
         run, _ = load_file(perf/name/(name+'.json'))

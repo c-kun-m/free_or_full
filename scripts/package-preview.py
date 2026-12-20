@@ -103,6 +103,7 @@ def sources(revision):
                                                               and name not in {'.gitattributes', '.gitignore',
                                                                                'scripts/evalkit/inspection.html',
                                                                                'scripts/evalkit/paired_memory.html',
+                                                                               'scripts/evalkit/archive_budget.html',
                                                                                'docs/V06_DEVICE_TEST.html'}):
                 raise ValueError(f'unexpected source file {name}')
             data = z.read(member)

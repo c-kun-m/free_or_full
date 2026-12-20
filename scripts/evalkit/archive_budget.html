@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>记忆检索的用量与效果 · 小管家 0.7</title>
+<link rel="icon" href="app-icon.png">
+<style>*{box-sizing:border-box}
+:root{--paper:#f6f7f4;--white:#fff;--ink:#16332e;--muted:#536d67;--line:#dce6e1;--primary:#096657;--pale:#e7f4ec;--accent:#de753e;--amber:#8d421e;--shadow:0 8px 25px rgba(28,70,52,.05)}
+body{margin:0;color:var(--ink);background:var(--paper);font-family:Inter,-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei UI","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased;font-variant-numeric:tabular-nums}
+.wide{width:min(1192px,calc(100% - 80px));margin:0 auto}
+[hidden]{display:none!important}button,a{font:inherit;color:inherit;-webkit-tap-highlight-color:transparent}
+button{cursor:pointer;background:none;border:0;padding:0}
+a{color:var(--primary);text-decoration:none}a:hover{text-decoration:underline;text-underline-offset:4px}
+:where(button,a,select):focus-visible{outline:3px solid #df6c27;outline-offset:4px}
+header{background:white;border-bottom:1px solid var(--line)}
+.navrow{min-height:74px;display:flex;align-items:center;gap:42px}.logo{color:var(--ink);display:inline-flex;align-items:center;font-size:21px;font-weight:730;letter-spacing:.02em;gap:10px}
+.logo img{border-radius:12px}.logo:hover,nav a:hover{text-decoration:none}
+.logo small,button{font-size:14px}
+.logo small{font-size:12px;font-weight:650;padding:3px 8px;background:#eef2ef;border-radius:6px;color:var(--muted)}
+.intro{display:flex;justify-content:space-between;align-items:flex-end;margin:30px 0 24px;gap:24px}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(29px,3.1vw,40px);line-height:1.25;font-weight:710;letter-spacing:-.035em}
+h2{font-size:clamp(24px,2.1vw,30px);line-height:1.35;font-weight:700;letter-spacing:-.02em}
+p{color:var(--muted);line-height:1.8;font-size:16px}h1+p{margin-top:6px}
+.intro>span{color:var(--muted);padding-bottom:5px;font-size:13px}
+.sup{color:var(--primary);font-weight:650;letter-spacing:.055em;font-size:13px;display:block;margin-bottom:10px}
+@media(max-width:1050px){.wide{width:calc(100% - 48px)}}
+@media(max-width:830px){.wide{width:calc(100% - 32px)}.navrow{gap:20px}.intro>span{display:none}}
+@media(max-width:680px){.logo{font-size:18px}.logo img{width:32px;height:32px}.navrow{flex-wrap:wrap;gap:2px}.intro{margin:22px 0 16px}h1{font-size:26px}.intro p{margin-top:4px}.sup{font-size:12px;margin-bottom:7px}}
+@media(max-width:360px){.wide{width:calc(100% - 22px)}.logo small{display:none}}
+
+.older{margin-left:auto;font-size:14px}
+main{padding-bottom:44px}
+label{font-size:13px;font-weight:650;color:var(--muted);display:grid;gap:8px;min-width:0}
+select{font:inherit;font-size:15px;color:var(--ink);font-weight:500;background:white;cursor:pointer;padding:12px;border-radius:11px;border:1px solid #c5d6cc;width:100%;min-width:0}
+.choices{display:grid;grid-template-columns:1.2fr .68fr 1fr 1fr;gap:18px}
+.estimator,.duo article,.questionCard,footer{border:1px solid var(--line);border-radius:23px;background:white;box-shadow:var(--shadow);overflow:hidden;min-width:0}
+.estimator{display:grid;grid-template-columns:38% 1fr;margin:22px 0 12px}
+.scale,.calculation{padding:30px 34px}
+.scale{background:#e8f1ed;display:flex;flex-direction:column;justify-content:center}
+.scale>.sup{margin-bottom:0}
+.sliderTitle,.split{display:flex;justify-content:space-between;align-items:center;gap:15px}
+.sliderTitle{margin:20px 0 9px}
+.sliderTitle label{color:var(--ink);font-size:15px}
+output{font-size:21px;font-weight:690;color:var(--primary)}
+input[type=range]{accent-color:var(--primary);width:100%;height:21px;margin:0 0 12px;cursor:pointer}
+.points{display:flex;align-items:center;gap:5px;flex-wrap:wrap}.points button,.crossover button{font-size:13px;color:var(--primary);background:#f9fdfa;padding:7px 10px;border-radius:9px;font-weight:550}
+.points button:hover,.crossover button:hover{background:var(--primary);color:white}
+p{font-size:14px}
+#building{margin-top:3px;line-height:1.6}
+h2{font-size:clamp(21px,2vw,26px);letter-spacing:-.015em}
+#bars{margin-top:24px}
+.band{display:flex;background:#eef2ef;border-radius:6px;overflow:hidden;height:14px;margin:8px 0 16px}
+.band i,.legend span:before{display:block;background:var(--primary)}
+.band i+ i,.legend span+span:before{background:#d79955}
+.split{font-size:14px}
+.legend{display:flex;gap:15px;align-items:center;color:var(--muted);font-size:13px;padding:1px 0 16px}
+.legend span{display:flex;align-items:center;gap:7px}.legend span:before{content:'';height:10px;width:10px;border-radius:3px}
+.crossover{border-top:1px solid var(--line);padding-top:14px;display:flex;align-items:center;gap:12px}
+.crossover button{color:var(--primary);background:var(--pale);flex-shrink:0}
+.annotation{font-size:13px;margin-top:12px}
+.subhead{display:flex;gap:10px;align-items:flex-end;justify-content:space-between;margin:34px 0 16px}.subhead span{font-size:13px;color:var(--muted)}
+.duo{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+.duo article,footer,.questionCard{padding:24px 30px}
+h3{font-size:19px;margin:5px 0 16px}
+.head{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:10px}.head h3{margin:0}.tier{background:#eff2f8;color:#425180;border-radius:6px;padding:4px 8px;font-size:12px}.tier.live{background:var(--pale);color:var(--primary)}
+table{border-collapse:collapse;width:100%;font-size:14px;text-align:left;margin-top:15px}
+th,td{border-top:1px solid #e5ece7;padding:12px 0;vertical-align:middle}th{font-weight:450;color:var(--muted)}td{text-align:right;font-weight:640}
+td.plus{font-size:18px;color:var(--primary);letter-spacing:.02em}
+.selector{display:grid;grid-template-columns:4fr 1fr;gap:12px;margin-bottom:16px}
+#ask{font-size:19px;font-weight:650;margin-bottom:9px}
+.questionCard{margin-bottom:14px}
+.saying{font-weight:650;font-size:19px;line-height:1.6;margin:15px 0;overflow-wrap:anywhere}
+ul{margin:14px 0 0;padding-left:18px;font-size:14px;color:var(--muted);line-height:1.8}
+li.hit{font-weight:650;color:var(--primary)}
+.judge{display:inline-block;color:#465896;padding:5px 9px;background:#f1f5fc;font-size:13px;border-radius:6px}.judge.pass{background:var(--pale);color:var(--primary)}.judge.fail{color:var(--amber);background:#fff2e7}
+footer{margin-top:30px}footer p{margin-top:10px}footer h2{font-size:18px}
+@media(max-width:1000px){.choices{grid-template-columns:1fr 1fr;gap:12px}.scale,.calculation,.duo article,footer,.questionCard{padding:22px}.estimator{grid-template-columns:40% 1fr}.crossover{display:block}.crossover button{margin-top:8px}}
+@media(max-width:760px){.navrow{min-height:60px;padding:12px 0}.estimator,.duo{grid-template-columns:1fr}.choices{gap:10px}.duo{gap:12px}.subhead{align-items:start;flex-direction:column}.scale,.calculation,.duo article,footer,.questionCard{padding:18px}.selector{grid-template-columns:2.25fr 1fr}select{padding:10px 6px;font-size:13px}.annotation{font-size:12px}.points button{font-size:12px}.older{font-size:13px}.head{gap:7px}h3{font-size:17px}.sliderTitle{margin-top:14px}.split{font-size:13px}.legend{font-size:12px}.estimator{margin-top:14px}}
+@media(max-width:440px){.choices,.selector{grid-template-columns:1fr}.points button{padding:7px 9px}td,th{font-size:13px}td.plus{font-size:16px}.head{align-items:start}.scale,.calculation,.duo article,footer,.questionCard{padding:16px}.older{font-size:12px}}
+
+.prices{margin:16px 0;padding:16px 20px;border-radius:16px;border:1px solid var(--line);background:white}
+.prices p{font-size:13px;margin:12px 0}
+summary{font-size:15px;font-weight:600;color:var(--primary);cursor:pointer}
+.quoted{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.quoted input{font:inherit;width:100%;min-width:0;font-size:15px;padding:10px;border:1px solid #c5d6cc;border-radius:8px}
+#quote{font-size:16px;font-weight:640;color:var(--ink);margin-bottom:0;overflow-wrap:anywhere}
+@media(max-width:680px){.quoted{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header><div class="wide navrow"><a class="logo" href="index.html"><img alt="" src="app-icon.png" width="40" height="40">小管家<small>0.7</small></a><a class="older" href="index.html#test">← 返回实测结果</a></div></header>
+<main class="wide">
+<div class="intro"><div><h1>记忆检索，怎样选才划算？</h1><p>用同一批问题，对照找到的依据、最终答案和模型用量。</p></div><span>本地实验　／　只用合成资料</span></div>
+<div class="choices">
+<label>评测资料<select id="set"><option value="all">1,207 条 · 常规 88 题</option><option value="scope">1,407 条 · 人物与时间等 40 题</option></select></label>
+<label>设备<select id="machine"><option value="gpu">GPU · 3 轮</option><option value="cpu">CPU · 1 轮</option></select></label>
+<label>方案 A<select id="a"></select></label>
+<label>方案 B<select id="b"></select></label>
+</div>
+<div class="estimator">
+<div class="scale">
+ <span class="sup">假设在同一时段内</span>
+ <div class="sliderTitle"><label for="count">向记忆提问</label><output for="count" id="counter">88 次</output></div>
+ <input id="count" type="range" min="1" max="2000" step="1" value="88">
+ <div class="points"><button data-n="40">40 次</button><button data-n="88">88 次</button><button data-n="500">500 次</button><button data-n="1500">1,500 次</button></div>
+ <div class="sliderTitle"><label for="builds">完整建库</label><output id="buildsLabel" for="builds">1 次</output></div>
+ <input id="builds" type="range" min="0" max="6" step="1" value="1">
+ <p id="building"></p>
+</div>
+<div class="calculation">
+ <div class="sup">向量模型输入　／　估算 token</div>
+ <h2 id="headline" aria-live="polite"></h2>
+ <div id="bars"></div>
+ <div class="legend"><span>每次查询</span><span>建立全库索引</span></div>
+ <div class="crossover"><p id="threshold"></p><button id="jump">试试临界点 ↗</button></div>
+</div>
+</div>
+<p class="annotation">按所选题目的平均用量等比例估算。只计算收到回执的 token，不估算电费、订阅或 API 账单。向量和生成模型的计价单位可能不同。</p>
+<details class="prices">
+ <summary>自定义单价，估算总成本</summary>
+ <p>把三种单价统一成同一种货币，每百万 token 计。可填 0。使用上方提问和建库次数，按每轮用量中位数折算。未考虑缓存折扣、固定费、阶梯价和电费。更换模型后实际用量会变。</p>
+ <div class="quoted">
+  <label>向量输入<input type="number" inputmode="decimal" min="0" step="any" placeholder="每百万用量的单价" id="pe"></label>
+  <label>回答输入<input type="number" inputmode="decimal" min="0" step="any" placeholder="每百万用量的单价" id="pi"></label>
+  <label>回答输出<input type="number" inputmode="decimal" min="0" step="any" placeholder="每百万用量的单价" id="po"></label>
+ </div>
+ <p id="quote" role="status"></p>
+</details>
+<div class="subhead"><h2>答案质量和等待时间</h2><span id="actual"></span></div>
+<div id="pair" class="duo"></div>
+<p class="annotation" id="explainer"></p>
+<div class="subhead"><h2>检查同一道题</h2><span>原始回答与实际传给模型的片段</span></div>
+<div class="questionCard">
+ <div class="selector"><label>选择题目<select id="question"></select></label><label>轮次<select id="round"></select></label></div>
+ <div id="ask"></div><p id="reference"></p>
+</div>
+<div class="duo" id="responses"></div>
+<footer>
+ <h2>实验条件</h2>
+ <p>本地回答模型为 qwen3-vl:2b-instruct，向量模型为 qwen3-embedding:0.6b。此页把多道题的资料放入同一个模拟用户的记忆库，额外加入 768 条干扰记录。首页第一组 88 题用每题独立的资料库，两个口径要分开看。GPU 使用重复三轮的同一批题，CPU 只有一轮，不能把重复次数当成新题数。</p>
+ <p>「找到依据」检查指定事实是否真的传给本地回答模型。「严格通过」还要输出符合规则的答案。无可用事实时应明确表示不知道。合库后 H15、H16、T10 的资料有歧义，保留原始规则判分。部分改写可复核，严格通过未计入它们。检索 P95 只计组件耗时。重复题目、共用计算和模型缓存都会影响速度。</p>
+ <p>只有默认词项检索和单次混合检索已经进入手机功能，后者仍需开启和逐次授权。全库方法只用来研究准确率和用量，没有为用户建立向量库。</p>
+ <p id="files"></p>
+</footer>
+</main>
+<script>'use strict';
+const db=@@data@@;
+const $=id=>document.getElementById(id);
+const text=(id,string)=>$(id).textContent=string;
+const num=n=>Math.round(n).toLocaleString('zh-CN');
+const labels={default:'默认词项',focus:'聚焦问句',hybrid:'单次混合',dense:'全库 float32',packed:'全库 int8',fusion:'等权融合',selective:'选择性融合',scoped_hybrid:'混合加对象',compact:'全库限时间',scoped_packed:'全库限对象与时间'};
+const full=new Set(['dense','packed','fusion','selective','compact','scoped_packed']);
+const current=()=>db[$('set').value][$('machine').value];
+const choice=()=>[$('a').value,$('b').value];
+const make=(parent,tag,content,cls)=>{
+ const node=document.createElement(tag);if(content!==undefined)node.textContent=content;
+ if(cls) node.className=cls;parent.append(node);return node
+};
+const populate=(id,list,chosen)=>{
+ const el=$(id);el.replaceChildren();list.forEach(([key,name])=>el.add(new Option(name,key)));el.value=chosen
+};
+function quote(data,plan,count){
+ const fields=['pe','pi','po'].map($);
+ if(!fields.every(f=>f.value!==''&&f.validity.valid&&Number.isFinite(f.valueAsNumber))){
+  text('quote','请分别填入三个非负的单价。数据留在当前页面。');return
+ }
+ const [embed,input,output]=fields.map(f=>f.valueAsNumber);
+ const costs=plan.map(({id,total})=>{
+  const v=data.methods[id];
+  return (total*embed+count*(v.input*input+v.output*output))/data.questions/1000000
+ });
+ if(!costs.every(Number.isFinite)){text('quote','单价过大，请核对计量单位。');return}
+ const [a,b]=costs;
+ const fmt=x=>x!==0&&x<.000001?'<0.000001':x.toLocaleString('zh-CN',{maximumFractionDigits:6});
+ const diff=a-b;
+ const result=Math.abs(diff)<1e-10*Math.max(1,a,b)?'两者接近':'方案 '+(diff>0?'B':'A')+' 预计少用 '+fmt(Math.abs(diff));
+ text('quote','估算金额　A ≈ '+fmt(a)+'　／　B ≈ '+fmt(b)+'　　'+result+'。')
+}
+function rate(){
+ const data=current(),n=Number($('count').value),m=Number($('builds').value);
+ text('counter',num(n)+' 次');text('buildsLabel',m+' 次');
+ text('building',m?'全库方案每建一次索引需要 '+num(data.build)+' 个向量输入 token，实测约 '+data.buildTime.toFixed(2)+' 秒。':'假设全库索引已经就绪，本期无需重建。');
+ const plan=choice().map(id=>{
+  const rate=data.methods[id].embed,fixed=full.has(id)?data.build*m:0;
+  return {id,rate,fixed,total:rate*n+fixed*data.questions}
+ });
+ const [a,b]=plan,margin=a.total-b.total,max=Math.max(a.total,b.total,1);
+ text('headline',margin===0?'两种方案的向量用量相同':(margin>0?'方案 B':'方案 A')+' 约少用 '+(Math.abs(margin)<data.questions?'不到 1':num(Math.abs(margin)/data.questions))+' 个 token');
+ const bars=$('bars');bars.replaceChildren();
+ plan.forEach(({id,rate,fixed,total},i)=>{
+  const row=make(bars,'div',undefined,'split');
+  make(row,'span',(i?'B　':'A　')+labels[id]);make(row,'strong',num(total/data.questions));
+  const band=make(bars,'div',undefined,'band');
+  make(band,'i').style.width=(100*rate*n/max)+'%';
+  make(band,'i').style.width=(100*fixed*data.questions/max)+'%';
+ });
+ const delta=a.rate-b.rate,gap=b.fixed-a.fixed,t=gap*data.questions/delta;
+ let detail='';const jump=$('jump');jump.hidden=true;
+ if(!delta)detail=!gap?'两种方法的建库和查询用量都相同。可继续比较正确率和检索时间。':'两种方法的查询用量相同，只有建库用量影响差值。';
+ else if(t<=0)detail='从第 1 问起，方案 '+(delta>0?'B':'A')+' 的向量用量始终较低。';
+ else{
+  const point=Math.ceil(t),winner=delta>0?'B':'A';
+  detail='从第 '+num(point)+' 问起，方案 '+winner+' 的累计向量输入'+(Number.isInteger(t)?'不再高于':'低于')+'另一方案。';
+  if(point<=Number($('count').max)){jump.hidden=false;jump.dataset.n=String(point)}
+ }
+ text('threshold',detail);quote(data,plan,n)
+}
+function heading(container,key,i){
+ const row=make(container,'div',undefined,'head');
+ make(row,'h3',(i?'B　':'A　')+labels[key]);
+ const mode=key==='default'?'默认启用':key==='hybrid'?'需授权':'仅实验';
+ make(row,'span',mode,'tier'+(mode==='仅实验'?'':' live'))
+}
+function inspect(){
+ const source=db[$('set').value],data=current(),id=$('question').value,r=Number($('round').value);
+ const [query,fact,theme]=source.questions[id];
+ text('ask',query);
+ text('reference',(theme?theme+'　·　':'')+(fact?'参考事实为「'+fact+'」':'这道题的参考要求是明确表示不知道。'));
+ const out=$('responses');out.replaceChildren();
+ choice().forEach((key,i)=>{
+  const [answer,materials,status]=data.methods[key].snippets[r][id];
+  const panel=make(out,'article');heading(panel,key,i);
+  make(panel,'div',answer||'（没有输出文字）','saying');
+  make(panel,'div',({pass:'严格通过',fail:'未通过',review:'需要复核'})[status],'judge '+status);
+  const statusText=fact?(materials.includes(fact)?'已包含指定事实':'缺少指定事实'):'本题没有指定事实';
+  make(panel,'p','本次给模型 '+materials.length+' 段材料，'+statusText+'。').style.marginTop='16px';
+  const notes=make(panel,'ul');for(const s of materials)make(notes,'li',s,s===fact?'hit':'')
+ });
+}
+function update(){
+ const data=current(),box=$('pair');box.replaceChildren();
+ const span=arr=>arr.join(' · ');
+ const display=(a,n)=>span(a)+' / '+n;
+ text('actual','固定每轮 '+data.questions+' 问，'+(data.reps>1?'按三轮先后列出分数':'CPU 单轮'));
+ choice().forEach((key,i)=>{
+  const plan=data.methods[key];
+  const card=make(box,'article');heading(card,key,i);
+  const table=make(card,'table');
+  for(const [field,value,em]of [
+   ['严格通过',display(plan.passes,data.questions),true],['找到依据',display(plan.evidence,plan.positive)],
+   ['正确拒答',display(plan.abstained,plan.eligible)],['检索 P95',plan.p95.toFixed(2)+' ms'],
+   ['回答模型输入 / 输出',num(plan.input)+' / '+num(plan.output)],
+   ['查询向量输入',num(plan.embed)],['每次完整建库',num(full.has(key)?data.build:0)]
+  ]){
+   const tr=make(table,'tr');make(tr,'th',field).scope='row';make(tr,'td',value,em?'plus':'')
+  }
+ });
+ text('explainer','上表用量以 token 计，GPU 用量和 P95 取各轮中位数。每次完整建库另算。全库原始向量本身占 '+(data.rawLength/1048576).toFixed(2)+' MiB，压缩后约 '+(data.packedLength/1048576).toFixed(2)+' MiB，不含原文和进程其余内存。');
+ rate();inspect()
+}
+function reset(groupChanged){
+ const data=current(),source=db[$('set').value],pool=Object.keys(data.methods).map(k=>[k,labels[k]]);
+ const scope=$('set').value==='scope';
+ if(groupChanged){
+  populate('a',pool,'hybrid');populate('b',pool,scope?'scoped_packed':'packed');
+  populate('question',Object.entries(source.questions).map(([id,[q]])=>[id,id+'　'+q]),scope?'S02':'U11');
+ }
+ populate('round',Array.from({length:data.reps},(_,i)=>[String(i),'第 '+(i+1)+' 轮']),'0');
+ const files=$('files');files.replaceChildren();
+ for(const [i,path]of data.files.entries()){
+  const link=make(files,'a','第 '+(i+1)+' 轮原始数据 ↗　');link.href=path
+ }
+ update()
+}
+$('set').onchange=()=>reset(true);$('machine').onchange=()=>reset(false);
+for(const id of ['a','b'])$(id).onchange=update;
+for(const id of ['count','builds','pe','pi','po'])$(id).oninput=rate;
+for(const id of ['round','question'])$(id).onchange=inspect;
+for(const button of document.querySelectorAll('button'))button.onclick=()=>{$('count').value=button.dataset.n;rate()};
+reset(true);</script>
+</body></html>

@@ -6,7 +6,8 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from eval_archive import analyze
+from eval_archive import analyze, fixtures
+from evalkit import archive_budget
 from test_eval_archive import example
 from verify_evidence import HOSTS, distribution, manifest, mixed_archive, paired
 
@@ -32,6 +33,39 @@ def write_pairs(folder):
 
 
 class EvidenceTests(unittest.TestCase):
+    def test_budget_uses_the_median_of_full_runs_and_every_original_answer(self):
+        reports = [analyze(example(True), True) for _ in range(3)]
+        questions = {q['id']: q for q in fixtures()[0]}
+        for run, ms, used in zip(reports, (1, 3.5, 80), (100, 401, 204)):
+            result = run['summary']['hybrid']
+            result['lookup_ms']['p95'] = ms
+            result['input']['tokens'] = used
+        result = archive_budget.method_stats('hybrid', reports, questions)
+        self.assertEqual((result['p95'], result['input']), (3.5, 204))
+        self.assertEqual(result['passes'], [88, 88, 88])
+        self.assertEqual([len(batch) for batch in result['snippets']], [88, 88, 88])
+        for issue in ('duplicate', 'missing', 'truncated'):
+            bad = deepcopy(reports)
+            if issue == 'truncated':
+                bad[2]['summary']['hybrid']['truncated'] = 1
+            else:
+                row = next(x for x in bad[0]['rows'] if x['variant'] == 'hybrid')
+                if issue == 'missing':
+                    bad[0]['rows'].remove(row)
+                else:
+                    bad[0]['rows'].append(row)
+            with self.subTest(issue=issue), self.assertRaises(ValueError):
+                archive_budget.method_stats('hybrid', bad, questions)
+
+    def test_budget_page_escapes_generated_html_and_refuses_nan(self):
+        value = {'output': '</script><div>&@@data@@'}
+        page = archive_budget.render(value).decode()
+        self.assertEqual(page.count('</script>'), 1)
+        self.assertNotIn(value['output'], page)
+        self.assertEqual(json.loads(page.split('const db=', 1)[1].split(';\n', 1)[0]), value)
+        with self.assertRaises(ValueError):
+            archive_budget.render({'n': float('nan')})
+
     def test_shared_experiments_require_actual_grades_and_complete_usage_receipts(self):
         run = analyze(example(True), True)
         run.update(answers=True, source='b'*40)
