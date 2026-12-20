@@ -210,7 +210,15 @@ def vision(folder):
     summary = review_charts.summarize(answers, labels)
     require(same(dict(summary=summary, rows=answers), read(folder / 'review/queue.json')),
             'different chart samples or review decisions')
-    return dict(passes=passes, review=summary)
+    checks = {}
+    for name, path in [('controls', review_charts.PROBE), ('transfer', review_charts.TRANSFER)]:
+        results = review_charts.controls(transfer=name == 'transfer')
+        raw = folder / 'review' / (name + '.json')
+        require(raw.read_bytes() == path.read_bytes()
+                and same(results, read(folder / 'review' / (name + '-results.json'))),
+                'different chart challenges or review results')
+        checks[name] = results['summary']
+    return dict(passes=passes, review=summary, **checks)
 
 
 def scores(folder):

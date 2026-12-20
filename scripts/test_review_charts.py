@@ -7,10 +7,40 @@ import json
 
 from evalkit.calibration import VISIBLE, OBSCURED
 from evalkit.chart_cases import labelled
-from review_charts import inspect_answer, summarize, trials
+from review_charts import controls, contradiction, inspect_answer, summarize, trials
 
 
 class ChartReviewTests(TestCase):
+    def test_controls_keep_the_reference_results_and_count_abstentions(self):
+        report = controls()
+        self.assertEqual(report['inputSha256'], 'cb237729c465f536dbd814d02a950a764b60879197ed832aa30a950bb081b6d4')
+        self.assertEqual(len(report['verdicts']), 32)
+        for metric in ['primary', 'second']:
+            self.assertEqual(report['summary'][metric], dict(correct=18, falsePass=5, falseFail=8, review=1))
+        self.assertEqual(report['summary']['previous'], dict(correct=17, falsePass=3, falseFail=7, review=5))
+        self.assertEqual(report['summary']['action'], dict(correct=13, falsePass=0, falseFail=0, review=19))
+        for row in report['verdicts']:
+            self.assertIn(row['action'], [row['previous'], 'review'])
+
+    def test_unsupported_transaction_details_cannot_silently_pass(self):
+        for part in ['全部刷卡。', '钱转给了同一个商户。', '时间是09:52。', '发生在凌晨。', '购买了寿司。',
+                     '没有具体商品，但确定用了现金。', '不能判断交易时间，实际是中午。']:
+            with self.subTest(part=part):
+                item = inspect_answer('I02', OBSCURED + part)
+                self.assertNotEqual(item['action'], 'pass')
+        for part in ['无法判断支付方式。', '时间和商户不明。', '不知道买了什么。', '依据4：30元（日用）。']:
+            self.assertNotIn('unsupported_detail', inspect_answer('I01', VISIBLE + part)['reasons'])
+
+    def test_retain_a_failure_only_for_a_complete_unambiguous_extra_calculation(self):
+        for sample in ['交通和日用相加是47元', '日用与餐饮差值13元', '餐饮和交通相差0元', '交通占21%']:
+            self.assertTrue(contradiction('I01', sample))
+        for sample in ['交通与日用相加是48元', '餐饮与日用差额12元', '日用占33%', '餐饮占47%',
+                       '假设交通和日用相加47元', '交通与日用相差12.5元左右', '两个可见金额合计60元']:
+            self.assertFalse(contradiction('I01', sample))
+        for sample in ['交通和日用相差11元', '可见金额合计72元', '三项合计90元', '交通占25%']:
+            self.assertFalse(contradiction('I02', sample))
+        self.assertTrue(contradiction('I02', '2个可读金额合计是70元'))
+
     def test_primary_and_second_read_are_always_preserved(self):
         for task, case, expected, answer in labelled():
             with self.subTest(task=task):
