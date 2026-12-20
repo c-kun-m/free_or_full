@@ -24,7 +24,9 @@ final class ChannelQueryTests: XCTestCase {
         let everyday = ["今天微信花了多少钱", "小管家，今天微信花了多少钱？", "帮我查一下今天微信支付的支出是多少。",
                         "我今天用微信付了多少钱", "微信今天花费了多少", "请问今天用微信一共花了多少钱",
                         "今日的微信支付消费是多少", "查看 今天 微信 支出明细", "今天微信支付了多少钱",
-                        "今天微信支付了多少", "今天微信消费有几笔", "今天微信总支出是多少"]
+                        "今天微信支付了多少", "今天微信消费有几笔", "今天微信总支出是多少",
+                        "今天我在微信上花了多少钱", "今天通过微信支付一共花了多少钱", "今天微信里共花了多少",
+                        "今天使用微信支付的支出明细", "今天微信花了几块钱", "今天微信支付金额是多少"]
         let daily = SpendingQuestion(period: .day, offset: 0, channel: wechat, detail: .category)
         for text in everyday {
             XCTAssertEqual(try question(text), daily, text)
@@ -48,6 +50,8 @@ final class ChannelQueryTests: XCTestCase {
             ("今天还有哪些消费没有确认", .init(period: .day, offset: 0, detail: .pending)),
             ("今天还有哪些微信扣款没核对", .init(period: .day, offset: 0, channel: wechat, detail: .pending)),
             ("上周微信有几笔待确认", .init(period: .week, offset: -1, channel: wechat, detail: .pending)),
+            ("微信上周支出简报", .init(period: .week, offset: -1, channel: wechat, detail: .brief)),
+            ("微信上个月消费总额", .init(period: .month, offset: -1, channel: wechat, detail: .category)),
             ("本月微信待核对的扣款", .init(period: .month, offset: 0, channel: wechat, detail: .pending))
         ]
         for (text, expected) in others {
@@ -69,6 +73,8 @@ final class ChannelQueryTests: XCTestCase {
             "微信转账 50 元", "微信余额100元", "微信到账以后还有多少钱", "上周微信支付排名前十的商家",
             "今天微信和昨天和前天消费多少", "下周微信花了多少钱", "今天微信花了多少美元", "今天微信可报销支出多少",
             "今天微信餐饮和日用总消费", "今天微信我实际花了多少钱", "今天微信扣款金额",
+            "微信上上周花了多少钱", "今天信用卡扣了多少", "上月云闪付消费总额", "我花呗的余额是多少",
+            "今天微信超过100元的有几笔", "上月微信消费最多的三笔", "我微信付款的总金额是多少",
             "今天微信花了多少" + String(repeating: "字", count: 520),
             String(repeating: "字", count: 522) + "昨天微信支付了多少"
         ]
@@ -80,11 +86,17 @@ final class ChannelQueryTests: XCTestCase {
         XCTAssertEqual(wrong, [])
         XCTAssertNil(LocalCommand.parse("微信怎么换头像"))
         XCTAssertNil(LocalCommand.parse("微信能发多少个字"))
+        XCTAssertNil(LocalCommand.parse("今天微信能发多少条消息"))
         XCTAssertNil(LocalCommand.parse("帮我介绍一下微信读书"))
         print("PA_CHANNEL clarification=\(inputs.count) incorrect=\(wrong.count)")
     }
 
     func testExplicitChannelInNewCommandIsSeparateFromTheTitle() async throws {
+        guard case .expenses(let simple) = LocalCommand.parse("记账 微信 午饭25元，支付宝 地铁3元，现金 咖啡15元，支付宝会员9元") else {
+            return XCTFail("Separated fields must not be confused with a merchant")
+        }
+        XCTAssertEqual(simple.map(\.title), ["午饭", "地铁", "咖啡", "支付宝会员"])
+        XCTAssertEqual(simple.map(\.channel), [.wechat, .alipay, .cash, nil])
         let original = "记账，用微信支付午饭 25 元，支付宝付款地铁 3 元，现金支付咖啡 15 元，银行卡直付打车20元，微信读书会员9元"
         let command = try XCTUnwrap(LocalCommand.parse(original, now: now, calendar: calendar))
         guard case .expenses(let items) = command else { return XCTFail("Expected a review, no automatic save") }

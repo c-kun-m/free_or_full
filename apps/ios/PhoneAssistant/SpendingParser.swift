@@ -21,7 +21,9 @@ private struct SpendingParser {
         "支出合计", "支出统计", "账单", "花销", "花销多少", "花销是多少", "支付了多少",
         "付了多少", "付了多少钱", "支付了多少钱", "付款多少", "付款多少钱", "扣款多少",
         "支出明细", "消费明细", "支出有几笔", "消费有几笔", "消费了几笔", "有几笔支出", "有几笔消费",
-        "有多少笔支出", "有多少笔消费", "消费了多少笔", "支出多少笔", "消费多少笔", "花了几笔"
+        "有多少笔支出", "有多少笔消费", "消费了多少笔", "支出多少笔", "消费多少笔", "花了几笔",
+        "花了几块钱", "扣了多少钱", "扣了多少", "花掉了多少钱", "花掉多少钱", "总金额是多少",
+        "支付金额", "支付金额是多少", "付款金额", "消费总额", "支出总额", "支出总额是多少", "消费总额是多少"
     ]
     private static let pending: Set<String> = [
         "待核对", "待确认", "未核对", "未确认", "没确认", "没核对", "没有确认", "没有核对",
@@ -44,12 +46,18 @@ private struct SpendingParser {
         return (match.1, match.2)
     }
 
-    private mutating func channel() -> ChannelSelection? {
+    private mutating func channel(beforePeriod: Bool = false) -> ChannelSelection? {
         var value = tail
-        if value.hasPrefix("用") { value.removeFirst() }
+        if let prefix = ["使用", "通过", "用", "在"].first(where: value.hasPrefix) {
+            value.removeFirst(prefix.count)
+        }
         guard let match = Self.channels.first(where: { value.hasPrefix($0.0) }) else { return nil }
         value.removeFirst(match.0.count)
-        if match.0.hasSuffix("支付") && ["了多少", "了多少钱", "多少", "多少钱"].contains(value) {
+        if !beforePeriod && (match.1 == .only(.wechat) || match.1 == .only(.alipay)) &&
+            (value.hasPrefix("上") || value.hasPrefix("里")) {
+            value.removeFirst()
+        }
+        if match.0.hasSuffix("支付") && ["了多少", "了多少钱", "多少", "多少钱", "金额", "金额是多少"].contains(value) {
             value = "支付" + value
         }
         tail = value
@@ -83,7 +91,7 @@ private struct SpendingParser {
         consume(["帮我", "给我", "替我", "我想知道", "我想", "告诉我", "我"])
         consume(["生成一份", "写一份", "一份", "生成", "做个", "统计一下", "查询一下", "查一下", "看一下",
                  "查看", "查查", "看看", "统计", "对比一下", "对比", "查询", "查"])
-        let leading = channel()
+        let leading = channel(beforePeriod: true)
         guard let (period, offset) = interval() else { return help }
         consume(["，", ","])
         consume(["的", "我"])
@@ -119,7 +127,7 @@ private struct SpendingParser {
             guard other == nil else { return help }
             return request(.brief)
         }
-        let modifier = consume(["总共", "一共", "合计", "合起来", "加起来", "总计", "分别", "各", "都"])
+        let modifier = consume(["总共", "一共", "合计", "合起来", "加起来", "总计", "分别", "各", "都", "共"])
         if modifier != nil, filter == SpendingFilter() { filter = scope() }
         let direction = consume(["多", "少"])
         let difference = ["支出差多少", "花销差多少", "支出差多少钱", "支出对比", "支出相差多少"].contains(tail)

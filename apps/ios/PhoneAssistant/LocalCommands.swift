@@ -66,11 +66,13 @@ private enum ExpenseCommands {
     // Catch unsupported qualifiers too. An incomplete local match must
     // not turn a private question into a model request or a new expense.
     static func isPaymentQuestion(_ text: String) -> Bool {
-        let payment = ["微信", "支付宝", "银行卡", "刷卡", "现金", "渠道"].contains(where: text.contains)
+        let payment = ["微信", "支付宝", "银行卡", "刷卡", "现金", "渠道", "银联", "花呗", "信用卡",
+                       "借记卡", "储蓄卡", "云闪付", "零钱通", "零钱", "余额宝", "数字人民币"].contains(where: text.contains)
         let pending = ["待核对", "待确认", "未确认", "未核对", "没确认", "没核对", "没有确认", "没有核对"]
             .contains(where: text.contains)
         let money = ["支出", "消费", "扣款", "退款", "账单", "转账", "付款", "支付", "余额", "账目",
-                     "花了", "花销", "花费", "花钱", "花多少", "花掉", "花得", "付了", "净额", "交易", "收款"]
+                     "花了", "花销", "花费", "花钱", "花多少", "花掉", "花得", "付了", "净额", "交易", "收款",
+                     "金额", "扣了", "几块钱", "几笔", "花过", "开销"]
             .contains(where: text.contains)
         if pending && (payment || money || text.contains("线索") || periods.contains(where: { text.hasPrefix($0.0) })) {
             return true
@@ -78,14 +80,15 @@ private enum ExpenseCommands {
         let question = ["多少", "几笔", "几条", "哪些", "哪笔", "哪一笔", "多少钱", "明细", "合计", "统计",
                         "对比", "比较", "简报", "报告", "总额", "净额", "净支出", "实际支出", "账单",
                         "查询", "查一下", "查查", "算算", "算一下", "总共", "一共", "多钱", "总支出", "总消费",
-                        "排名", "最多", "最少", "最大", "最小", "平均", "占比", "排行", "超过", "低于", "高于", "前十"]
+                        "排名", "最多", "最少", "最大", "最小", "平均", "占比", "排行", "超过", "低于", "高于",
+                        "前十", "金额", "几块钱", "总和", "开销"]
             .contains(where: text.contains)
         let dated = periods.contains(where: { text.contains($0.0) })
-        if payment && question && (money || dated || text.contains("钱") || text.contains("几笔")) { return true }
+        if payment && question && (money || text.contains("钱") || dated && !text.contains("消息")) { return true }
         if payment && ["转账", "余额", "退款", "收款", "退回", "红包", "返现"].contains(where: text.contains) { return true }
         if money && (text.contains("净额") || text.contains("净支出") || text.contains("实际支出")) { return true }
         if payment && money && !text.contains(where: \.isNumber) && !text.contains("元") && !text.contains("块") {
-            return dated || text.contains("扣款") || text.contains("消费")
+            return dated || text.contains("扣款") || text.contains("消费") || text.contains("交易")
         }
         return false
     }
@@ -98,12 +101,13 @@ private enum ExpenseCommands {
                     "支出简报","支出报告","消费简报","消费报告","支出了多少","花费了多少","支出是多少","差多少","支出对比",
                     "支出明细","消费明细","消费是多少","消费金额","总消费","消费有几笔","消费了几笔","有几笔","支出有几笔",
                     "付了多少","付款多少","扣款多少","支出净额","退款多少"]
-        let financial = ["花","付","支出","账单","消费","花销","记账","退款","扣款"].contains { compact.contains($0) }
+        let financial = ["花","付","支出","账单","消费","花销","记账","退款","扣款","扣了"].contains { compact.contains($0) }
         if ["查账单", "查账", "查看支出统计"].contains(compact) { return .spending(.day, 0) }
         if isPaymentQuestion(compact) {
             return SpendingQuestion.parse(compact, periods: periods)
         }
-        let looksLikeQuery = financial && asks.contains { compact.contains($0) }
+        let looksLikeQuery = financial && (asks.contains { compact.contains($0) } ||
+            ["扣了多少", "花了几块钱", "消费总额", "支出总额"].contains(where: compact.contains))
         if looksLikeQuery {
             if ["预算","预计","如果","大概会","应该","怎么","导入","分析","提醒"].contains(where: { compact.contains($0) }) {
                 return nil
@@ -167,11 +171,15 @@ private enum ExpenseCommands {
         let patterns: [(String, PaymentChannel)] = [
             ("用微信支付", .wechat), ("通过微信支付", .wechat), ("微信支付", .wechat), ("用微信", .wechat),
             ("使用微信支付", .wechat), ("微信付款", .wechat), ("微信付了", .wechat),
-            ("用支付宝", .alipay), ("支付宝付款", .alipay), ("支付宝支付", .alipay),
+            ("用支付宝", .alipay), ("支付宝付款", .alipay), ("支付宝支付", .alipay), ("支付宝付了", .alipay),
             ("用银行卡直付", .bankCard), ("银行卡直付", .bankCard), ("刷卡支付", .bankCard),
             ("用现金支付", .cash), ("现金支付", .cash), ("用现金", .cash)
         ]
-        guard let (prefix, channel) = patterns.first(where: { value.hasPrefix($0.0) }) else { return nil }
+        let separated: [(String, PaymentChannel)] = [("微信", .wechat), ("支付宝", .alipay), ("现金", .cash)]
+        guard let (prefix, channel) = patterns.first(where: { value.hasPrefix($0.0) }) ?? separated.first(where: { entry in
+            guard value.hasPrefix(entry.0), let separator = value.dropFirst(entry.0.count).first else { return false }
+            return separator.isWhitespace || separator == ":"
+        }) else { return nil }
         value.removeFirst(prefix.count)
         if prefix.hasSuffix("支付") && value.hasPrefix("了") { value.removeFirst() }
         value = value.trimmingCharacters(in: .whitespaces.union(.init(charactersIn: "：:")))
@@ -181,9 +189,10 @@ private enum ExpenseCommands {
     private static func parseItem(_ piece: String) -> (String, Int64)? {
         var value = piece.trimmingCharacters(in: .whitespaces)
         if value.isEmpty { return nil }
-        for marker in ["花费了","消费了","花了","付了","支付了","支付","支出","付款","用了","一共"] {
+        for marker in ["花费了","消费了","花了","支付了","付了","支出","付款","用了","一共"] {
             if value.contains(marker) { value = value.replacingOccurrences(of: marker, with: " ") }
         }
+        value = value.replacingOccurrences(of: "支付(?!宝)", with: " ", options: .regularExpression)
         value = value.trimmingCharacters(in: .whitespaces)
         // Peel a single amount from the end or a currency-marked prefix.
         // Do not merge two numbers or silently drop unparsed items.

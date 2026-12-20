@@ -129,6 +129,45 @@ final class ChannelModelTests: XCTestCase {
         XCTAssertNil(remaining.batchDraft)
     }
 
+    func testApprovalExpiresWhenAnOlderConflictAppearsOrChangesChannel() async throws {
+        let now = Date()
+        let book = DayBook(url: nil)
+        let day = DayModel(book: book)
+        try await book.setPaymentSource(.wechat, enabled: true)
+        try await book.save([Expense(date: now, title: "甲", fen: 1800, channel: .wechat)])
+        _ = try await book.receivePayment(.init(source: .wechat, title: "微信支付", body: "已扣款 12 元"), now: now)
+        let pending = try await book.paymentInbox()
+        var draft = try XCTUnwrap(pending.items.first?.draft)
+        var row = draft.entries[0]
+        row.fen = 1800
+        func rejection(_ attempt: ExpenseDraft) async throws -> PaymentOverlap {
+            do {
+                try await day.save([row], from: attempt)
+                XCTFail("A new conflict must invalidate prior consent")
+                throw BookError.changed
+            } catch let alert as PaymentOverlap { return alert }
+        }
+        let initial = try await rejection(draft)
+        XCTAssertEqual(initial.risks.count, 1)
+        draft.paymentReview?.confirmedEdits = initial
+        var earlier = try await book.save([
+            Expense(date: now.addingTimeInterval(-65), title: "乙", fen: 1800, channel: .alipay)
+        ])[0]
+        let extra = try await rejection(draft)
+        XCTAssertEqual(extra.risks.map(\.other.channel), [.wechat, .alipay])
+        draft.paymentReview?.confirmedEdits = extra
+        earlier.channel = .cash
+        try await book.save([earlier])
+        let revised = try await rejection(draft)
+        XCTAssertEqual(revised.risks.map(\.other.channel), [.wechat, .cash])
+        let waiting = try await book.paymentCount()
+        XCTAssertEqual(waiting, 1)
+        draft.paymentReview?.confirmedEdits = revised
+        try await day.save([row], from: draft)
+        let all = try await book.list(Expense.self)
+        XCTAssertEqual(all.count, 3)
+    }
+
     func testLastPageDeletionAndFilterChangeReturnToAValidPage() async throws {
         let book = DayBook(url: nil)
         let now = Date()

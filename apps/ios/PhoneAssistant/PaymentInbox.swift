@@ -59,7 +59,8 @@ struct PaymentOverlap: LocalizedError, Equatable, Sendable {
     var errorDescription: String? { "更正后可能出现重复扣款记录，请核对。" }
     var message: String {
         let amounts = Set(risks.map(\.other.fen)).sorted().map(Yuan.display).joined(separator: "、")
-        return "\(amounts) 在两分钟内有相同金额的支出或线索。请确认这些是不同消费。继续会保存本次核对的 \(values.count) 笔支出。"
+        let matches = Set(risks.map(\.other.id)).count
+        return "\(amounts) 在两分钟内匹配到 \(matches) 条同额支出或线索。请确认这些是不同消费。继续会保存本次核对的 \(values.count) 笔支出。"
     }
 }
 
@@ -308,7 +309,7 @@ extension DayBook {
         // Rows skipped in the editor remain in the inbox. Rows being saved
         // together must be compared using their new values, not old amounts.
         let pending = try snapshot.items.filter { $0.match.direction == .debit && !submitted.contains($0.id) }
-            .map { PaymentOverlap.Value(id: $0.id, fen: $0.match.fen, instant: try stamp($0.date)) }
+            .map { PaymentOverlap.Value(id: $0.id, fen: $0.match.fen, instant: try stamp($0.date), channel: $0.channel) }
         var risks: [PaymentOverlap.Risk] = []
         for (i, value) in values.enumerated() {
             for other in values.dropFirst(i + 1) where value.matches(other) {
@@ -318,17 +319,24 @@ extension DayBook {
             for other in pending where value.matches(other) {
                 risks.append(.init(source: .inbox, proposed: value.id, other: other))
             }
+            // Include every matching row. If a second match is inserted
+            // behind the newest one, a previous approval must expire too.
             let existing = try conn.read("""
-                SELECT id,stamp FROM day_entries WHERE kind='expense' AND amount=?
-                    AND stamp BETWEEN ? AND ? ORDER BY stamp DESC,id DESC LIMIT 1
+                SELECT id,stamp,json_extract(payload,'$.channel') FROM day_entries WHERE kind='expense' AND amount=?
+                    AND stamp BETWEEN ? AND ? ORDER BY stamp DESC,id DESC
                 """, [.number(value.fen), .number(value.instant - 120_000),
                       .number(value.instant + 120_000)]) { row -> PaymentOverlap.Value in
                 guard let id = UUID(uuidString: String(cString: sqlite3_column_text(row, 0))) else {
                     throw BookError.corrupt
                 }
-                return .init(id: id, fen: value.fen, instant: sqlite3_column_int64(row, 1))
+                var channel: PaymentChannel?
+                if let code = sqlite3_column_text(row, 2) {
+                    guard let known = PaymentChannel(rawValue: String(cString: code)) else { throw BookError.corrupt }
+                    channel = known
+                }
+                return .init(id: id, fen: value.fen, instant: sqlite3_column_int64(row, 1), channel: channel)
             }
-            if let other = existing.first {
+            for other in existing {
                 risks.append(.init(source: .ledger, proposed: value.id, other: other))
             }
         }
