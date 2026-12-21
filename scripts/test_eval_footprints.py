@@ -8,7 +8,7 @@ import eval_footprints as score
 def native_log():
     rows = ["TRAIL_JUDGE acceptedBad=0/11 rejectedGood=0/2",
             "TRAIL_BENCH 1000 spots + 3000 visits, seed=1.20s cold=22.345 ms visible=35"]
-    for label in ("SQLite", "warm", "filter", "search", "markers", "notes"):
+    for label in ("SQLite", "warm", "filter", "search", "markers", "notes", "month"):
         rows.append(f"TRAIL_BENCH {label} n=100 P50=1.123 P95=2.345 max=3.456 ms")
     for label in ("stage+preview", "files+SQL"):
         rows.append(f"TRAIL_IMPORT {label} 1920x1080 H.264 bytes=6783022 n=20 P50=1 P95=8 max=123 ms")
@@ -35,7 +35,7 @@ def ui_log(extended=False):
 class TestFootprintScorecard(unittest.TestCase):
     def test_missing_replayed_and_failed_runs_are_rejected(self):
         native, journey = native_log(), ui_log()
-        for bad in (native + "\n" + native, native.replace("TRAIL_BENCH notes", "X"),
+        for bad in (native + "\n" + native, native.replace("TRAIL_BENCH notes", "X"), native.replace("TRAIL_BENCH month", "X"),
                     native.replace("253 tests, with 0", "253 tests, with 1"),
                     native.replace("0/11", "1/11"), native.replace("0/2", "0/0"),
                     native.replace("bytes=6783022", "bytes=11", 1),

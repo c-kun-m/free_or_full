@@ -363,6 +363,15 @@ struct ContentView: View {
     private var canRead: Bool {
         scenePhase == .active && tab == 0 && !showPairing && delegated == nil && !voice.wakeArmed && (!voice.isRecording || voice.monitoring)
     }
+    private func lookupSaved(_ query: SavedTrailQuery) {
+        model.draft = ""
+        Task {
+            await day.lookupTrail(query) {
+                scenePhase == .active && tab == 0 && model.draft.isEmpty &&
+                    !model.sending && !voice.isRecording && !showPairing
+            }
+        }
+    }
     private func hush() { model.silence(); voice.stop() }
     private func read(_ text: String) {
         model.silence()
@@ -387,14 +396,8 @@ struct ContentView: View {
             switch intent {
             case .clarify(let message):
                 day.show(DayReply(message))
-            case .history(let query):
-                model.draft = ""
-                Task {
-                    await day.lookupTrail(.history(query)) {
-                        scenePhase == .active && tab == 0 && model.draft.isEmpty &&
-                            !model.sending && !voice.isRecording && !showPairing
-                    }
-                }
+            case .history(let query): lookupSaved(.history(query))
+            case .review(let query): lookupSaved(.review(query))
             case .show(let request):
                 model.draft = ""
                 day.show(nil)

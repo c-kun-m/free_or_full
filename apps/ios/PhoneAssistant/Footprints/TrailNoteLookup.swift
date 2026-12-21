@@ -5,12 +5,14 @@ import Foundation
 struct TrailNoteLookup: Equatable, Sendable {
     let phrase: String
     let snapshotID: UUID
+    let window: VisitWindow?
 
     init?(_ text: String, in snapshot: TrailSnapshot, active: Bool) {
         let value = text.trailTrimmed
         guard active, !value.isEmpty else { return nil }
         phrase = value
         snapshotID = snapshot.id
+        window = snapshot.window
     }
 
     struct Result: Equatable, Sendable {
@@ -21,7 +23,7 @@ struct TrailNoteLookup: Equatable, Sendable {
 
     func execute(in store: FootprintStore) async throws -> Result {
         try Task.checkCancellation()
-        let matches = try await store.placesWithNote(containing: phrase)
+        let matches = try await store.placesWithNote(containing: phrase, during: window)
         try Task.checkCancellation()
         return Result(request: self, spots: matches)
     }
@@ -30,7 +32,7 @@ struct TrailNoteLookup: Equatable, Sendable {
 extension FootprintStore {
     /// A local literal contains query. No text index or snippet is kept in
     /// memory after the row has been checked. The map uses only matching IDs.
-    func placesWithNote(containing raw: String) throws -> Set<UUID> {
+    func placesWithNote(containing raw: String, during window: VisitWindow? = nil) throws -> Set<UUID> {
         try Task.checkCancellation()
         let term = raw.trailTrimmed
         guard !term.isEmpty else { return [] }
@@ -38,7 +40,10 @@ extension FootprintStore {
         let needle = term.trailSearchKey
         guard !needle.isEmpty else { return [] }
         var result = Set<UUID>()
-        _ = try db().read("SELECT spot,json_extract(payload,'$.text') FROM notes WHERE spot IS NOT NULL", []) { row in
+        let bounds = window.map { [stamp($0.bounds.start), stamp($0.bounds.end)] } ?? []
+        let query = "SELECT spot,json_extract(payload,'$.text') FROM notes WHERE spot IS NOT NULL" +
+            (window == nil ? "" : " AND visited=1 AND stamp>=? AND stamp<?")
+        _ = try db().read(query, bounds) { row in
             try Task.checkCancellation()
             let text = try string(row, 1)
             guard !text.isEmpty, text.trailSearchKey.contains(needle) else { return }

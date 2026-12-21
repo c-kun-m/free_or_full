@@ -4,7 +4,7 @@ import MapKit
 
 private extension FootprintStore {
     func prepareLargeCollection() throws {
-        let origin = Date().addingTimeInterval(-600_000)
+        let origin = Date(timeIntervalSince1970: 1_715_774_400) // Fixed mid-month day for calendar benchmarks
         let body = String(repeating: "门口有座花坛，走进去左手边有小桌。点一杯热饮可以在这里坐很久。", count: 4)
         for index in 0..<1_000 {
             let city = TrailCity("样本城市\(index % 40)")
@@ -37,6 +37,8 @@ final class FootprintPerformanceTests: XCTestCase {
         XCTAssertEqual(loaded.cities.reduce(0) { $0 + $1.count },3_000)
         XCTAssertTrue(loaded.spots.allSatisfy { $0.visits == 3 })
         var query = [Double](), reuse = [Double](), filter = [Double](), markers = [Double](), textSearch = [Double](), notes = [Double]()
+        let month = try XCTUnwrap(VisitWindow(.month, at: Date(timeIntervalSince1970: 1_715_774_400)))
+        var monthly = [Double]()
         let scope = TrailFilter(city: "样本城市3",status: .visited)
         let search = TrailFilter(term: "门 店 ９９")
         let map = MKCoordinateRegion(center: GeoPoint(30.02,120.06).coordinate,
@@ -56,6 +58,12 @@ final class FootprintPerformanceTests: XCTestCase {
             let end = ProcessInfo.processInfo.systemUptime
             let noteMatches = try await db.placesWithNote(containing: "合成记录 99")
             let readNotes = ProcessInfo.processInfo.systemUptime
+            let window = try await db.visits(during: month)
+            let reviewed = ProcessInfo.processInfo.systemUptime
+            monthly.append((reviewed - readNotes) * 1000)
+            XCTAssertEqual(window.spots.count, 1000)
+            XCTAssertEqual(window.cities.count, 40)
+            XCTAssertEqual(window.visitCount, 3000)
             notes.append((readNotes - end) * 1000)
             XCTAssertEqual(noteMatches.count, 11)
             query.append((lookup - stamp) * 1000)
@@ -79,6 +87,7 @@ final class FootprintPerformanceTests: XCTestCase {
         show("search",textSearch)
         show("markers",markers)
         show("notes",notes)
+        show("month",monthly)
         // Keep timings in the log. Slow shared CI hosts must not turn a
         // functional correctness run into a flaky pass/fail speed gate.
         await db.close()

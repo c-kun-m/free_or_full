@@ -328,6 +328,46 @@ final class FootprintRevocationUITests: XCTestCase {
         XCTAssertTrue(app.buttons["cityBookmarks"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.navigationBars["杭州"].waitForExistence(timeout: 6))
         print("TRIP_UI history lookup and city detail after location denial")
+        // One confirmed city, one unvisited bookmark. A review must not
+        // include the bookmark or reveal the pending city after revocation.
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(input.waitForExistence(timeout: 10))
+        enter("今年去过哪些城市", in: input)
+        app.buttons["sendMessage"].tap()
+        XCTAssertTrue(open.waitForExistence(timeout: 8))
+        let recap = app.staticTexts.matching(NSPredicate(format: "label CONTAINS '1 座城市的到访记录' AND label CONTAINS '杭州'")).firstMatch
+        XCTAssertTrue(recap.waitForExistence(timeout: 6))
+        open.tap()
+        let summary = app.staticTexts["visitWindowSummary"]
+        let one = "1 座城市 · 0 个地点 · 1 条到访"
+        XCTAssertTrue(summary.wait(for: \.label, toEqual: one, timeout: 10))
+        XCTAssertEqual(app.buttons["spotCount"].label, "0 个收藏")
+        XCTAssertFalse(app.buttons["pendingCity"].exists)
+        let next = app.buttons["nextVisitWindow"]
+        XCTAssertFalse(next.isEnabled)
+        app.buttons["previousVisitWindow"].tap()
+        XCTAssertTrue(summary.wait(for: \.label, toEqual: "这段时间没有到访记录", timeout: 8))
+        XCTAssertEqual(city.label, "0 座城市")
+        XCTAssertTrue(next.isEnabled)
+        next.tap()
+        XCTAssertTrue(summary.wait(for: \.label, toEqual: one, timeout: 8))
+        app.buttons["closeVisitWindow"].tap()
+        XCTAssertTrue(summary.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(app.buttons["spotCount"].label, "1 个收藏")
+        app.buttons["visitWindowMenu"].tap()
+        let month = app.buttons.matching(NSPredicate(format: "identifier == 'visitPeriod-本月' OR label == '本月'")).firstMatch
+        XCTAssertTrue(month.waitForExistence(timeout: 6))
+        month.tap()
+        XCTAssertTrue(summary.wait(for: \.label, toEqual: one, timeout: 8))
+        let savedReview = XCTAttachment(screenshot: app.screenshot())
+        savedReview.name = "Visit month on the map after permission withdrawal"
+        savedReview.lifetime = .keepAlways
+        add(savedReview)
+        city.tap()
+        XCTAssertTrue(app.buttons["visitedCity"].firstMatch.waitForExistence(timeout: 6))
+        XCTAssertFalse(app.buttons["pendingCity"].exists)
+        print("TRIP_UI calendar summary opened exact period, excluded wishes, stepped back and restored all")
         // The phrase appears in the note only. The user never sends it to
         // a paired service, grants location again or contacts map search.
         app.terminate()

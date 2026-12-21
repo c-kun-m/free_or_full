@@ -36,6 +36,7 @@ actor FootprintStore {
         city TEXT, count INTEGER NOT NULL, payload TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS note_place ON notes(spot,stamp DESC);
     CREATE INDEX IF NOT EXISTS note_city ON notes(city,stamp) WHERE visited=1;
+    CREATE INDEX IF NOT EXISTS visit_period ON notes(stamp,spot) WHERE visited=1;
     CREATE TABLE IF NOT EXISTS assets(
         id TEXT PRIMARY KEY, note TEXT NOT NULL REFERENCES notes(id) ON DELETE CASCADE);
     CREATE INDEX IF NOT EXISTS asset_note ON assets(note);
@@ -227,13 +228,16 @@ actor FootprintStore {
             city = spot.city
         }
         note.revision += 1
+        // A fractional millisecond before midnight still belongs to the
+        // original day. TravelNote.valid already bounds the absolute date.
+        let occurred = Int64((note.date.timeIntervalSince1970 * 1000).rounded(.down))
         let id = Field.text(note.id.uuidString)
         try conn.write("""
             INSERT INTO notes(id,spot,revision,stamp,visited,city,count,payload)
             VALUES(?,NULLIF(?,''),?,?,?,NULLIF(?,''),?,?)
             ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,stamp=excluded.stamp,
                 visited=excluded.visited,city=excluded.city,count=excluded.count,payload=excluded.payload
-            """, [id,.text(note.spotID?.uuidString ?? ""),.number(Int64(note.revision)),stamp(note.date),
+            """, [id,.text(note.spotID?.uuidString ?? ""),.number(Int64(note.revision)),.number(occurred),
                   .number(note.visited ? 1 : 0),.text(city?.id ?? ""),.number(Int64(note.assets.count)),try json(note)])
         for key in replaced { try conn.write("DELETE FROM assets WHERE id=? AND note=?", [.text(key.uuidString),id]) }
         for item in added { try conn.write("INSERT INTO assets(id,note) VALUES(?,?)", [.text(item.id.uuidString),id]) }
@@ -305,15 +309,38 @@ actor FootprintStore {
         }
     }
 
-    private func loadPlaces(_ conn: BookConnection) throws -> TrailSnapshot {
+    // A filtered report must never populate the full-map cache, nor load
+    // pending arrivals or unvisited bookmarks into a historical answer.
+    func visits(during window: VisitWindow) throws -> TrailSnapshot {
+        try Task.checkCancellation()
+        let conn = try db()
+        try conn.write("BEGIN DEFERRED")
+        do {
+            let data = try loadPlaces(conn, during: window)
+            try Task.checkCancellation()
+            try conn.write("COMMIT")
+            return data
+        } catch {
+            try? conn.write("ROLLBACK")
+            throw error
+        }
+    }
+
+    private func loadPlaces(_ conn: BookConnection, during window: VisitWindow? = nil) throws -> TrailSnapshot {
+        let bounds = window.map { [stamp($0.bounds.start), stamp($0.bounds.end)] } ?? []
+        let range = window == nil ? "" : " AND stamp>=?1 AND stamp<?2"
+        let visitRange = window == nil ? "" : " AND visited=1" + range
+        let joinType = window == nil ? "LEFT JOIN" : "JOIN"
+        let order = window == nil ? "s.stamp" : "t.lastvisit"
         let spots = try conn.read("""
             SELECT s.payload,COALESCE(t.visits,0),t.lastvisit,COALESCE(t.media,0),t.firstvisit
-            FROM spots s LEFT JOIN
+            FROM spots s \(joinType)
                 (SELECT spot,SUM(visited) visits,MAX(CASE WHEN visited THEN stamp END) lastvisit,SUM(count) media,
                  MIN(CASE WHEN visited THEN stamp END) firstvisit
-                FROM notes WHERE spot IS NOT NULL GROUP BY spot) t ON t.spot=s.id
-            ORDER BY s.stamp DESC,s.id
-            """, []) { row in
+                FROM notes WHERE spot IS NOT NULL\(visitRange) GROUP BY spot) t ON t.spot=s.id
+            ORDER BY \(order) DESC,s.id
+            """, bounds) { row in
+            try Task.checkCancellation()
             let s = try decode(SavedSpot.self, row)
             guard s.valid else { throw BookError.corrupt }
             let visits = Int(sqlite3_column_int64(row, 1))
@@ -325,11 +352,12 @@ actor FootprintStore {
         let cities = try conn.read("""
             WITH totals AS (
               SELECT city, MIN(stamp) first, MAX(stamp) recent, COUNT(*) visits FROM notes
-              WHERE visited=1 AND city IS NOT NULL GROUP BY city)
+              WHERE visited=1 AND city IS NOT NULL\(range) GROUP BY city)
             SELECT COALESCE(s.payload,n.payload),n.spot,t.first,t.recent,t.visits FROM totals t
-            JOIN notes n ON n.id=(SELECT id FROM notes WHERE city=t.city AND visited=1 ORDER BY stamp,id LIMIT 1)
+            JOIN notes n ON n.id=(SELECT id FROM notes WHERE city=t.city AND visited=1\(range) ORDER BY stamp,id LIMIT 1)
             LEFT JOIN spots s ON s.id=n.spot ORDER BY t.recent DESC,t.city
-            """, []) { row in
+            """, bounds) { row in
+            try Task.checkCancellation()
             let city: TrailCity?, point: GeoPoint?
             if sqlite3_column_type(row, 1) == SQLITE_NULL {
                 let note = try decode(TravelNote.self, row)
@@ -343,6 +371,6 @@ actor FootprintStore {
                              last: Date(timeIntervalSince1970: sqlite3_column_double(row, 3)/1000),
                              count: Int(sqlite3_column_int64(row, 4)))
         }
-        return TrailSnapshot(spots: spots, cities: cities)
+        return TrailSnapshot(spots: spots, cities: cities, window: window)
     }
 }

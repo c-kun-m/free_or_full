@@ -60,20 +60,43 @@ struct FootprintMap: View {
     @State private var pendingText = ""
     @State private var discardPending = false
     @State private var now = Date()
+    @State private var window: VisitWindow?
+    @State private var report: VisitWindowRequest.Response?
+
+    init(initial: FootprintRequest) {
+        self.initial = initial
+        if case .review(let period) = initial { _window = State(initialValue: period) }
+    }
+
+    private static let empty = TrailSnapshot()
+    private var reportRequest: VisitWindowRequest? {
+        guard hub.active, let window else { return nil }
+        return VisitWindowRequest(window: window, snapshot: hub.snapshot.id)
+    }
+    private var matching: VisitWindowRequest.Response? {
+        guard let report, report.request == reportRequest else { return nil }
+        return report
+    }
+    // A slow refresh or an edit must never flash all-time results in place
+    // of a filtered answer. Keep advice and edits on the full store.
+    private var display: TrailSnapshot {
+        window == nil ? hub.snapshot : matching?.data ?? Self.empty
+    }
 
     @State private var noteResult: TrailNoteLookup.Result?
     private var noteRequest: TrailNoteLookup? {
-        TrailNoteLookup(filtering.term, in: hub.snapshot, active: hub.active)
+        guard let data = window == nil ? hub.snapshot : matching?.data else { return nil }
+        return TrailNoteLookup(filtering.term, in: data, active: hub.active)
     }
     private var noteMatches: TrailNoteLookup.Result? {
         noteResult?.request == noteRequest ? noteResult : nil
     }
     private var visible: [SpotSummary] {
-        filtering.apply(hub.snapshot.spots, fix: hub.fix, now: now, notes: noteMatches?.spots ?? [])
+        filtering.apply(display.spots, fix: hub.fix, now: now, notes: noteMatches?.spots ?? [])
     }
     private var marks: [CityStamp] {
         guard filtering.kind == nil && filtering.status == .all && filtering.term.isEmpty && !filtering.nearby else { return [] }
-        return hub.snapshot.cities.filter { filtering.includes($0.city) }
+        return display.cities.filter { filtering.includes($0.city) }
     }
     private var center: GeoPoint? { region.map { GeoPoint($0.center) } ?? hub.fix?.point }
     private var nearbyValid: Bool { hub.fix?.usable(at: now) == true }
@@ -90,6 +113,11 @@ struct FootprintMap: View {
     var body: some View {
         let results = visible
         VStack(spacing: 0) {
+            if let window {
+                VisitWindowBar(window: window, response: matching, choose: selectPeriod) {
+                    Task { await hub.reload() }
+                }
+            }
             if !inList || !cities { filters }
             if inList { inventory(results) } else { map(results) }
         }
@@ -123,6 +151,7 @@ struct FootprintMap: View {
             if !began { began = true; await prepare() }
         }
         .task(id: noteRequest) { await findNotes(noteRequest) }
+        .task(id: reportRequest) { await loadReport(reportRequest) }
         .onChange(of: hub.response?.id) { _, _ in handleLocation() }
         .onReceive(Timer.publish(every: 30, on: .main, in: .common).autoconnect()) { date in
             if filtering.nearby || hub.fix != nil { now = date }
@@ -131,6 +160,24 @@ struct FootprintMap: View {
             hub.response = nil
             if hub.locating { hub.cancelFix() }
         }
+    }
+
+    private func selectPeriod(_ value: VisitWindow?) {
+        guard window != value else { return }
+        choosing = false
+        if filtering.status != .all { filtering.status = .all }
+        window = value
+        if value == nil && !inList { overview() }
+    }
+
+    private func loadReport(_ request: VisitWindowRequest?) async {
+        guard !Task.isCancelled else { return }
+        report = nil
+        guard let request else { return }
+        let data = try? await hub.store.visits(during: request.window)
+        guard !Task.isCancelled, request == reportRequest else { return }
+        report = .init(request: request, data: data)
+        if !inList { overview() }
     }
 
     private func findNotes(_ request: TrailNoteLookup?) async {
@@ -190,7 +237,7 @@ struct FootprintMap: View {
     // At the same coordinates further zoom cannot separate multiple shops.
     // Resolve the original IDs again so deletions do not leave stale rows.
     private func markerList(_ markers: [FootprintMarker]) -> some View {
-        let byID = Dictionary(uniqueKeysWithValues: hub.snapshot.spots.map { ($0.id, $0) })
+        let byID = Dictionary(uniqueKeysWithValues: display.spots.map { ($0.id, $0) })
         return List(markers) { pin in
             switch pin.target {
             case .place(let id):
@@ -223,11 +270,14 @@ struct FootprintMap: View {
                     chip(filtering.city, icon: "xmark", on: true) { filtering.city = ""; filtering.cityID = nil }
                 }
                 chip("全部", on: !filtering.narrowed) { filtering = TrailFilter() }
-                chip("想去", icon: "bookmark", on: filtering.status == .wish) {
-                    filtering.status = filtering.status == .wish ? .all : .wish
-                }
-                chip("去过", icon: "checkmark.circle", on: filtering.status == .visited) {
-                    filtering.status = filtering.status == .visited ? .all : .visited
+                if window == nil {
+                    VisitWindowMenu(selection: nil) { selectPeriod($0) }
+                    chip("想去", icon: "bookmark", on: filtering.status == .wish) {
+                        filtering.status = filtering.status == .wish ? .all : .wish
+                    }
+                    chip("去过", icon: "checkmark.circle", on: filtering.status == .visited) {
+                        filtering.status = filtering.status == .visited ? .all : .visited
+                    }
                 }
                 chip("附近", icon: "location", on: filtering.nearby) {
                     filtering.nearby.toggle()
@@ -302,7 +352,7 @@ struct FootprintMap: View {
         } else if filtering.nearby && !nearbyValid && !hub.locating {
             Button("最近的定位不可用，重新定位") { hub.locate(.nearby) }
                 .buttonStyle(.borderedProminent).tint(.teal)
-        } else if let pending = hub.snapshot.pending.first, let city = pending.city, !choosing {
+        } else if let pending = display.pending.first, let city = pending.city, !choosing {
             HStack {
                 Button {
                     panel = .stamp(pending.point, pending)
@@ -364,7 +414,7 @@ struct FootprintMap: View {
             } else {
                 HStack {
                     Button { cities = true; inList = true } label: {
-                        Label("\(hub.snapshot.cities.count) 座城市", systemImage: "flag.fill")
+                        Label("\(display.cities.count) 座城市", systemImage: "flag.fill")
                     }.accessibilityIdentifier("cityCount")
                     Spacer()
                     Button { cities = false; inList = true } label: {
@@ -394,7 +444,9 @@ struct FootprintMap: View {
                 }.font(.subheadline.weight(.semibold)).tint(.trailAction)
             }
             if filtering.nearby { Text("只显示最近定位周围直线 2 公里内的收藏").font(.caption).foregroundStyle(.secondary) }
-            else if hub.snapshot.spots.isEmpty && !choosing {
+            else if window != nil && !choosing {
+                Text("仅显示期间到访。打开详情可查看全部记录。").font(.caption).foregroundStyle(.secondary)
+            } else if hub.snapshot.spots.isEmpty && !choosing {
                 Text("长按地图选点，也可搜索店名。空心为想去，实心为去过。").font(.caption).foregroundStyle(.secondary)
             } else if filtering.narrowed && visible.isEmpty && !choosing {
                 Text("没有匹配的收藏，试试重置筛选。").font(.caption).foregroundStyle(.secondary)
@@ -425,9 +477,9 @@ struct FootprintMap: View {
                 }
             }
             if cities {
-                if !hub.snapshot.pending.isEmpty {
+                if !display.pending.isEmpty {
                     Section("待核对") {
-                        ForEach(hub.snapshot.pending) { arrival in
+                        ForEach(display.pending) { arrival in
                             Button {
                                 panel = .stamp(arrival.point, arrival)
                             } label: { Label(arrival.city?.title ?? "手动填写城市", systemImage: "questionmark.circle") }
@@ -435,14 +487,14 @@ struct FootprintMap: View {
                         }
                     }
                 }
-                Section("已点亮 · \(hub.snapshot.cities.count)") {
-                    ForEach(hub.snapshot.cities) { stamp in
+                Section((window == nil ? "已点亮" : "期间到访") + " · \(display.cities.count)") {
+                    ForEach(display.cities) { stamp in
                         Button { panel = .city(stamp.city) } label: {
                             HStack {
                                 Label(stamp.city.title, systemImage: "flag.fill").font(.headline).foregroundStyle(.teal)
                                 Spacer()
                                 VStack(alignment: .trailing) {
-                                    Text("首次 " + stamp.first.travelDate())
+                                    Text((window == nil ? "首次 " : "期间最早 ") + stamp.first.travelDate())
                                     Text("\(stamp.count) 条到访记录")
                                 }.font(.caption).foregroundStyle(.secondary)
                             }.padding(.vertical, 6).contentShape(Rectangle())
@@ -456,7 +508,8 @@ struct FootprintMap: View {
                 }
                 Section("收藏 · \(visible.count)") {
                     if visible.isEmpty && (noteRequest == nil || noteMatches != nil) {
-                        ContentUnavailableView(filtering.narrowed ? "没有匹配的地点" : "还没有收藏", systemImage: "bookmark")
+                        ContentUnavailableView(filtering.narrowed ? "没有匹配的地点" :
+                            window == nil ? "还没有收藏" : "这段时间没有去过的收藏地点", systemImage: "bookmark")
                         if filtering.narrowed { Button("重置筛选") { filtering = TrailFilter() } }
                     }
                     ForEach(visible) { row in
@@ -479,6 +532,10 @@ struct FootprintMap: View {
         await hub.reload()
         guard !Task.isCancelled else { return }
         switch initial {
+        case .review:
+            // The initial period was installed before the first render.
+            // Opening a historical report never requests a fresh location.
+            break
         case .map(let filter):
             filtering = filter
             if !filter.term.isEmpty { inList = true }
@@ -536,6 +593,7 @@ struct FootprintMap: View {
         panel = nil
         inList = false
         choosing = false
+        window = nil
         filtering = TrailFilter()
         focus(point)
     }

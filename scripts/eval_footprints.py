@@ -9,7 +9,7 @@ from statistics import mean
 
 PERF = {
     "SQLite": "重新读取数据库", "warm": "复用快照", "filter": "按城市和到访状态筛选",
-    "search": "搜索地点", "markers": "生成地图标记", "notes": "搜索笔记",
+    "search": "搜索地点", "markers": "生成地图标记", "notes": "搜索笔记", "month": "按月汇总到访",
     "stage+preview": "视频准备与预览", "files+SQL": "文件和数据库提交",
 }
 STEPS = (
@@ -17,6 +17,7 @@ STEPS = (
     "opt-in reached matching bookmark and no repeat on relaunch",
     "revisit suppressed and next city held for review",
     "history lookup and city detail after location denial",
+    "calendar summary opened exact period, excluded wishes, stepped back and restored all",
     "note-only phrase reached stored place without location or account",
     "retained note after location denial, manual pin and cancellation",
 )
@@ -114,7 +115,7 @@ def summarize(native, journey, extended=None):
         data["extended"] = profile(extended, False)
         require(data["extended"]["iterations"] == 80, "Expected an extended 80-open run")
     data["under_100_ms"] = all(first["times_ms"][k]["p95"] < 100
-                               for k in ("SQLite", "warm", "filter", "search", "markers", "notes"))
+                               for k in ("SQLite", "warm", "filter", "search", "markers", "notes", "month"))
     return data
 
 
@@ -125,8 +126,8 @@ def report(data):
              f"两组 XCTest 分别通过 {first['suites'][0]} 和 {first['suites'][1]} 项。"
              f"建议评分器拦住了 {first['invalid_controls']} 个错误样例，接受了 {first['valid_controls']} 个正确样例。",
              "", "已检查杭州、宁波两个模拟地点、到访去重、收藏提醒、图文视频、撤回权限、"
-             "查到访、按笔记找店以及取消时保留备注。", "",
-             f"1,000 个地点、3,000 条记录。首次读取 {first['cold_ms']:.3f} 毫秒。六项本机查询与标记计算"
+             "查到访、按月回顾和切换年份、按笔记找店以及取消时保留备注。", "",
+             f"1,000 个地点、3,000 条记录。首次读取 {first['cold_ms']:.3f} 毫秒。七项本机查询与标记计算"
              f"{result} P95 小于 100 毫秒的目标。", "",
              "| 项目 | 次数 | P50 毫秒 | P95 毫秒 | 最大毫秒 |", "|---|---:|---:|---:|---:|"]
     for key, label in PERF.items():

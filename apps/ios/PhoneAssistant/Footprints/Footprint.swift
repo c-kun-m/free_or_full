@@ -169,6 +169,7 @@ struct TrailSnapshot: Sendable {
     var spots = [SpotSummary]()
     var cities = [CityStamp]()
     var pending = [ArrivalEvidence]()
+    var window: VisitWindow?
     var visited: Int { spots.lazy.filter(\.visited).count }
     var mediaCount: Int { spots.reduce(0) { $0 + $1.mediaCount } }
     func exactCity(_ id: String) -> CityStamp? { cities.first { $0.id == id } }

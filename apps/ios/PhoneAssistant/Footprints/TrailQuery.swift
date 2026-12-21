@@ -55,6 +55,7 @@ enum FootprintRequest: Hashable {
     case map(TrailFilter = TrailFilter())
     case newHere(String)
     case checkIn
+    case review(VisitWindow)
     case spot(UUID)
     case city(String)
     case savedCities
@@ -65,6 +66,7 @@ enum FootprintRequest: Hashable {
 enum TrailIntent: Equatable {
     case show(FootprintRequest)
     case history(VisitHistoryQuery)
+    case review(VisitRecapQuery)
     case clarify(String)
 
     static func parse(_ raw: String) -> Self? {
@@ -106,6 +108,10 @@ enum TrailIntent: Equatable {
             (q.contains("收藏") && ["店","地点","吃","玩","咖啡","景点","餐馆","附近","打卡","餐厅","美食","想去","想吃","地图","去过","茶馆","地址","哪里"].contains(where: q.contains))
         let unclear = Self.clarify("这是地点还是生活事项？地点可以说「点亮当前城市」或「收藏当前位置」，记录活动请说「打卡瑜伽」。位置没有外发。")
         if text.utf8.count > 1_024 { return local ? unclear : nil }
+        if let recap = VisitRecapQuery.parse(q) { return .review(recap) }
+        if VisitRecapQuery.needsClarification(q) {
+            return .clarify("可以问「上个月去过哪些城市」或「今年去过哪些店」。按实际到访日期统计，未发送给电脑。")
+        }
         if let history = VisitHistoryQuery.parse(q) { return .history(history) }
         if VisitHistoryQuery.looksLikeHistory(q) {
             return .clarify("请单独问一座城市或一家店，例如「我上次去杭州是哪天」。只查询手机上的到访记录。")
