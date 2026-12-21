@@ -3,6 +3,7 @@ package gateway
 import (
 	"errors"
 	"net/http"
+	"time"
 
 	"phoneassistant/internal/goals"
 	"phoneassistant/internal/harness"
@@ -30,6 +31,11 @@ func (a *API) registerGoals(d *scheduler.Scheduler) {
 	a.route("GET /v2/goals", func(w http.ResponseWriter, r *http.Request, owner string) error {
 		list, err := d.Goals.List(owner)
 		return reply(w, 200, list, goalError(err))
+	})
+	a.route("GET /v2/goals/results", func(w http.ResponseWriter, r *http.Request, owner string) error {
+		items, err := d.Goals.RecentResults(r.Context(), owner, time.Now())
+		w.Header().Set("Cache-Control", "no-store")
+		return reply(w, 200, items, goalError(err))
 	})
 	a.route("GET /v2/goals/{id}", func(w http.ResponseWriter, r *http.Request, owner string) error {
 		g, err := d.Goals.Get(owner, r.PathValue("id"))

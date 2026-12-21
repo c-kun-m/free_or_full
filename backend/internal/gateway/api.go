@@ -63,6 +63,7 @@ func New(ctx context.Context, db *storage.Store, rt *harness.Runtime) (*API, str
 		}
 		info := map[string]any{"configured": true, "framework": "native", "demo": rt.Demo(), "chat_models": rt.ChatModels(), "memory": true, "stop_by_request": true, "expense_sync": true, "device_revoke": true, "device_id": owner}
 		info["stop_signal"] = true
+		info["research_notices"] = a.stopBackground != nil
 		if !rt.Demo() && slices.Contains(rt.ChatModels(), modelid.Flash) {
 			info["recommended_model"] = modelid.Flash
 		}

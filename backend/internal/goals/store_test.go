@@ -13,7 +13,7 @@ import (
 	"phoneassistant/internal/storage"
 )
 
-func goalDB(t *testing.T) (*Store, *budget.Ledger, time.Time) {
+func goalDB(t testing.TB) (*Store, *budget.Ledger, time.Time) {
 	t.Helper()
 	db, err := storage.Open(filepath.Join(t.TempDir(), "goals.sqlite"))
 	if err != nil {

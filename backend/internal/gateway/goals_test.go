@@ -36,3 +36,30 @@ func TestGoalEditsAndDeleteAreIdempotent(t *testing.T) {
 	c.call("GET", path, nil, 404, nil)
 	c.call("POST", "/v2/goals", request, 409, nil)
 }
+
+func TestGoalNoticesArePrivateAndCannotRunTasks(t *testing.T) {
+	c, code, stop := service(t, filepath.Join(t.TempDir(), "notices.sqlite"))
+	defer stop()
+	c.call("GET", "/v2/goals/results", nil, 401, nil)
+	c.pair(code)
+	var info struct {
+		Assistant struct {
+			Notices bool `json:"research_notices"`
+		}
+	}
+	c.call("GET", "/v1/info", nil, 200, &info)
+	if !info.Assistant.Notices {
+		t.Fatal("missing result capability")
+	}
+	var initial, after goals.Goal
+	c.call("POST", "/v2/goals", goals.Input{Request: "preview", Title: "Weather report", Method: goals.Outline}, 200, &initial)
+	var out []goals.ResultNotice
+	c.call("GET", "/v2/goals/results", nil, 200, &out)
+	if out == nil || len(out) != 0 {
+		t.Fatal("empty result must be an empty array")
+	}
+	c.call("GET", "/v2/goals/"+initial.ID, nil, 200, &after)
+	if after.Attempts != 0 || after.Version != initial.Version {
+		t.Fatal("preview started work")
+	}
+}
