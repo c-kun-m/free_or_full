@@ -58,7 +58,8 @@ def verify_city_transition(path, pending):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--compact', action='store_true', help='Test on a new iPhone SE 3.')
-    parser.add_argument('--profile', action='store_true', help='Measure 20 repeated opens of the saved detail.')
+    parser.add_argument('--profile', type=int, choices=(20, 80), nargs='?', const=20,
+                        help='Measure 20 repeated opens of the saved detail, or pass 80 for a longer run.')
     parser.add_argument('--online', action='store_true', help='Also require live Apple Maps city and landmark results.')
     parser.add_argument('--chinese', action='store_true', help='Launch the app with Simplified Chinese preferences.')
     parser.add_argument('--advice', action='store_true', help='Opt into a nearby recommendation and check its destination.')
@@ -97,7 +98,8 @@ def main():
                    '-destination', 'platform=iOS Simulator,id=' + device, '-derivedDataPath', str(temp / 'build'),
                    '-parallel-testing-enabled', 'NO', '-enableCodeCoverage', 'NO',
                    '-only-testing:PhoneAssistantUITests/FootprintFlowUITests', 'CODE_SIGNING_ALLOWED=NO']
-            flags = [key for key, enabled in [('TRIP_PROFILE', args.profile), ('TRIP_ONLINE', args.online),
+            flags = [key for key, enabled in [('TRIP_PROFILE', args.profile), ('TRIP_EXTENDED_PROFILE', args.profile == 80),
+                                              ('TRIP_ONLINE', args.online),
                                               ('TRIP_CHINESE', args.chinese), ('TRIP_ADVICE', args.advice),
                                               ('TRIP_JOURNEY', args.journey)] if enabled]
             if flags:

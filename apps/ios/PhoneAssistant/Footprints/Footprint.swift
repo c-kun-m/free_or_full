@@ -21,9 +21,10 @@ struct GeoPoint: Codable, Hashable, Sendable {
 
 extension String {
     var trailTrimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
+    private static let trailLocale = Locale(identifier: "zh_CN")
     var trailSearchKey: String {
-        folding(options: [.diacriticInsensitive, .widthInsensitive, .caseInsensitive], locale: Locale(identifier: "zh_CN"))
-            .split(whereSeparator: \.isWhitespace).joined()
+        folding(options: [.diacriticInsensitive, .widthInsensitive, .caseInsensitive], locale: Self.trailLocale)
+            .components(separatedBy: .whitespacesAndNewlines).joined()
     }
     func legalTrailText(_ limit: Int, required: Bool = false) -> Bool {
         !contains("\0") && unicodeScalars.count <= limit && (!required || !trailTrimmed.isEmpty)
@@ -164,6 +165,7 @@ struct CityStamp: Identifiable, Equatable, Sendable {
 }
 
 struct TrailSnapshot: Sendable {
+    let id = UUID()
     var spots = [SpotSummary]()
     var cities = [CityStamp]()
     var pending = [ArrivalEvidence]()

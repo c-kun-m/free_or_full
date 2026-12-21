@@ -147,7 +147,11 @@ final class FootprintFlowUITests: XCTestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 8))
         #if TRIP_PROFILE
         let options = XCTMeasureOptions()
+        #if TRIP_EXTENDED_PROFILE
+        options.iterationCount = 80
+        #else
         options.iterationCount = 20
+        #endif
         measure(metrics: [XCTClockMetric(), XCTMemoryMetric(application: app)], options: options) {
             row.tap()
             XCTAssertTrue(self.app.buttons["savedPhoto"].waitForExistence(timeout: 6))
@@ -324,6 +328,26 @@ final class FootprintRevocationUITests: XCTestCase {
         XCTAssertTrue(app.buttons["cityBookmarks"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.navigationBars["杭州"].waitForExistence(timeout: 6))
         print("TRIP_UI history lookup and city detail after location denial")
+        // The phrase appears in the note only. The user never sends it to
+        // a paired service, grants location again or contacts map search.
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(input.waitForExistence(timeout: 10))
+        enter("在收藏里搜窗边", in: input)
+        app.buttons["sendMessage"].tap()
+        let row = app.buttons.matching(identifier: "savedPlace")
+            .matching(NSPredicate(format: "label CONTAINS '湖边咖啡馆' AND label CONTAINS '笔记匹配'")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        XCTAssertEqual(app.textFields["filterSavedSpots"].firstMatch.value as? String, "窗边")
+        let matched = XCTAttachment(screenshot: app.screenshot())
+        matched.name = "Local bookmark note search"
+        matched.lifetime = .keepAlways
+        add(matched)
+        row.tap()
+        let full = app.staticTexts["savedNoteText"]
+        XCTAssertTrue(full.waitForExistence(timeout: 8))
+        XCTAssertEqual(full.label, "下次坐窗边")
+        print("TRIP_UI note-only phrase reached stored place without location or account")
         // A typed or dictated note must survive denied location access and
         // a switch to manual pin selection, without writing another place.
         app.terminate()

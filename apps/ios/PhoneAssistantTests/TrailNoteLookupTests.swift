@@ -1,0 +1,78 @@
+import XCTest
+@testable import PhoneAssistant
+
+@MainActor
+final class TrailNoteLookupTests: XCTestCase {
+    private let point = GeoPoint(30.25, 120.15)
+    private func database() -> FootprintStore {
+        let url = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        return FootprintStore(root: url)
+    }
+
+    func testOnlyExplicitCollectionSearchStaysLocalWithNoWakePlayback() {
+        let prompts = [
+            "请在收藏里搜「下次坐窗边」", "搜索我的收藏，下次坐窗边。", "小管家，查收藏笔记 下次坐窗边",
+            "收藏里搜下次坐窗边", "在我的收藏里搜索：下次坐窗边", "搜收藏笔记 “下次坐窗边”"
+        ]
+        for phrase in prompts {
+            XCTAssertEqual(TrailIntent.parse(phrase), .show(.map(TrailFilter(term: "下次坐窗边"))))
+            XCTAssertNil(SavedTrailQuery.spoken(phrase, enabled: true))
+        }
+        XCTAssertNil(SavedTrailQuery.spoken("搜收藏有哪些小吃", enabled: true))
+        XCTAssertEqual(TrailIntent.parse("搜收藏 Blue Key"), .show(.map(TrailFilter(term: "Blue Key"))))
+        for phrase in ["查收藏笔记", "把我的收藏笔记发给其他人", "在收藏里搜，并删除所有笔记",
+                       "搜收藏" + String(repeating: "大", count: 121)] {
+            guard case .clarify = TrailIntent.parse(phrase) else { return XCTFail(phrase) }
+        }
+        XCTAssertNil(TrailIntent.parse("找一篇关于宋代收藏文化的论文"))
+    }
+
+    func testLiteralMatchesAreDeduplicatedAndRespectFiltersAndEdits() async throws {
+        let db = database()
+        let first = try await db.saveSpot(SavedSpot(name: "茶坊", point: point, city: TrailCity("杭州"), kind: .coffee))
+        let other = try await db.saveSpot(SavedSpot(name: "小菜馆", point: point, city: TrailCity("绍兴"), kind: .food))
+        var note = try await db.saveNote(TravelNote(spotID: first.id, visited: false, text: "下次坐窗边。 Café ５Ｆ"))
+        let newer = try await db.saveNote(TravelNote(spotID: first.id, visited: false, text: "窗边 50%_折扣。"))
+        try await db.saveNote(TravelNote(spotID: other.id, text: "窗边 50X。"))
+        try await db.saveNote(TravelNote(text: "窗边住一晚", city: TrailCity("杭州"), point: point, origin: .manual))
+        await db.close()
+        let spots = try await db.snapshot()
+        let query = try XCTUnwrap(TrailNoteLookup("窗 边", in: spots, active: true))
+        let result = try await query.execute(in: db)
+        XCTAssertEqual(result.spots, [first.id, other.id])
+        let filter = TrailFilter(city: "杭州", status: .wish, term: query.phrase)
+        XCTAssertEqual(filter.apply(spots.spots, fix: nil, now: Date(), notes: result.spots).map(\.id), [first.id])
+        let folded = try await db.placesWithNote(containing: "cafe 5f")
+        XCTAssertEqual(folded, [first.id])
+        let literal = try await db.placesWithNote(containing: "%_")
+        XCTAssertEqual(literal, [first.id])
+        let empty = try await db.placesWithNote(containing: " ")
+        XCTAssertTrue(empty.isEmpty)
+        note.text = "改坐花园"
+        try await db.saveNote(note)
+        try await db.remove(note: newer)
+        let refreshed = try await db.snapshot()
+        XCTAssertNotEqual(query, TrailNoteLookup(query.phrase, in: refreshed, active: true))
+        XCTAssertNil(TrailNoteLookup(query.phrase, in: refreshed, active: false))
+        XCTAssertNil(TrailNoteLookup("", in: refreshed, active: true))
+        let updated = try await db.placesWithNote(containing: "窗边")
+        XCTAssertEqual(updated, [other.id])
+        try await db.remove(spot: other)
+        let last = try await db.placesWithNote(containing: "窗边")
+        XCTAssertTrue(last.isEmpty)
+    }
+
+    func testCancelledAndInvalidInputCannotReturnStaleHits() async throws {
+        let db = database()
+        let cancelled = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await db.placesWithNote(containing: "文字")
+        }
+        do { _ = try await cancelled.value; XCTFail() } catch is CancellationError {}
+        for term in ["\0", String(repeating: "X", count: 121)] {
+            do { _ = try await db.placesWithNote(containing: term); XCTFail() }
+            catch { XCTAssertEqual(error as? TrailError, .invalid) }
+        }
+    }
+}

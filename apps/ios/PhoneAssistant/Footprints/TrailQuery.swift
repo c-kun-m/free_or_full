@@ -18,7 +18,7 @@ struct TrailFilter: Equatable, Hashable {
         return city.isEmpty || candidate.matches(city)
     }
 
-    func apply(_ rows: [SpotSummary], fix: LocationSample?, now: Date) -> [SpotSummary] {
+    func apply(_ rows: [SpotSummary], fix: LocationSample?, now: Date, notes: Set<UUID> = []) -> [SpotSummary] {
         guard narrowed else { return rows }
         if nearby && fix?.usable(at: now) != true { return [] }
         let needle = term.trailSearchKey
@@ -31,7 +31,7 @@ struct TrailFilter: Equatable, Hashable {
                 if cities[name] == nil { cities[name] = includes(name) }
                 if cities[name] != true { return false }
             }
-            return needle.isEmpty || row.searchKey.contains(needle)
+            return needle.isEmpty || row.searchKey.contains(needle) || notes.contains(row.id)
         }
         guard nearby, let here = fix?.point.location else { return chosen }
         var measured: [(meters: Double, row: SpotSummary)] = chosen.compactMap {
@@ -80,6 +80,18 @@ enum TrailIntent: Equatable {
         }
         let q = text.trailSearchKey
         guard !q.isEmpty else { return nil }
+        let localSearch = ["在我的收藏里搜索", "在我的收藏里搜", "在收藏里搜索", "在收藏里搜", "收藏里搜索",
+                           "收藏里搜", "搜一下我的收藏", "搜索我的收藏", "查收藏笔记", "搜收藏笔记", "搜收藏"]
+        let hints = CharacterSet(charactersIn: "「」“”\"『』").union(punctuation)
+        if let prefix = localSearch.first(where: text.hasPrefix) {
+            let term = String(text.dropFirst(prefix.count)).trimmingCharacters(in: hints)
+            guard term.legalTrailText(120, required: true), !["转发", "联网", "发给", "清空", "删除", "上传", "分享"].contains(where: term.contains)
+            else { return .clarify("可以说「在收藏里搜窗边」。只在本机查店名、地址、标签和笔记。") }
+            return .show(.map(TrailFilter(term: term)))
+        }
+        if localSearch.contains(where: q.contains) || q.contains("收藏笔记") || q.contains("足迹笔记") {
+            return .clarify("可以说「在收藏里搜窗边」，也可以在足迹清单搜索。没有把内容发给电脑。")
+        }
         let mapSignals = ["足迹地图","我的足迹","附近的收藏","收藏的店","收藏过的店","城市打卡","收藏当前","收藏这里",
                           "收藏一下这里","收藏这个位置","收藏我现在","打卡当前","打卡这座","点亮城市","去过的城市",
                           "打卡城市","收藏地点","店铺收藏","收藏夹里的","当前坐标","我的位置","当前位置","现在的位置",

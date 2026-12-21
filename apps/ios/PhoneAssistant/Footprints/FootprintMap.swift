@@ -61,7 +61,16 @@ struct FootprintMap: View {
     @State private var discardPending = false
     @State private var now = Date()
 
-    private var visible: [SpotSummary] { filtering.apply(hub.snapshot.spots, fix: hub.fix, now: now) }
+    @State private var noteResult: TrailNoteLookup.Result?
+    private var noteRequest: TrailNoteLookup? {
+        TrailNoteLookup(filtering.term, in: hub.snapshot, active: hub.active)
+    }
+    private var noteMatches: TrailNoteLookup.Result? {
+        noteResult?.request == noteRequest ? noteResult : nil
+    }
+    private var visible: [SpotSummary] {
+        filtering.apply(hub.snapshot.spots, fix: hub.fix, now: now, notes: noteMatches?.spots ?? [])
+    }
     private var marks: [CityStamp] {
         guard filtering.kind == nil && filtering.status == .all && filtering.term.isEmpty && !filtering.nearby else { return [] }
         return hub.snapshot.cities.filter { filtering.includes($0.city) }
@@ -113,6 +122,7 @@ struct FootprintMap: View {
         .task {
             if !began { began = true; await prepare() }
         }
+        .task(id: noteRequest) { await findNotes(noteRequest) }
         .onChange(of: hub.response?.id) { _, _ in handleLocation() }
         .onReceive(Timer.publish(every: 30, on: .main, in: .common).autoconnect()) { date in
             if filtering.nearby || hub.fix != nil { now = date }
@@ -120,6 +130,23 @@ struct FootprintMap: View {
         .onDisappear {
             hub.response = nil
             if hub.locating { hub.cancelFix() }
+        }
+    }
+
+    private func findNotes(_ request: TrailNoteLookup?) async {
+        noteResult = nil
+        guard let request else { return }
+        do {
+            try await Task.sleep(for: .milliseconds(160))
+            let matches = try await request.execute(in: hub.store)
+            guard !Task.isCancelled, request == noteRequest else { return }
+            noteResult = matches
+            if !inList { overview() }
+        } catch is CancellationError {
+            return
+        } catch {
+            guard !Task.isCancelled, request == noteRequest else { return }
+            noteResult = .init(request: request, spots: [], failed: true)
         }
     }
 
@@ -189,6 +216,9 @@ struct FootprintMap: View {
     private var filters: some View {
         ScrollView(.horizontal) {
             HStack(spacing: 7) {
+                if !inList, !filtering.term.trailTrimmed.isEmpty {
+                    chip(String(filtering.term.prefix(16)), icon: "xmark", on: true) { filtering.term = "" }
+                }
                 if !filtering.city.isEmpty {
                     chip(filtering.city, icon: "xmark", on: true) { filtering.city = ""; filtering.cityID = nil }
                 }
@@ -380,8 +410,18 @@ struct FootprintMap: View {
                     Text("去过的城市").tag(true)
                 }.pickerStyle(.segmented)
                 if !cities {
-                    TextField("在收藏里搜索店名、地址或标签", text: $filtering.term).autocorrectionDisabled()
+                    TextField("搜店名、地址、标签或笔记", text: $filtering.term).autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .onChange(of: filtering.term) { _, term in
+                            if term.unicodeScalars.count > 120 { filtering.term = String(term.unicodeScalars.prefix(120)) }
+                        }
                         .accessibilityIdentifier("filterSavedSpots")
+                    if noteRequest != nil && noteMatches == nil {
+                        ProgressView("正在查找本机笔记").font(.caption)
+                    } else if noteMatches?.failed == true {
+                        Text("暂时无法搜索笔记。下方只显示地点、地址和标签的匹配结果。")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 }
             }
             if cities {
@@ -415,13 +455,19 @@ struct FootprintMap: View {
                     Button("重新定位查看附近的收藏") { hub.locate(.nearby) }
                 }
                 Section("收藏 · \(visible.count)") {
-                    if visible.isEmpty {
+                    if visible.isEmpty && (noteRequest == nil || noteMatches != nil) {
                         ContentUnavailableView(filtering.narrowed ? "没有匹配的地点" : "还没有收藏", systemImage: "bookmark")
                         if filtering.narrowed { Button("重置筛选") { filtering = TrailFilter() } }
                     }
                     ForEach(visible) { row in
                         Button { panel = .spot(row.id) } label: {
-                            SpotLine(summary: row, distance: nearbyValid ? hub.fix?.point.meters(to: row.spot.point) : nil)
+                            VStack(alignment: .leading, spacing: 4) {
+                                SpotLine(summary: row, distance: nearbyValid ? hub.fix?.point.meters(to: row.spot.point) : nil)
+                                if noteMatches?.spots.contains(row.id) == true {
+                                    Label("笔记匹配", systemImage: "text.magnifyingglass")
+                                        .font(.caption).foregroundStyle(Color.trailAction)
+                                }
+                            }
                         }.buttonStyle(.plain).accessibilityIdentifier("savedPlace")
                     }
                 }
@@ -435,6 +481,7 @@ struct FootprintMap: View {
         switch initial {
         case .map(let filter):
             filtering = filter
+            if !filter.term.isEmpty { inList = true }
             overview()
             if filter.nearby { hub.locate(.nearby) }
             else if hub.authorized && hub.prefs.mode != .manual && !filter.narrowed && !hub.locating {
