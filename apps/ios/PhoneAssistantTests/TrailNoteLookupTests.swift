@@ -10,6 +10,34 @@ final class TrailNoteLookupTests: XCTestCase {
         return FootprintStore(root: url)
     }
 
+    func testPrefilterAgreesWithFullLiteralSearch() throws {
+        func original(_ s: String) -> String {
+            s.folding(options: [.diacriticInsensitive, .widthInsensitive, .caseInsensitive],
+                      locale: Locale(identifier: "zh_CN"))
+                .components(separatedBy: .whitespacesAndNewlines).joined()
+        }
+        let inputs = ["", "下次 坐\t窗边", "Café\n５Ｆ 和 🌇", "A\u{200B}B", "e\u{301}\u{200D}x", "𠀀　A\r\nB",
+                      "9\u{FE0F}\u{20E3}", "３ ４\u{301}５", "窗\u{FE0F}　边", "豈", "①②３", "50%_折扣"]
+        var samples = inputs
+        let atoms = ["窗", "边", "９", "9", "\u{301}", "\u{FE0F}", "\u{200B}", "\u{200D}",
+                     " ", "　", "\t", "\n", "Ｃ", "○", "🍐", "é", "5", "ﬁ", "豈", "豈"]
+        for a in atoms {
+            for b in atoms {
+                samples.append(a + b + " 座" + a)
+                samples.append("A" + a + b + "\n9")
+            }
+        }
+        for phrase in ["窗", "边", "窗边", "Café5", "9", "９", "９９", "折扣", "5", "豈", "豈", "座 9",
+                       "A9", "é", "e", "c", "ﬁ", "%_", "9\u{FE0F}\u{20E3}", "🍐", "𠀀"] {
+            let matcher = try XCTUnwrap(TrailNoteMatcher(phrase))
+            let key = original(phrase)
+            for (i, text) in samples.enumerated() {
+                XCTAssertEqual(matcher.matches(text), original(text).contains(key), "\(phrase) row \(i)")
+            }
+        }
+        XCTAssertNil(TrailNoteMatcher("\t\u{200B}\n"))
+    }
+
     func testOnlyExplicitCollectionSearchStaysLocalWithNoWakePlayback() {
         let prompts = [
             "请在收藏里搜「下次坐窗边」", "搜索我的收藏，下次坐窗边。", "小管家，查收藏笔记 下次坐窗边",

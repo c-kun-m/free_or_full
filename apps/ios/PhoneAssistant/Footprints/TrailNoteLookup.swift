@@ -29,6 +29,40 @@ struct TrailNoteLookup: Equatable, Sendable {
     }
 }
 
+/// Fast rejection only. In plain ASCII, unified Han and these punctuation
+/// marks, folding and removing spaces cannot introduce a new digit or Han
+/// character. Anything else (including full-width digits, combining marks,
+/// emoji or compatibility ideographs) requires the original exact check.
+struct TrailNoteMatcher {
+    private static let complex: CharacterSet = {
+        var ordinary = CharacterSet(charactersIn: "\u{00}"..."\u{7F}")
+        ordinary.insert(charactersIn: "\u{4E00}"..."\u{9FFF}")
+        ordinary.insert(charactersIn: "，。！？、；：（）《》「」　")
+        return ordinary.inverted
+    }()
+    private let key: String
+    private let possible: CharacterSet?
+
+    init?(_ phrase: String) {
+        key = phrase.trailSearchKey
+        guard let last = key.last else { return nil }
+        if let scalar = last.unicodeScalars.first, last.unicodeScalars.count == 1,
+           (48...57).contains(scalar.value) || (0x4e00...0x9fff).contains(scalar.value) {
+            var candidates = Self.complex
+            candidates.insert(scalar)
+            possible = candidates
+        } else {
+            possible = nil
+        }
+    }
+
+    func matches(_ text: String) -> Bool {
+        guard !text.isEmpty else { return false }
+        if let possible, text.rangeOfCharacter(from: possible) == nil { return false }
+        return text.trailSearchKey.contains(key)
+    }
+}
+
 extension FootprintStore {
     /// A local literal contains query. No text index or snippet is kept in
     /// memory after the row has been checked. The map uses only matching IDs.
@@ -37,8 +71,7 @@ extension FootprintStore {
         let term = raw.trailTrimmed
         guard !term.isEmpty else { return [] }
         guard term.legalTrailText(120) else { throw TrailError.invalid }
-        let needle = term.trailSearchKey
-        guard !needle.isEmpty else { return [] }
+        guard let matcher = TrailNoteMatcher(term) else { return [] }
         var result = Set<UUID>()
         let bounds = window.map { [stamp($0.bounds.start), stamp($0.bounds.end)] } ?? []
         let query = "SELECT spot,json_extract(payload,'$.text') FROM notes WHERE spot IS NOT NULL" +
@@ -46,7 +79,7 @@ extension FootprintStore {
         _ = try db().read(query, bounds) { row in
             try Task.checkCancellation()
             let text = try string(row, 1)
-            guard !text.isEmpty, text.trailSearchKey.contains(needle) else { return }
+            guard matcher.matches(text) else { return }
             guard let id = try UUID(uuidString: string(row, 0)) else { throw BookError.corrupt }
             result.insert(id)
         }
