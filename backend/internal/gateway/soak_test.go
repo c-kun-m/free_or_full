@@ -88,6 +88,7 @@ type soakClient struct {
 	stats          soakStats
 	afterImageText func(int)
 	interrupts     bool
+	research       *soakResearch
 	sent           int
 	now            func() float64
 }
@@ -147,7 +148,13 @@ func (c *soakClient) event(ctx context.Context, id string) storage.Event {
 	var first storage.Event
 	for i, socket := range c.sockets {
 		var e storage.Event
-		if err := wsjson.Read(ctx, socket, &e); err != nil {
+		var err error
+		if i == 0 && c.research != nil && c.research.pending {
+			err = c.readDuringCompletion(ctx, &e)
+		} else {
+			err = wsjson.Read(ctx, socket, &e)
+		}
+		if err != nil {
 			c.t.Fatal("event missing", i, err)
 		}
 		if i == 0 {
@@ -253,6 +260,10 @@ func (c *soakClient) cycle(index int, phases map[string]int64) float64 {
 		}
 		if e.Payload.Status == "running" {
 			if (slot == 3 || slot == 7) && version == 2 {
+				if slot == 3 && c.research != nil {
+					c.finishResearch(index)
+					mark("research")
+				}
 				if slot == 7 && c.afterImageText != nil {
 					c.afterImageText(index + 1)
 					mark("faultCheck")
@@ -263,6 +274,10 @@ func (c *soakClient) cycle(index int, phases map[string]int64) float64 {
 			}
 			continue
 		}
+		if slot == 3 && c.research != nil {
+			c.verifyResearch(ctx)
+			mark("research")
+		}
 		if slot == 5 {
 			i := (index / 8) % len(c.sockets)
 			c.connect(ctx, i, before)
@@ -271,6 +286,9 @@ func (c *soakClient) cycle(index int, phases map[string]int64) float64 {
 				c.t.Fatal("replayed event differs", err)
 			}
 			c.stats.Replays++
+			if i == 0 && c.research != nil {
+				c.watchResearch(ctx)
+			}
 			mark("replay")
 		}
 		var final, again storage.Record
@@ -381,6 +399,23 @@ func TestGatewaySoak(t *testing.T) {
 	for i := range c.sockets {
 		c.connect(ctx, i, 0)
 	}
+	if os.Getenv("PA_SOAK_RESEARCH") == "1" {
+		if !c.interrupts {
+			t.Fatal("research requires the authenticated control stream")
+		}
+		var info struct {
+			Assistant struct {
+				ID     string `json:"device_id"`
+				Events bool   `json:"research_events"`
+			}
+		}
+		c.request(ctx, "GET", "/v1/info", nil, 200, &info)
+		if info.Assistant.ID == "" || !info.Assistant.Events {
+			t.Fatal("missing research capability")
+		}
+		c.research = &soakResearch{store: jobs.Goals, owner: info.Assistant.ID}
+		c.watchResearch(ctx)
+	}
 	start := time.Now()
 	window := max(8, (300000/period)/8*8)
 	var samples []float64
@@ -430,6 +465,9 @@ func TestGatewaySoak(t *testing.T) {
 			}
 			if c.interrupts {
 				sample["signals_sent"] = c.sent
+			}
+			if r := c.research; r != nil {
+				sample["research"] = map[string]int{"starts": r.starts, "completions": r.completions, "withdrawals": r.withdrawals}
 			}
 			report, _ := json.Marshal(sample)
 			t.Logf("PA_EVAL %s", report)

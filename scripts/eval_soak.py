@@ -23,7 +23,7 @@ def within_image_rate(cycles, interval):
     return cycles <= 24 or 24 * interval >= 60_000
 
 
-def phase_report(rows, replace_every):
+def phase_report(rows, replace_every, research=False):
     """Validate ordered client-side timings against each independent Go window."""
     by_step = defaultdict(list)
     slow, seen = Counter(), 0
@@ -42,6 +42,8 @@ def phase_report(rows, replace_every):
             expected = {'submit', 'events', 'read', 'retry', 'verify'}
             if slot in (1, 3, 7):
                 expected.add('stop')
+            if slot == 3 and research:
+                expected.add('research')
             if slot == 5:
                 expected.add('replay')
             elif slot == 6:
@@ -75,11 +77,12 @@ def phase_report(rows, replace_every):
     return dict(times_ms=times, largest_step_in_cycles_ge_100_ms=dict(slow))
 
 
-def check(rows, cycles, interval, replace_every=0, signals=False, phases=False):
+def check(rows, cycles, interval, replace_every=0, signals=False, phases=False, research=False):
     if (type(cycles) is not int or type(interval) is not int or not 8 <= cycles <= 36000 or cycles % 8
             or not 1000 <= interval <= 60000 or cycles * interval > 36_000_000 or not isinstance(rows, list)
             or type(replace_every) is not int or not 0<=replace_every<=cycles or replace_every%8
-            or type(signals) is not bool or type(phases) is not bool):
+            or type(signals) is not bool or type(phases) is not bool or type(research) is not bool
+            or research and not signals):
         raise ValueError('invalid workload')
     replacements = []
     seen, previous_events, previous_elapsed = 0, 0, -1
@@ -106,6 +109,14 @@ def check(rows, cycles, interval, replace_every=0, signals=False, phases=False):
                 raise ValueError('invalid stop signal count')
         elif 'signals_sent' in row:
             raise ValueError('unexpected stop signal count')
+        if research:
+            # Socket zero subscribes initially and reconnects in groups 1, 4, 7, ...
+            expected_results = dict(starts=1+(groups+2)//3, completions=groups, withdrawals=groups)
+            observed = row.get('research')
+            if (observed != expected_results or any(type(v) is not int for v in observed.values())):
+                raise ValueError('inconsistent subscriptions, live completions or withdrawals')
+        elif 'research' in row:
+            raise ValueError('unexpected research samples')
         # A 45ms answer may complete before its partial timer on a busy machine.
         if not 16*(steps//8) <= totals['Events']-previous_events <= 21*(steps//8):
             raise ValueError('unexpected event count')
@@ -143,8 +154,10 @@ def check(rows, cycles, interval, replace_every=0, signals=False, phases=False):
                                       maximum_ms=max(replacements))
     if signals:
         result['signals_sent'] = rows[-1]['signals_sent']
+    if research:
+        result['research_counts'] = rows[-1]['research']
     if phases:
-        result['breakdown'] = phase_report(rows, replace_every)
+        result['breakdown'] = phase_report(rows, replace_every, research)
     elif any('phases_us' in r for r in rows):
         raise ValueError('unexpected detailed timings')
     return result
@@ -154,7 +167,7 @@ def replay(folder):
     """Recompute windows and require the completed run's final checks."""
     info = json.loads((folder/'run.json').read_text(encoding='utf8'))
     required = {'schema', 'revision', 'cycles', 'interval_ms', 'platform', 'start_unix', 'upstream', 'sockets'}
-    if (not isinstance(info, dict) or not required <= info.keys() <= required | {'signals', 'replace_every', 'phases'}
+    if (not isinstance(info, dict) or not required <= info.keys() <= required | {'signals', 'replace_every', 'phases', 'research'}
             or type(info['schema']) is not int or info['schema'] != 1 or info['upstream'] != 'controlled'
             or type(info['sockets']) is not int or info['sockets'] != 3
             or type(info['start_unix']) is not int or info['start_unix'] <= 0
@@ -164,7 +177,7 @@ def replay(folder):
         raise ValueError('invalid run description')
     rows = [json.loads(line) for line in (folder/'samples.jsonl').read_text(encoding='utf8').splitlines()]
     result = check(rows, info['cycles'], info['interval_ms'], info.get('replace_every', 0),
-                   info.get('signals', False), info.get('phases', False))
+                   info.get('signals', False), info.get('phases', False), info.get('research', False))
     saved = json.loads((folder/'summary.json').read_text(encoding='utf8'))
     # Compare the JSON representations so booleans cannot stand in for counts.
     combined = dict(**info, **result, passed=True)
@@ -182,6 +195,8 @@ def run(args):
         info.update(replace_every=args.replace_every)
     if args.signals:
         info.update(signals=True)
+    if args.research:
+        info.update(research=True)
     if args.phases:
         info.update(phases=True)
     (folder/'run.json').write_text(json.dumps(info, indent=2), encoding='utf8')
@@ -191,6 +206,8 @@ def run(args):
         env['PA_SOAK_REPLACE_EVERY']=str(args.replace_every)
     if args.signals:
         env['PA_SOAK_SIGNALS']='1'
+    if args.research:
+        env['PA_SOAK_RESEARCH']='1'
     if args.phases:
         env['PA_SOAK_PHASES']='1'
     cmd = ['go', 'test', '-tags', 'evalperf', '-count=1', '-json',
@@ -224,7 +241,7 @@ def run(args):
         finally:
             if proc.poll() is None:
                 proc.terminate()
-    result = check(rows,args.cycles,args.interval_ms,args.replace_every,args.signals,args.phases)
+    result = check(rows,args.cycles,args.interval_ms,args.replace_every,args.signals,args.phases,args.research)
     (folder/'summary.json').write_text(json.dumps(dict(**info,**result, passed=True),indent=2)+'\n',encoding='utf8')
     print('passed',json.dumps(result),flush=True)
 
@@ -239,14 +256,18 @@ def main():
     parser.add_argument('--interval-ms',type=int,help='Interval in milliseconds (default 1000)')
     parser.add_argument('--signals', action='store_true',
                         help='Send an extra interrupt hint on one authenticated socket before each HTTPS stop')
+    parser.add_argument('--research',action='store_true',
+                        help='On the signal socket verify opted-in research updates, cancellation, withdrawal and rejoin')
     parser.add_argument('--replace-every',type=int,
                         help='Discard the test SQLite connection during image generation every N cycles, multiple of 8')
     args=parser.parse_args()
     if args.replay:
-        if args.signals or args.phases or any(v is not None for v in (args.cycles, args.interval_ms, args.replace_every)):
+        if args.signals or args.phases or args.research or any(v is not None for v in (args.cycles, args.interval_ms, args.replace_every)):
             parser.error('Do not supply workload overrides during replay')
         print(json.dumps(replay(args.replay), indent=2))
         return
+    if args.research and not args.signals:
+        parser.error('--research requires --signals')
     if args.cycles is None:
         args.cycles = 16
     if args.interval_ms is None:

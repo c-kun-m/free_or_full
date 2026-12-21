@@ -38,6 +38,28 @@ class SoakReportTests(unittest.TestCase):
         self.assertEqual(report['windows'], 4)
         self.assertEqual(check([sample(8,8)],8,12000)['runtime_s'],84)
 
+    def test_research_reconnects_and_withdrawals_must_match_every_window(self):
+        # These counts come from the initial subscription and the first,
+        # fourth and seventh reconnects of three rotating sockets.
+        rows = self.rows
+        for row, groups, starts in zip(rows, [1, 3, 6, 7], [2, 2, 3, 4]):
+            row['signals_sent'] = groups*4
+            row['research'] = dict(starts=starts, completions=groups, withdrawals=groups)
+        result = check(rows, 56, 12000, signals=True, research=True)
+        self.assertEqual(result['research_counts'], dict(starts=4, completions=7, withdrawals=7))
+        with self.assertRaises(ValueError):
+            check(rows, 56, 12000, signals=True)
+        with self.assertRaises(ValueError):
+            check(rows, 56, 12000, research=True)
+        for field, value in [('starts', 1), ('completions', True), ('withdrawals', 0), ('other', 1)]:
+            bad = json.loads(json.dumps(rows))
+            bad[0]['research'][field] = value
+            with self.assertRaises(ValueError):
+                check(bad, 56, 12000, signals=True, research=True)
+        rows[1].pop('research')
+        with self.assertRaises(ValueError):
+            check(rows, 56, 12000, signals=True, research=True)
+
     def test_detail_conserves_each_window_and_separates_faults(self):
         row = sample(8, 8)
         row.update(replacements_ms=[10], phases_us=[], p95_ms=110, max_ms=110)
@@ -57,6 +79,16 @@ class SoakReportTests(unittest.TestCase):
         self.assertEqual(result['times_ms']['cycle']['maximum'], 110)
         self.assertEqual(result['times_ms']['faultCheck']['n'], 1)
         self.assertEqual(result['largest_step_in_cycles_ge_100_ms'], {'replay': 1})
+        live = json.loads(json.dumps(row))
+        live.update(signals_sent=4, research=dict(starts=2, completions=1, withdrawals=1))
+        with self.assertRaises(ValueError):
+            check([live], 8, 12000, 8, signals=True, phases=True, research=True)
+        live['phases_us'][3][1]['research'] = 2000
+        stats = check([live], 8, 12000, 8, signals=True, phases=True, research=True)
+        self.assertEqual(stats['breakdown']['times_ms']['research']['p95'], 2.0)
+        live['phases_us'][0][1]['research'] = 2000
+        with self.assertRaises(ValueError):
+            check([live], 8, 12000, 8, signals=True, phases=True, research=True)
         with self.assertRaises(ValueError):
             check([row], 8, 12000, 8)
         for change in ('phase', 'time', 'order', 'fault', 'drop', 'type'):
