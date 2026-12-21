@@ -81,6 +81,8 @@ struct MemoryProfileFields: View {
                     profile.tags = value.components(separatedBy: CharacterSet(charactersIn: ",，、\n"))
                         .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
                 }
+            Text("也可以把常用说法写成标签。比如给「累了会喝红茶」加上「解乏」，精简检索时就能用「解乏」找它。")
+                .font(.caption).foregroundStyle(.secondary)
             Toggle("相关度相同时优先使用", isOn: $profile.pinned)
             if !localOnly { Toggle("只给电脑本地模型，不保留离线副本", isOn: $profile.private) }
             Toggle("设置有效期", isOn: Binding(get: { profile.expires_ms > 0 }, set: { on in

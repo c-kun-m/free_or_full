@@ -249,3 +249,48 @@ func TestExplicitTopicAndInvalidMetadataRollBack(t *testing.T) {
 		t.Fatal(hits, e)
 	}
 }
+
+func TestRecallLabelsBoundToOwnerFullBodyAndCurrentEligibility(t *testing.T) {
+	m := memorySpace(t)
+	const text = "早餐选择 Sun Tea。"
+	for i, kind := range []string{"public", "private", "expired", "tentative", "archived"} {
+		p := defaults()
+		p.Tags = []string{kind}
+		switch kind {
+		case "private":
+			p.Private = true
+		case "tentative":
+			p.Certainty = "tentative"
+		case "expired":
+			p.Expires = time.Now().Add(-time.Hour).UnixMilli()
+		}
+		entry := fact(t, m, text, p)
+		if kind == "archived" {
+			if _, err := m.Manage("phone", entry.ID, Manage{Action: "archive", Version: entry.Version}); err != nil {
+				t.Fatal(i, err)
+			}
+		}
+	}
+	assert := func(owner, body string, local bool, want ...string) {
+		t.Helper()
+		got, err := RecallLabels(t.Context(), m.DB, owner, body, local)
+		slices.Sort(got)
+		if err != nil || !slices.Equal(got, want) {
+			t.Fatal(got, err, want)
+		}
+	}
+	assert("phone", text, false, "public")
+	assert("phone", text, true, "private", "public")
+	assert("phone", "早餐选择 Sun", true)
+	assert("phone", "早餐选择 SUN  Tea。", false)
+	assert("other", text, true)
+
+	p := defaults()
+	p.Tags = []string{"旧说法"}
+	conflict := fact(t, m, "我喜欢咖啡。", p)
+	assert("phone", conflict.Text, false, "旧说法")
+	p.Private = true
+	fact(t, m, "我现在不喜欢咖啡", p)
+	assert("phone", conflict.Text, false)
+	assert("phone", conflict.Text, true)
+}

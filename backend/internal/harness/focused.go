@@ -27,6 +27,8 @@ func (rt *Runtime) recallFocused(ctx context.Context, owner, query string, histo
 	}
 	return focusEvidence(query, previous, func(q string) ([]string, error) {
 		return lookup(ctx, rt.db.DB, owner, q)
+	}, func(text string) ([]string, error) {
+		return memory.RecallLabels(ctx, rt.db.DB, owner, text, local)
 	})
 }
 
@@ -72,7 +74,34 @@ func identifierSubject(query string) string {
 	return ""
 }
 
-func focusEvidence(query, previous string, lookup lookupFacts) ([]string, error) {
+// Labels can act as user-supplied synonyms only when the entire label
+// occurs in the question. A shared bigram, filler term, or fragment of
+// an English word would otherwise reveal unrelated evidence.
+func matchesLabel(question, tag string) bool {
+	if utf8.RuneCountInString(tag) < 2 || slices.Contains(uninformative, tag) || len(concepts(tag)) == 0 {
+		return false
+	}
+	text := strings.ToLower(strings.Join(strings.Fields(question), " "))
+	word := func(r rune) bool {
+		return !unicode.Is(unicode.Han, r) && (unicode.IsLetter(r) || unicode.IsDigit(r))
+	}
+	first, _ := utf8.DecodeRuneInString(tag)
+	last, _ := utf8.DecodeLastRuneInString(tag)
+	for {
+		before, after, found := strings.Cut(text, tag)
+		if !found {
+			return false
+		}
+		left, _ := utf8.DecodeLastRuneInString(before)
+		right, _ := utf8.DecodeRuneInString(after)
+		if !(word(first) && word(left)) && !(word(last) && word(right)) {
+			return true
+		}
+		text = after
+	}
+}
+
+func focusEvidence(query, previous string, lookup, labels lookupFacts) ([]string, error) {
 	if utf8.RuneCountInString(query) > 512 || memory.Sensitive(query) {
 		return nil, nil
 	}
@@ -85,6 +114,9 @@ func focusEvidence(query, previous string, lookup lookupFacts) ([]string, error)
 	}
 	subject := identifierSubject(topic)
 	words := concepts(topic + " " + expandQuery(topic, previous))
+	if len(words) == 0 {
+		return nil, nil
+	}
 	bounded := func(key string) ([]string, error) {
 		rows, err := lookup(key)
 		if err != nil {
@@ -98,11 +130,14 @@ func focusEvidence(query, previous string, lookup lookupFacts) ([]string, error)
 			if subject != "" && !supportsIdentifier(subject, row) {
 				continue
 			}
-			if len(words) > 0 && len(matchesIn(row, words)) == 0 &&
-				slices.ContainsFunc(uninformative, func(term string) bool { return strings.Contains(topic, term) && strings.Contains(row, term) }) {
-				// A shared pronoun or question phrase on its own is insufficient.
-				// A tag-only match with no body overlap remains eligible.
-				continue
+			if len(matchesIn(row, words)) == 0 {
+				tags, err := labels(row)
+				if err != nil {
+					return nil, err
+				}
+				if !slices.ContainsFunc(tags, func(tag string) bool { return matchesLabel(key, tag) }) {
+					continue
+				}
 			}
 			if !slices.Contains(out, row) {
 				out = append(out, row)

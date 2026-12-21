@@ -1,6 +1,7 @@
 package memory
 
 import (
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
@@ -225,6 +226,34 @@ const activeClaim = ` m.topic!='' AND EXISTS(
     SELECT 1 FROM memories o WHERE o.owner=m.owner AND o.topic!='' AND o.topic=m.topic AND o.id!=m.id
     AND o.state='confirmed' AND o.archived=0 AND o.tentative=0 AND o.stance!=m.stance
     AND (o.expires=0 OR o.expires>unixepoch('subsec')*1000)) `
+
+// RecallLabels checks only an exact, complete candidate from recall. The
+// explicit signature probe avoids scanning every record in priority order even
+// when the default SQLite statistics favor that sort index. Clipped
+// excerpts do not inherit tags, and private duplicates never lend their tags
+// to public records. Callers must keep this metadata out of model prompts.
+func RecallLabels(ctx context.Context, db *sql.DB, owner, text string, local bool) ([]string, error) {
+	sig := sha256.Sum256([]byte(normalized(text)))
+	rows, err := db.QueryContext(ctx, `SELECT t.tag FROM memories m INDEXED BY memory_signature
+        CROSS JOIN memory_tags t INDEXED BY memory_labels ON t.id=m.id AND t.owner=m.owner
+        WHERE m.owner=?1 AND m.signature=?2 AND `+eligibleSQL+`
+        AND m.body=?4 ORDER BY m.priority DESC,m.updated DESC,m.rowid DESC,t.tag LIMIT 16`,
+		owner, sig[:], local, text)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var tag string
+		if err = rows.Scan(&tag); err != nil {
+			return nil, err
+		}
+		out = append(out, tag)
+	}
+	return out, rows.Err()
+}
+
 const duplicateClaim = ` m.signature IS NOT NULL AND EXISTS(
     SELECT 1 FROM memories o WHERE o.owner=m.owner AND o.signature=m.signature
     AND o.id!=m.id AND o.state='confirmed' AND o.archived=0

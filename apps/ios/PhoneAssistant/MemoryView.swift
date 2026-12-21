@@ -77,7 +77,7 @@ struct ChatContextMenu: View {
             let scope = model.isDemo || destination.hasPrefix("ollama/")
                 ? "本地对话可能包含私密或仅本地记忆。"
                 : "云端对话排除私密和仅本地记忆，按所选模型计费。"
-            let method = chosen.focused ? "电脑用关键词和时间筛选，简短追问可参考上一条提问。不调用额外模型，换个说法可能找不到。" : ""
+            let method = chosen.focused ? "电脑按关键词、标签和时间筛选，简短追问可参考上一条提问。不调用额外模型，换个说法可能找不到。" : ""
             Text("\(method)\(destination) 最多收到 4 条已确认的记忆摘录。\(scope)")
         }
     }

@@ -12,6 +12,10 @@ import (
 	"phoneassistant/internal/storage"
 )
 
+func focusBodyOnly(query, previous string, lookup lookupFacts) ([]string, error) {
+	return focusEvidence(query, previous, lookup, func(string) ([]string, error) { return nil, nil })
+}
+
 // These are separate from the historical M01-M24 retrieval benchmark.
 // Each row fixes the full set of permitted excerpts, including negative controls.
 func TestFocusedIndependentQuestions(t *testing.T) {
@@ -40,7 +44,7 @@ func TestFocusedIndependentQuestions(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			calls := 0
-			got, err := focusEvidence(c.query, "", func(string) ([]string, error) {
+			got, err := focusBodyOnly(c.query, "", func(string) ([]string, error) {
 				calls++
 				return append(slices.Clone(c.drop), c.keep...), nil
 			})
@@ -59,7 +63,7 @@ func TestFocusedIndependentQuestions(t *testing.T) {
 func TestFocusedOnlyOnePreviousUserTurnAndBoundedReads(t *testing.T) {
 	previous := "我准备去修理雨伞。"
 	requests := []string{}
-	snippets, err := focusEvidence("那家铺子叫什么？", previous, func(q string) ([]string, error) {
+	snippets, err := focusBodyOnly("那家铺子叫什么？", previous, func(q string) ([]string, error) {
 		requests = append(requests, q)
 		if q == previous {
 			return []string{"修理雨伞的是银杏手作。"}, nil
@@ -71,12 +75,12 @@ func TestFocusedOnlyOnePreviousUserTurnAndBoundedReads(t *testing.T) {
 	}
 	for _, prior := range []string{strings.Repeat("展览", 200), "密码是 12345678"} {
 		n := 0
-		_, err = focusEvidence("那个展位叫什么", prior, func(q string) ([]string, error) { n++; return nil, nil })
+		_, err = focusBodyOnly("那个展位叫什么", prior, func(q string) ([]string, error) { n++; return nil, nil })
 		if err != nil || n != 1 {
 			t.Fatal("unexpected expansion", n, err)
 		}
 	}
-	_, err = focusEvidence("任意问题", "", func(q string) ([]string, error) { return nil, context.Canceled })
+	_, err = focusBodyOnly("任意问题", "", func(q string) ([]string, error) { return nil, context.Canceled })
 	if !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
@@ -99,7 +103,7 @@ func TestFocusedHardNegatives(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.q, func(t *testing.T) {
-			got, err := focusEvidence(c.q, "", func(string) ([]string, error) { return []string{c.distraction, c.keep}, nil })
+			got, err := focusBodyOnly(c.q, "", func(string) ([]string, error) { return []string{c.distraction, c.keep}, nil })
 			if err != nil || !slices.Equal(got, []string{c.keep}) {
 				t.Errorf("unrelated number or generic match kept: %q", got)
 			}
@@ -217,8 +221,76 @@ func TestFocusedIgnoresAssistantTextAndRejectsOverlongQueries(t *testing.T) {
 		t.Fatal("assistant text expanded the query", got, err)
 	}
 	n := 0
-	_, err = focusEvidence(strings.Repeat("钥匙", 260), "", func(string) ([]string, error) { n++; return nil, nil })
+	_, err = focusBodyOnly(strings.Repeat("钥匙", 260), "", func(string) ([]string, error) { n++; return nil, nil })
 	if n != 0 || err != nil {
 		t.Fatal("oversized input should not search", err)
+	}
+}
+
+func TestFocusedChecksFullUserLabelBeforeUsingTagOnlyMatch(t *testing.T) {
+	for _, c := range []struct {
+		name, tag, query, text string
+		want                   bool
+	}{
+		{"user alias", "解乏", "我平时解乏喝什么", "平时累了沏一杯红茶。", true},
+		{"unrelated partial label", "武林广场", "武林高手是谁", "约在北边十字路口。", false},
+		{"unrelated compound", "白兔队", "白兔怎么养", "儿童组周六排练。", false},
+		{"generic phrase", "我的", "我的呢", "我曾经读过散文。", false},
+		{"no meaningful terms", "什么", "什么？", "许多事情都可以做。", false},
+		{"explicit phrase", "Blue Key", "我的 BLUE key 在哪", "我的储物间钥匙在车上。", true},
+		{"shared word alone", "Blue Key", "Blue keyboard 在哪", "储物间钥匙在车上。", false},
+		{"other date", "晨练", "上周晨练地点", "下周在花园集合。", false},
+		{"code still needs direct evidence", "储物柜", "储物柜编号是多少", "这里的房租每天 90 元。", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			p := &focusSpy{}
+			rt, store := evaluationRuntime(t, p, "deepseek/offline-only")
+			rec, err := store.Save("a", "", memory.Edit{Text: c.text, Profile: &memory.Profile{Kind: "fact", Certainty: "explicit", Tags: []string{c.tag}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := rt.recallFocused(t.Context(), "a", c.query, nil, false)
+			var want []string
+			if c.want {
+				want = []string{c.text}
+			}
+			if err != nil || !slices.Equal(got, want) {
+				t.Errorf("wanted %v, got %v, err %v", want, got, err)
+			}
+			if c.want && err == nil && len(got) == 1 {
+				guard := rt.memoryGuard(t.Context(), "a", c.query, nil, false, "focused", got)
+				if !guard() {
+					t.Fatal("eligible tag rejected")
+				}
+				rec.Profile.Tags = nil
+				if _, err = store.Save("a", rec.ID, memory.Edit{Version: rec.Version, Text: rec.Text, Profile: &rec.Profile}); err != nil {
+					t.Fatal(err)
+				}
+				if guard() {
+					t.Fatal("revoked label authorized dispatch")
+				}
+			}
+		})
+	}
+}
+
+func TestFocusedNeverBorrowsTagsFromPrivateDuplicate(t *testing.T) {
+	rt, store := evaluationRuntime(t, &focusSpy{}, "deepseek/offline-only")
+	const note = "一家人饭后去散步。"
+	for _, p := range []memory.Profile{
+		{Kind: "fact", Certainty: "explicit", Tags: []string{"温馨时光"}},
+		{Kind: "fact", Certainty: "explicit", Tags: []string{"温馨合影"}, Private: true},
+	} {
+		if _, err := store.Save("a", "", memory.Edit{Text: note, Profile: &p}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := rt.recallFocused(t.Context(), "a", "温馨合影", nil, false)
+	if err != nil || len(got) != 0 {
+		t.Fatal("private metadata became a public retrieval key", got, err)
+	}
+	got, err = rt.recallFocused(t.Context(), "a", "温馨合影", nil, true)
+	if err != nil || !slices.Equal(got, []string{note}) {
+		t.Fatal("local positive control", got, err)
 	}
 }

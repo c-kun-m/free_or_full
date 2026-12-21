@@ -112,3 +112,40 @@ func runMemoryBench(b *testing.B, size int, one ...bool) {
 		})
 	}
 }
+
+// Measure the additional authorization probe for tag-only candidates. Body
+// matches skip it. The archive has 10,000 unrelated records for the same owner.
+func BenchmarkRecallLabels(b *testing.B) {
+	store := benchmarkStore(b, 10000, true)
+	p := defaults()
+	p.Tags = []string{"晨起", "绿茶"}
+	const body = "每天起床后泡一杯龙井。"
+	if _, err := store.Save("phone", "", Edit{Text: body, Profile: &p}); err != nil {
+		b.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, word string
+		count      int
+	}{
+		{"Matched", body, 2}, {"Unmatched", "没有这个标签的不同记录。", 0},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			us := make([]float64, 0, b.N)
+			now := benchclock.New()
+			b.ResetTimer()
+			for range b.N {
+				t0 := now()
+				labels, err := RecallLabels(b.Context(), store.DB, "phone", tc.word, false)
+				us = append(us, now()-t0)
+				if err != nil || len(labels) != tc.count {
+					b.Fatal(len(labels), err)
+				}
+			}
+			b.StopTimer()
+			slices.Sort(us)
+			b.ReportMetric(us[(len(us)-1)/2], "p50-us")
+			b.ReportMetric(us[(95*len(us)+99)/100-1], "p95-us")
+		})
+	}
+}
