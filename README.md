@@ -1,10 +1,16 @@
-# 小管家 · Phone Assistant 0.9.0
+# 小管家 · Phone Assistant 0.10.0
+
+**[足迹地图与主动建议](docs/V010_FOOTPRINTS.md)**　[0.10 测试报告](docs/V010_VALIDATION.md)　[离线真机记录表](docs/V010_FIELD_TEST.html)　[十小时开发方案](docs/FOOTPRINTS_AGENT_10H_PLAN.md)
 
 **[启动 DeepSeek 与查看实测结果](docs/V09_DEEPSEEK.md)**　[手机操作手册](docs/V08_HANDOFF.md)　[0.8 功能和性能验收](docs/V08_VALIDATION.md) · [架构与协议](TECHNICAL_ARCHITECTURE.md) · [配置模型与额度](docs/BACKGROUND_BUDGET.md) · [记忆与 Dreaming](docs/MEMORY_DREAMING.md) · [Go 服务和开发接口](docs/HARNESS_VALIDATION.md)
 
 这是一个可独立打开的 SwiftUI 手机 App。账本、事项统计、支付截图识别、行程、闹钟与表情包可以在未配对时使用。电脑上的自研 Go Harness 负责模型对话、长期记忆、定时整理、人格成长和受限的研究目标。聊天和后台分析分别选模型，后台计费、聊天采集、账本同步、联网和只读 Codex 委托均需主动开启。无需 Siri。
 
-**0.9 默认提供 DeepSeek Flash 和 V4 Pro。** Windows 运行 `./scripts/start-deepseek.ps1`，支持已有的 `ds-apikey` 或 `DEEPSEEK_API_KEY`。配对后在聊天页确认「使用 DeepSeek Flash」，在「设置 → 模型与用量」切换到 Pro。前台发送走个人 API 额度。图片上传、记忆重排和付费 Dreaming 分别授权。无需安装 Ollama 或 Qwen。[配置、费用与评测](docs/V09_DEEPSEEK.md)中列出了每个开关的影响。
+**打开「今日 → 足迹地图」。** 搜索、长按落点或按当前位置收藏一家店，保存文字、照片和视频。试试「收藏这里，下次坐窗边」「在收藏里搜窗边」「我上次去杭州是哪天」「上个月去过哪些城市」。地图顶部点「回顾」按日、周、月或年查看到访。查询已保存的足迹无需电脑。联网搜索和城市解析使用 Apple 地图服务。默认先核对新城市，后台到访、自动点亮、附近推荐与研究提醒分别开启。
+
+**在电脑上使用 DeepSeek Flash 和 V4 Pro。** Windows 运行 `./scripts/start-deepseek.ps1`，支持已有的 `ds-apikey` 或 `DEEPSEEK_API_KEY`。配对后在聊天页确认「使用 DeepSeek Flash」，在「设置 → 模型与用量」切换到 Pro。前台发送走个人 API 额度。图片上传、记忆重排和付费 Dreaming 分别授权。无需安装 Ollama 或 Qwen。[配置、费用与评测](docs/V09_DEEPSEEK.md)中列出了每个开关的影响。
+
+**想减少发给模型的记忆内容时**，在聊天输入框的消息菜单选择「本次精简检索记忆（实验）」。电脑使用本机索引筛选已确认的证据，只授权这一条消息。该选择默认关闭，筛选本身不调用生成或向量模型。另测的 99 道有证据问题里，精简检索找到 52 道，普通检索找到 60 道。担心漏查时建议保留普通检索，详见[对照测试](docs/V010_VALIDATION.md)。
 
 **在本机按渠道查账。** 输入「记账，用微信支付午饭 25 元，微信 地铁 3 元」，核对保存，再问「今天微信花了多少钱」。空账本开始会显示 2 笔共 28 元。可展开简报核对同周期线索，或进入「今日」按渠道和分类看明细。旧记录保留未标注状态。支付渠道随本机加密备份保存，电脑同步协议保持不变。
 
@@ -230,4 +236,4 @@ docs/                   实施记录与限制
 
 ## 后续验证
 
-使用单独的测试账号和明确的试用预算，在已签名的测试设备上核对语音回声、电话中断、锁屏提醒和真实服务商的用量回执。当前版本没有真机、Apple Watch 或真实账号的验收结论。
+使用单独的测试账号和明确的试用预算，在已签名的测试设备上核对语音回声、电话中断、锁屏提醒和真实服务商的用量回执。0.10 的早期开发包已在 iPhone 上安装启动。包含足迹地图和主动建议的构建 11 完成模拟器验证，还没有在真机、Apple Watch 或实际模型账号上验收。可用[离线记录表](docs/V010_FIELD_TEST.html)保存每项实测结果。
