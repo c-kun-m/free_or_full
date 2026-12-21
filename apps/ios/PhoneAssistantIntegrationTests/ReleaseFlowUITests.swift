@@ -121,14 +121,23 @@ final class ReleaseFlowUITests: XCTestCase {
             return
         }
         func submit(_ message: String) {
-            let input = app.textFields["messageInput"]
+            let input = app.descendants(matching: .any)["messageInput"].firstMatch
+            let send = app.buttons["sendMessage"].firstMatch
             XCTAssertTrue(input.waitForExistence(timeout: 8))
-            XCTAssertTrue(input.isHittable)
-            input.tap()
-            if !app.keyboards.firstMatch.waitForExistence(timeout: 2) { input.tap() }
-            input.typeText(message)
-            XCTAssertEqual(input.value as? String, message)
-            app.buttons["sendMessage"].tap()
+            XCTAssertTrue(input.isEnabled && input.isHittable)
+            XCTAssertTrue(send.waitForExistence(timeout: 8))
+            XCTAssertFalse(send.isEnabled, "Unexpected restored draft")
+            // Relaunch can delay the first keyboard transition. Use the same
+            // verified per-key entry as the consent tests. Never clear existing
+            // text, retry a submission or accept a different echoed prompt.
+            enter(message, in: input)
+            let enabled = NSPredicate(format: "enabled == true")
+            XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: enabled, evaluatedWith: send)], timeout: 8),
+                           .completed)
+            guard input.value as? String == message else {
+                return XCTFail("Synthetic input changed before submission")
+            }
+            send.tap()
         }
         let context = app.buttons["chatContext"]
         XCTAssertTrue(context.waitForExistence(timeout: 6))

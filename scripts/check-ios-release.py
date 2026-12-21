@@ -35,7 +35,9 @@ def check_run(output, exit_code, features=False):
         progress = [s for s in stages if s in required]
         lines = re.findall(r'(ReleaseFlowUITests|LocalFlowUITests|VerifiedInput)\.swift:(\d+):', output)
         categories = [key for key in ('keyboard focus', 'not hittable', 'timed out', 'multiple matching',
-                                      'failed to synthesize', 'not equal to', 'failed to get matching snapshot')
+                                      'failed to synthesize', 'not equal to', 'failed to get matching snapshot',
+                                      'unexpected restored draft', 'typed text must exactly match',
+                                      'synthetic input changed before submission')
                       if key in output.lower()]
         raise ValueError(f"Release UI check failed after {progress}, check Swift lines {lines}, {categories}")
     return stages

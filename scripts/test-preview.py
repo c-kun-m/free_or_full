@@ -313,6 +313,9 @@ class PreviewTests(unittest.TestCase):
             self.assertNotIn('sensitive', str(error.exception))
         with self.assertRaises(ValueError):
             check(data, 1)
+        with self.assertRaisesRegex(ValueError, 'synthetic input changed before submission') as failure:
+            check('ReleaseFlowUITests.swift:130: Synthetic input changed before submission, private details', 1)
+        self.assertNotIn('private details', str(failure.exception))
         feature_run = data.replace('\n'.join(lines), '\n'.join('Release check ' + step
                                                                for step in RELEASE['FEATURE_STEPS']))
         self.assertEqual(check(feature_run, 0, features=True), list(RELEASE['FEATURE_STEPS']))
