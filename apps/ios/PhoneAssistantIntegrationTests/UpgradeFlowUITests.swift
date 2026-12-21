@@ -13,6 +13,117 @@ final class UpgradeFlowUITests: XCTestCase {
     }
 
     @MainActor
+    private func reveal(_ element: XCUIElement, in app: XCUIApplication) {
+        for _ in 0..<4 where !element.isHittable {
+            if app.keyboards.firstMatch.exists {
+                let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.74, dy: 0.40))
+                let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.74, dy: 0.17))
+                start.press(forDuration: 0.1, thenDragTo: end)
+            } else {
+                app.swipeUp()
+            }
+        }
+        XCTAssertTrue(element.isHittable)
+    }
+
+    @MainActor
+    private func checkChannel(_ app: XCUIApplication) {
+        let input = app.descendants(matching: .any)["messageInput"].firstMatch
+        XCTAssertTrue(input.waitForExistence(timeout: 12))
+        enter("今天微信花了多少钱", in: input)
+        app.buttons["sendMessage"].tap()
+        let reply = app.staticTexts["dayReply"]
+        check(reply, contains: "1 笔，共 40 元")
+        XCTAssertFalse(reply.label.contains("未标注"))
+    }
+
+    // These two cases run against the previously packaged 0.9 app and
+    // the current archive on the same simulator. No computer is paired.
+    @MainActor
+    func testSeedChannelLedger() {
+        continueAfterFailure = false
+        let app = XCUIApplication(bundleIdentifier: "com.phoneassistant.mobile")
+        app.launch()
+        let today = app.tabBars.buttons["今日"]
+        XCTAssertTrue(today.waitForExistence(timeout: 15))
+        today.tap()
+        let total = app.staticTexts["expenseTotal"]
+        check(total, contains: "0.00")
+        check(app.buttons["channelFilter"], contains: "全部渠道")
+        XCTAssertFalse(app.buttons["openFootprintMap"].exists)
+        print("Ledger upgrade unpaired")
+        app.buttons["addExpense"].tap()
+        let amount = app.textFields["expenseAmount"]
+        XCTAssertTrue(amount.waitForExistence(timeout: 8))
+        // Choose the menu before raising the keyboard. On a small screen
+        // an upward swipe from screen centre can start on the keyboard.
+        let picker = app.descendants(matching: .any)["expenseChannel"].firstMatch
+        reveal(picker, in: app)
+        picker.tap()
+        let channel = app.buttons["微信支付"].firstMatch
+        XCTAssertTrue(channel.waitForExistence(timeout: 8))
+        channel.tap()
+        XCTAssertEqual(picker.value as? String, "微信支付")
+        for _ in 0..<3 where !amount.isHittable { app.swipeDown() }
+        XCTAssertTrue(amount.isHittable)
+        amount.tap()
+        amount.typeText("40")
+        enter("早餐", in: app.textFields["expenseTitle"])
+        let save = app.buttons["saveExpenses"]
+        XCTAssertTrue(save.isEnabled)
+        save.tap()
+        XCTAssertTrue(save.waitForNonExistence(timeout: 10))
+        check(total, contains: "40.00")
+        app.tabBars.buttons["聊天"].tap()
+        checkChannel(app)
+        app.terminate()
+        print("Ledger upgrade marked")
+    }
+
+    @MainActor
+    func testReadChannelAndSaveMap() {
+        continueAfterFailure = false
+        let app = XCUIApplication(bundleIdentifier: "com.phoneassistant.mobile")
+        func openMap() {
+            let today = app.tabBars.buttons["今日"]
+            XCTAssertTrue(today.waitForExistence(timeout: 15))
+            today.tap()
+            check(app.staticTexts["expenseTotal"], contains: "40.00")
+            let entry = app.buttons["openFootprintMap"]
+            reveal(entry, in: app)
+            entry.tap()
+            XCTAssertTrue(app.buttons["selectMapPoint"].waitForExistence(timeout: 12))
+        }
+        app.launch()
+        checkChannel(app)
+        print("Ledger upgrade carried")
+        openMap()
+        app.buttons["selectMapPoint"].tap()
+        let pin = app.buttons["saveMapCenter"]
+        XCTAssertTrue(pin.waitForExistence(timeout: 8))
+        pin.tap()
+        let name = app.textFields["spotName"]
+        XCTAssertTrue(name.waitForExistence(timeout: 8))
+        enter("街角小店", in: name)
+        let save = app.buttons["saveSpot"]
+        XCTAssertTrue(save.isEnabled)
+        save.tap()
+        XCTAssertTrue(save.waitForNonExistence(timeout: 10))
+        check(app.buttons["spotCount"], contains: "1 个收藏")
+        print("Ledger upgrade pin")
+        app.terminate()
+        app.launch()
+        checkChannel(app)
+        openMap()
+        let count = app.buttons["spotCount"]
+        check(count, contains: "1 个收藏")
+        count.tap()
+        check(app.buttons.matching(identifier: "savedPlace").firstMatch, contains: "街角小店")
+        app.terminate()
+        print("Ledger upgrade reopened")
+    }
+
+    @MainActor
     func testSeedLegacyLedger() {
         continueAfterFailure = false
         let app = XCUIApplication(bundleIdentifier: "com.phoneassistant.mobile")

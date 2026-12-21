@@ -7,6 +7,8 @@ from pathlib import Path
 import plistlib
 import runpy
 import stat
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -58,6 +60,16 @@ def bundle(extra=None, arch=b'\xcf\xfa\xed\xfe\x0c\x00\x00\x01', platform='iPhon
 
 
 class PreviewTests(unittest.TestCase):
+    def test_simulator_selector_also_loads_outside_the_scripts_directory(self):
+        # Both CI and check-ios.sh load only first_iphone via runpy. Do not
+        # rely on this test process already having scripts/ on its module path.
+        program = "import runpy,sys; assert callable(runpy.run_path(sys.argv[1])['first_iphone'])"
+        for working in (HERE.parent, HERE.parent / 'apps' / 'ios'):
+            with self.subTest(cwd=working.name):
+                subprocess.run([sys.executable, '-I', '-B', '-c', program,
+                                os.path.relpath(HERE / 'check-ios-loopback.py', working)],
+                               cwd=working, check=True, capture_output=True, timeout=15)
+
     def test_release_and_build_agree_on_real_source_stamp(self):
         ios = HERE.parent / 'apps/ios'
         with tempfile.TemporaryDirectory() as work:
@@ -99,7 +111,8 @@ class PreviewTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             PACK['check_sim'](sample, expected_version='0.7.0')
         check = UPGRADE['check_run']
-        for case, stages in UPGRADE['CASES'].items():
+        self.assertTrue(UPGRADE['CASES'].keys().isdisjoint(UPGRADE['CHANNEL_CASES']))
+        for case, stages in (UPGRADE['CASES'] | UPGRADE['CHANNEL_CASES']).items():
             proof = [f'Ledger upgrade {s}' for s in stages]
             ok = f"Test Case '-[PhoneAssistantUITests.UpgradeFlowUITests {case}]' passed (1.0 seconds)."
             end = '** TEST SUCCEEDED **'

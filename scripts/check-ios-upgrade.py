@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Exercise a real 0.7 to 0.8 update on a single newly created simulator.
+"""Upgrade a pinned 0.7 or 0.9 archive on a single newly created simulator.
 
-Only accepts the published v07 simulator digest. The app data container is
+Only accepts recognized simulator digests. The app data container is
 never erased, prepared by a test host or edited between installations.
 """
 import argparse
@@ -23,13 +23,28 @@ CASES = {
     'testSeedLegacyLedger': ['empty', 'seeded'],
     'testReadAndRetagLegacyLedger': ['preserved', 'unmarked', 'retagged', 'reopened']
 }
+# A separate input and stage list keeps the historic 0.7 verification intact.
+CHANNEL_CASES = {
+    'testSeedChannelLedger': ['unpaired', 'marked'],
+    'testReadChannelAndSaveMap': ['carried', 'pin', 'reopened']
+}
+V09 = {
+    'version': '0.9.0',
+    'archiveSha256': '5a7fd2a89eaf9c4304cd3d7070adae469e0923bb00585373bf60bb70847bd8a3',
+    'executableSha256': '7ee316ef7dd1c721d41f43775f6c8337d8b7957f17f5578a6f8af046f9847dd5',
+    'sourceStamp': 'phone-assistant-ios-inputs-v1:ec83f95cac7eb517f1b613d8479e0edbee39fea22443f1ca05d2269328589db5',
+}
 
 
 def inspect(raw, *, legacy):
     if legacy:
-        old = json.loads((HERE.parent/'docs/V07_MAC_RELEASE.json').read_bytes())['app']
-        if old['version'] != '0.7.0' or hashlib.sha256(raw).hexdigest() != old['archiveSha256']:
-            raise ValueError('The old package must match the published 0.7 simulator archive')
+        digest = hashlib.sha256(raw).hexdigest()
+        if digest == V09['archiveSha256']:
+            old = V09
+        else:
+            old = json.loads((HERE.parent/'docs/V07_MAC_RELEASE.json').read_bytes())['app']
+            if old['version'] != '0.7.0' or digest != old['archiveSha256']:
+                raise ValueError('The old package must match a known simulator archive')
         version = old['version']
         stamp = old['sourceStamp'].encode('ascii')
     else:
@@ -48,7 +63,8 @@ def check_run(output, returncode, case):
     stages = re.findall(r'^Ledger upgrade ([a-z]+)$', output, re.M)
     succeeded = re.findall(r"^Test Case '-\[PhoneAssistantUITests\.UpgradeFlowUITests (\w+)\]' passed ",
                            output, re.M)
-    if (returncode or case not in CASES or stages != CASES[case] or succeeded != [case]
+    cases = CASES | CHANNEL_CASES
+    if (returncode or case not in cases or stages != cases[case] or succeeded != [case]
             or output.splitlines().count('** TEST SUCCEEDED **') != 1):
         lines = re.findall(r'(UpgradeFlowUITests|VerifiedInput)\.swift:(\d+):', output)
         raise ValueError(f'Upgrade check failed at {case}, lines {lines}')
@@ -68,7 +84,8 @@ def run(before, after, compact):
         temp = Path(work)
         RELEASE['prepare_runner'](temp, ('UpgradeFlowUITests.swift',))
         subprocess.run(['xcodegen', 'generate'], cwd=temp, check=True)
-        for case, raw, info in zip(CASES, (old, new), (previous, current)):
+        cases = CHANNEL_CASES if previous['version'] == V09['version'] else CASES
+        for case, raw, info in zip(cases, (old, new), (previous, current)):
             folder = temp/info['version']
             folder.mkdir()
             archive = folder/'release.zip'

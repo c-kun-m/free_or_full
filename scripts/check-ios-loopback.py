@@ -13,8 +13,6 @@ import tempfile
 import time
 import uuid
 
-from simulator_inputs import stage_swift
-
 ROOT = Path(__file__).resolve().parents[1]
 IOS = ROOT / 'apps' / 'ios'
 CHARTS = {
@@ -195,6 +193,10 @@ def payment_flow(temp, device, result, channel=False):
 
 
 def main():
+    # check-ios.sh and CI use runpy from outside scripts/ to load the
+    # simulator selector only. Staging is needed only in the executable.
+    from simulator_inputs import stage_swift
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--binary', type=Path, default=ROOT / '.local' / 'assistant')
     parser.add_argument('--device', help='iPhone simulator UDID')
