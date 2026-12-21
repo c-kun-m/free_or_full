@@ -1,5 +1,6 @@
 """Offline tests for simulator selection and preview packaging. Run with python3 -B scripts/test-preview.py."""
 import argparse
+import contextlib
 import io
 import json
 import os
@@ -21,6 +22,7 @@ LAUNCH = runpy.run_path(str(HERE / 'try-simulator.py'))
 PACK = runpy.run_path(str(HERE / 'package-preview.py'))
 LOOP = runpy.run_path(str(HERE / 'check-ios-loopback.py'))
 INFERENCE = runpy.run_path(str(HERE / 'check-ios-inference.py'))
+LOCAL_UI = runpy.run_path(str(HERE / 'check-ios-local-ui.py'))
 RELEASE = runpy.run_path(str(HERE / 'check-ios-release.py'))
 UPGRADE = runpy.run_path(str(HERE / 'check-ios-upgrade.py'))
 PHOTO_LOAD = runpy.run_path(str(HERE / 'check-ios-photo-load.py'))
@@ -60,6 +62,65 @@ def bundle(extra=None, arch=b'\xcf\xfa\xed\xfe\x0c\x00\x00\x01', platform='iPhon
 
 
 class PreviewTests(unittest.TestCase):
+    def test_photo_pairing_issued_after_build_for_one_method_at_a_time(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            (root / 'PhoneAssistant').mkdir()
+            path = root / 'PhoneAssistant/LocalFeatures.json'
+            results = LOCAL_UI['result_bundles'](root / 'local-ui.xcresult')
+            self.assertEqual(results['cloud'].name, 'local-ui-consent.xcresult')
+            self.assertEqual(results['local'].name, 'local-ui.xcresult')
+            history = []
+
+            @contextlib.contextmanager
+            def companion(binary, temp, **options):
+                self.assertEqual(json.loads(path.read_text()), {})
+                history.append('start-' + options['name'])
+                try:
+                    yield dict(code=options['name'])
+                finally:
+                    self.assertEqual(json.loads(path.read_text()), {})
+                    history.append('stop-' + options['name'])
+
+            def command(args, **kwargs):
+                data = json.loads(path.read_text())
+                if args[1] != 'test':
+                    self.assertEqual(data, {})
+                    history.append(args[1])
+                    return
+                method = next(a for a in args if a.startswith('-only-testing:')).split('/')[-1]
+                cloud = method == 'testDeepSeekConsentBeforeChatAndEveryPhoto'
+                if not cloud:
+                    self.assertEqual(method, 'testPhotoConfirmationAndSingleUseMemory')
+                key = 'cloud' if cloud else 'local'
+                self.assertEqual(data, {key: {'code': 'consent' if cloud else 'features'}})
+                self.assertEqual(args[args.index('-resultBundlePath') + 1], str(results[key].resolve()))
+                history.append(key)
+                out = f"Test Case '-[PhoneAssistantUITests.LocalFlowUITests {method}]' passed (1s).\n"
+                return subprocess.CompletedProcess(args, 0, out + '** TEST SUCCEEDED **')
+
+            with patch.dict(LOCAL_UI['loop'], companion=companion), patch.object(subprocess, 'run', command), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                LOCAL_UI['run_photo_cases'](root, 'simulator', 'binary', results)
+            self.assertEqual(history, ['generate', 'build-for-testing', 'start-consent', 'cloud', 'stop-consent',
+                                       'start-features', 'local', 'stop-features'])
+
+    def test_photo_rejects_empty_test_selection_and_cleans_fixture(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            (root / 'PhoneAssistant').mkdir()
+            with patch.dict(LOCAL_UI['loop'], companion=lambda *a, **kw: contextlib.nullcontext({'code': 'fake'})), \
+                    patch.object(subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, '** TEST SUCCEEDED **')):
+                with self.assertRaisesRegex(RuntimeError, 'Incomplete UI test'):
+                    LOCAL_UI['run_photo_cases'](root, 'device', 'binary', LOCAL_UI['result_bundles'](None))
+            self.assertEqual(json.loads((root / 'PhoneAssistant/LocalFeatures.json').read_text()), {})
+
+    def test_photo_rejects_existing_secondary_bundle_before_start(self):
+        with tempfile.TemporaryDirectory() as work:
+            (Path(work) / 'photo-consent.xcresult').mkdir()
+            with self.assertRaises(ValueError):
+                LOCAL_UI['result_bundles'](Path(work) / 'photo.xcresult')
+
     def test_simulator_selector_also_loads_outside_the_scripts_directory(self):
         # Both CI and check-ios.sh load only first_iphone via runpy. Do not
         # rely on this test process already having scripts/ on its module path.

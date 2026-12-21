@@ -69,15 +69,61 @@ def disposable_iphone(compact=False, *, photo_folder=None):
             simctl('delete',target)
 
 
+def result_bundles(result):
+    if not result:
+        return {'cloud': None, 'local': None}
+    if result.suffix != '.xcresult':
+        raise ValueError('Select an unused .xcresult path')
+    paths = {'cloud': result.with_name(result.stem + '-consent.xcresult'), 'local': result}
+    if any(path.exists() or path.is_symlink() for path in paths.values()):
+        raise ValueError('Select unused .xcresult paths for both photo and consent tests')
+    return paths
+
+
+def run_photo_cases(temp, device, binary, results):
+    # Account for a cold build and the first UI test separately. Neither may
+    # consume the next one-use pairing's lifetime on a slow hosted simulator.
+    fixture = temp / 'PhoneAssistant/LocalFeatures.json'
+    fixture.write_text('{}', encoding='utf8')
+    subprocess.run(['xcodegen', 'generate'], cwd=temp, check=True)
+    common = ['-project', 'PhoneAssistant.xcodeproj', '-scheme', 'PhoneAssistant',
+              '-destination', 'platform=iOS Simulator,id=' + device,
+              '-derivedDataPath', str(temp / 'build'), '-parallel-testing-enabled', 'NO',
+              '-enableCodeCoverage', 'NO', 'CODE_SIGNING_ALLOWED=NO']
+    subprocess.run(['xcodebuild', 'build-for-testing', *common], cwd=temp, check=True, timeout=900)
+    cases = [('cloud', 'testDeepSeekConsentBeforeChatAndEveryPhoto', dict(name='consent', deepseek_consent=True)),
+             ('local', 'testPhotoConfirmationAndSingleUseMemory', dict(name='features', features=True))]
+    for key, method, options in cases:
+        cmd = ['xcodebuild', 'test', *common, '-only-testing:PhoneAssistantUITests/LocalFlowUITests/' + method]
+        if results[key]:
+            cmd.extend(['-resultBundlePath', str(results[key].resolve())])
+        with loop['companion'](binary, temp, **options) as pairing:
+            try:
+                # The incremental build copies just this case's fresh resource.
+                fixture.write_text(json.dumps({key: pairing}), encoding='utf8')
+                result = subprocess.run(cmd, cwd=temp, timeout=900, stdout=subprocess.PIPE,
+                                        stderr=subprocess.STDOUT, text=True, errors='replace')
+                passed = re.findall(r"^Test Case '-\[PhoneAssistantUITests\.LocalFlowUITests (\w+)\]' passed ",
+                                    result.stdout, re.MULTILINE)
+                if result.returncode or passed != [method] or '** TEST SUCCEEDED **' not in result.stdout:
+                    lines = re.findall(r'LocalFlowUITests\.swift:(\d+):', result.stdout)
+                    raise RuntimeError(f'Incomplete UI test {method}, exit {result.returncode}, Swift lines {lines}')
+                print('Passed', method, flush=True)
+            finally:
+                fixture.write_text('{}', encoding='utf8')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--binary', type=Path, required=True)
     parser.add_argument('--compact', action='store_true', help='Use a fresh iPhone SE (3rd generation).')
-    parser.add_argument('--result', type=Path, help='Optional new .xcresult path for synthetic UI attachments')
+    parser.add_argument('--result', type=Path, help='New .xcresult path. Consent uses a separate -consent.xcresult sibling.')
     args = parser.parse_args()
     binary = args.binary.resolve(strict=True)
-    if args.result and (args.result.exists() or args.result.suffix != '.xcresult'):
-        parser.error('Select an unused .xcresult path')
+    try:
+        results = result_bundles(args.result)
+    except ValueError as exc:
+        parser.error(str(exc))
     inputs = IOS / 'PhoneAssistantIntegrationTests'
     models = SimulatorModels(simulate_cold_start=True)
     with (tempfile.TemporaryDirectory(prefix='photo-test-') as work, local_bridge(models.respond),
@@ -92,22 +138,9 @@ def main():
         loop['isolated_bundle'](temp, 'localprobe')
         shutil.copy2(inputs / 'LocalProbeApp.swift', temp / 'PhoneAssistant/PhoneAssistantApp.swift')
         shutil.copy2(inputs / 'LocalFlowUITests.swift', temp / 'PhoneAssistantUITests')
-        with loop['companion'](binary,temp,name='features',features=True) as pairing, \
-                loop['companion'](binary,temp,name='consent',deepseek_consent=True) as consent:
-            (temp / 'PhoneAssistant/LocalFeatures.json').write_text(json.dumps(dict(local=pairing, cloud=consent)))
-            subprocess.run(['xcodegen','generate'],cwd=temp,check=True)
-            cmd = ['xcodebuild','test','-project','PhoneAssistant.xcodeproj','-scheme','PhoneAssistant',
-                   '-destination','platform=iOS Simulator,id='+device,'-derivedDataPath',str(temp / 'build'),
-                   '-parallel-testing-enabled','NO','-enableCodeCoverage','NO',
-                   '-only-testing:PhoneAssistantUITests/LocalFlowUITests',
-                   'CODE_SIGNING_ALLOWED=NO']
-            if args.result:
-                cmd.extend(['-resultBundlePath',str(args.result.resolve())])
-            # Native tests already collect coverage. On a hosted Mac the UI
-            # case passed but xcodebuild was still serializing results at 480s.
-            subprocess.run(cmd,cwd=temp,check=True,timeout=900)
-            models.verified_counts()
-            print('iOS local UI verified one answered photo, one interrupted before text, one ranking and consent reset')
+        run_photo_cases(temp, device, binary, results)
+        models.verified_counts()
+        print('iOS local UI verified one answered photo, one interrupted before text, one ranking and consent reset')
         # Each companion holds its SQLite directory exclusively until it stops.
         db = temp / 'consent/go-live.sqlite'
         with contextlib.closing(sqlite3.connect(db.as_uri() + '?mode=ro', uri=True)) as con:
