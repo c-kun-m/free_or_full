@@ -10,7 +10,7 @@ struct ChannelProbeApp: App {
     var body: some Scene {
         WindowGroup {
             if ready {
-                ContentView().environmentObject(model)
+                ContentView().environmentObject(model).environmentObject(FootprintHub.shared)
             } else if failed {
                 Text("Channel fixture failed")
             } else {

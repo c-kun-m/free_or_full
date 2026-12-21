@@ -18,11 +18,13 @@ struct DayReply: Identifiable, Equatable {
     let offset: Int
     let allowAutomaticRead: Bool
     let report: SpendingReport?
+    let trail: FootprintRequest?
 
     init(_ text: String, period: BookPeriod? = nil, offset: Int = 0, allowAutomaticRead: Bool = true,
-         report: SpendingReport? = nil) {
+         report: SpendingReport? = nil, trail: FootprintRequest? = nil) {
         self.allowAutomaticRead = allowAutomaticRead
         self.report = report
+        self.trail = trail
         self.text = text
         self.period = period
         self.offset = offset
@@ -170,6 +172,17 @@ final class DayModel: ObservableObject {
     func show(_ reply: DayReply?) {
         latestCommand = UUID()
         self.reply = reply
+    }
+
+    func lookupTrail(_ query: SavedTrailQuery, store: FootprintStore = .shared,
+                     stillAllowed: () -> Bool) async {
+        let ticket = UUID()
+        latestCommand = ticket
+        reply = nil
+        let answer: DayReply
+        do { answer = try await store.answer(query) }
+        catch { answer = DayReply("没能读取足迹，请解锁手机后重试。", allowAutomaticRead: false) }
+        if ticket == latestCommand && !Task.isCancelled && stillAllowed() { reply = answer }
     }
 
     func lookup(_ key: OfflineLookup, entries: [MemoryEntry]?, chats: [ChatTurnRecord]) async {

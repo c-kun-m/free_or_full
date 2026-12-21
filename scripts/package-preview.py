@@ -16,7 +16,7 @@ import zipfile
 from simulator_inputs import archive_stamp
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = '0.9.0'
+VERSION = '0.10.0'
 SERIES = 'v' + ''.join(VERSION.split('.')[:2])
 APP = 'PhoneAssistant.app/'
 SHOTS = ('chat-screen', 'pairing-screen', 'activity-trend', 'local-spending-summary',
@@ -66,11 +66,13 @@ def check_sim(raw, expected_stamp=None, *, expected_version=VERSION):
                 raise ValueError('unexpected simulator member')
             names.add(name)
             if not member.is_dir() and not re.fullmatch(
-                    r'(PhoneAssistant|Info\.plist|PkgInfo|Assets\.car|AppIcon[^/]*\.png|_CodeSignature/CodeResources|'
+                    r'(PhoneAssistant|Info\.plist|PrivacyInfo\.xcprivacy|PkgInfo|Assets\.car|AppIcon[^/]*\.png|_CodeSignature/CodeResources|'
                     r'Metadata\.appintents/(?:version\.json|extract\.actionsdata))',
                     name[len(APP):]):
                 raise ValueError(f'unexpected simulator file {name}')
         info = plistlib.loads(archive.read(APP + 'Info.plist'))
+        if expected_version == VERSION:
+            check_location_privacy(archive, info)
         try:
             data = json.loads(archive.read(APP + 'Metadata.appintents/extract.actionsdata'))
             action = data['actions']['ReceivePaymentIntent']
@@ -91,6 +93,22 @@ def check_sim(raw, expected_stamp=None, *, expected_version=VERSION):
             raise ValueError('wrong version, platform, or architecture')
 
 
+def check_location_privacy(archive, info):
+    if (not info.get('NSLocationWhenInUseUsageDescription')
+            or not info.get('NSLocationAlwaysAndWhenInUseUsageDescription')):
+        raise ValueError('Missing location permission text')
+    required = {'UserDefaults': {'CA92.1'}, 'DiskSpace': {'E174.1'}, 'FileTimestamp': {'C617.1', '3B52.1'}}
+    try:
+        manifest = plistlib.loads(archive.read(APP + 'PrivacyInfo.xcprivacy'))
+        actual = {item['NSPrivacyAccessedAPIType']: set(item['NSPrivacyAccessedAPITypeReasons'])
+                  for item in manifest['NSPrivacyAccessedAPITypes']}
+    except (KeyError, TypeError, plistlib.InvalidFileException) as exc:
+        raise ValueError('Missing or malformed app privacy manifest') from exc
+    for category, reasons in required.items():
+        if not reasons <= actual.get('NSPrivacyAccessedAPICategory' + category, set()):
+            raise ValueError('Missing API declaration for ' + category)
+
+
 def sources(revision):
     # Never use untracked files, local configuration, test reports, or development credentials.
     raw = invoke('git', 'archive', '--format=zip', revision, '--', *SOURCE)
@@ -103,6 +121,7 @@ def sources(revision):
             relative(name)
             if stat.S_ISLNK(member.external_attr >> 16) or (PurePosixPath(name).suffix not in ALLOWED
                                                               and name not in {'.gitattributes', '.gitignore',
+                                                                               'apps/ios/PhoneAssistant/PrivacyInfo.xcprivacy',
                                                                                'scripts/evalkit/inspection.html',
                                                                                'scripts/evalkit/paired_memory.html',
                                                                                'scripts/evalkit/archive_budget.html',

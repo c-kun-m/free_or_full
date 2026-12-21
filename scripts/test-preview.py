@@ -12,7 +12,7 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
-from simulator_inputs import archive_stamp, staged_stamp
+from simulator_inputs import archive_stamp, staged_stamp, stage_swift
 
 HERE = Path(__file__).resolve().parent
 LAUNCH = runpy.run_path(str(HERE / 'try-simulator.py'))
@@ -30,16 +30,21 @@ def phone(name, state='Booted', model='iPhone-17'):
 
 
 def bundle(extra=None, arch=b'\xcf\xfa\xed\xfe\x0c\x00\x00\x01', platform='iPhoneSimulator', intent=True,
-           stamp=b'', preview=True):
+           stamp=b'', preview=True, manifest=True, location=True):
     info = {'CFBundleIdentifier': 'com.phoneassistant.mobile',
             'CFBundleShortVersionString': PACK['VERSION'], 'CFBundleSupportedPlatforms': [platform],
             'NSAlarmKitUsageDescription': 'test'}
+    if location:
+        info.update(NSLocationWhenInUseUsageDescription='test', NSLocationAlwaysAndWhenInUseUsageDescription='test')
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, 'w') as z:
         z.comment = stamp
         z.writestr(PACK['APP'] + 'Info.plist', plistlib.dumps(info))
         z.writestr(PACK['APP'] + 'PhoneAssistant', arch)
         z.writestr(PACK['APP'] + 'Assets.car', b'icon')
+        if manifest:
+            privacy = (HERE.parent / 'apps/ios/PhoneAssistant/PrivacyInfo.xcprivacy').read_bytes()
+            z.writestr(PACK['APP'] + 'PrivacyInfo.xcprivacy', privacy if manifest is True else manifest)
         if intent:
             params = ['source', 'notificationTitle', 'subtitle', 'body', 'notificationDate', 'deliveryID']
             if preview:
@@ -53,6 +58,28 @@ def bundle(extra=None, arch=b'\xcf\xfa\xed\xfe\x0c\x00\x00\x01', platform='iPhon
 
 
 class PreviewTests(unittest.TestCase):
+    def test_release_and_build_agree_on_real_source_stamp(self):
+        ios = HERE.parent / 'apps/ios'
+        with tempfile.TemporaryDirectory() as work:
+            stage = Path(work)
+            stage_swift(ios / 'PhoneAssistant', stage / 'PhoneAssistant')
+            self.assertTrue((stage / 'PhoneAssistant/PrivacyInfo.xcprivacy').is_file())
+            self.assertTrue((stage / 'PhoneAssistant/Footprints/FootprintMap.swift').is_file())
+            (stage / 'project.yml').write_bytes((ios / 'project.yml').read_bytes())
+            assets = Path('PhoneAssistant/Assets.xcassets')
+            for file in (ios / assets).rglob('*'):
+                if file.is_file() and file.name != '.DS_Store':
+                    out = stage / file.relative_to(ios)
+                    out.parent.mkdir(parents=True, exist_ok=True)
+                    out.write_bytes(file.read_bytes())
+            self.assertEqual(RELEASE['staged_stamp_for_release'](), staged_stamp(stage))
+
+    def test_reject_missing_footprint_permissions_or_privacy_manifest(self):
+        for suspect in (bundle(manifest=False), bundle(location=False),
+                        bundle(manifest=plistlib.dumps({'NSPrivacyAccessedAPITypes': []}))):
+            with self.assertRaises(ValueError):
+                PACK['check_sim'](suspect)
+
     def test_installer_and_demo_do_not_inherit_model_keys(self):
         env = {'PATH': 'ok', 'DEEPSEEK_API_KEY': 'fixture', 'ds-apikey': 'fixture',
                'SIMCTL_CHILD_ds-apikey': 'fixture', 'SIMCTL_CHILD_DEEPSEEK_API_KEY': 'fixture',
@@ -321,7 +348,8 @@ class PreviewTests(unittest.TestCase):
                 path.parent.mkdir(exist_ok=True, parents=True)
                 path.write_bytes(data if name.endswith('.png') else data.replace(b'\n', b'\r\n'))
             self.assertEqual(staged_stamp(stage), stamp)
-        for name in [*files, 'apps/ios/PhoneAssistant/Added.swift']:
+        for name in [*files, 'apps/ios/PhoneAssistant/Added.swift', 'apps/ios/PhoneAssistant/Footprints/Added.swift',
+                     'apps/ios/PhoneAssistant/PrivacyInfo.xcprivacy']:
             with self.subTest(name=name), self.assertRaises(ValueError):
                 check(archive, archive_stamp({**files, name: b'changed'}))
         check(archive, archive_stamp({**files, 'apps/ios/PhoneAssistantTests/Added.swift': b'test',

@@ -16,6 +16,7 @@ final class AssistantModel: ObservableObject {
     }
     @Published private(set) var supportsBook = false
     @Published private(set) var supportsRevocation = false
+    @Published private(set) var supportsResearchNotices = false
     @Published private(set) var deviceID: String?
     @Published private(set) var bookBinding: String?
     @Published private(set) var didRestore = false
@@ -216,6 +217,7 @@ final class AssistantModel: ObservableObject {
         supportsStopSignal = false
         supportsBook = false
         supportsRevocation = false
+        supportsResearchNotices = false
         bookBinding = nil
         stopInFlight = nil
         chatModels = nil
@@ -285,6 +287,7 @@ final class AssistantModel: ObservableObject {
         supportsStopSignal = false
         supportsBook = false
         supportsRevocation = false
+        supportsResearchNotices = false
         deviceID = nil
         bookBinding = nil
         stopInFlight = nil
@@ -358,6 +361,7 @@ final class AssistantModel: ObservableObject {
         supportsStopSignal = supportsRequestStop && info.assistant.stop_signal == true
         supportsBook = info.assistant.expense_sync == true
         supportsRevocation = info.assistant.device_revoke == true
+        supportsResearchNotices = info.assistant.research_notices == true
         deviceID = info.assistant.device_id
         hasMemory = info.assistant.memory == true
         embeddingModel = info.assistant.embedding_model

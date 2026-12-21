@@ -13,6 +13,8 @@ import tempfile
 import time
 import uuid
 
+from simulator_inputs import stage_swift
+
 ROOT = Path(__file__).resolve().parents[1]
 IOS = ROOT / 'apps' / 'ios'
 CHARTS = {
@@ -218,8 +220,7 @@ def main():
         # The real project and the app target never receive the one-time fixture.
         for group in ['PhoneAssistant', 'PhoneAssistantTests', 'PhoneAssistantUITests']:
             (temp / group).mkdir()
-            for file in (IOS / group).glob('*.swift'):
-                shutil.copy2(file, temp / group)
+            stage_swift(IOS / group, temp / group)
         catalog = Path('PhoneAssistant') / 'Assets.xcassets'
         shutil.copytree(IOS / catalog, temp / catalog)
         shutil.copy2(IOS / 'project.yml', temp)

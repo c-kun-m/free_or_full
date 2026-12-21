@@ -118,6 +118,7 @@ struct ServiceInfo: Decodable, Sendable {
         let stop_signal: Bool?
         let expense_sync: Bool?
         let device_revoke: Bool?
+        let research_notices: Bool?
         let device_id: String?
     }
 }

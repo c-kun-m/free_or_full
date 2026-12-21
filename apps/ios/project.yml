@@ -18,6 +18,8 @@ targets:
       properties:
         NSAlarmKitUsageDescription: "按你确认的时间和重复规则安排系统闹钟，到点提示要做的事。"
         NSLocalNetworkUsageDescription: "连接你配对的电脑以提交任务和接收结果。"
+        NSLocationWhenInUseUsageDescription: "在足迹地图上定位、收藏附近的店，发现你到访的城市。你也可以手动选点。"
+        NSLocationAlwaysAndWhenInUseUsageDescription: "开启后台发现后，根据系统提供的停留信息识别新城市，供你确认或自动点亮。不连续记录路线。"
         NSMicrophoneUsageDescription: "在 App 内录入语音，用于聊天、记账和设置行程。"
         NSSpeechRecognitionUsageDescription: "将主动录入的语音转为可编辑文字。设备不支持本地识别时可能使用 Apple 的语音服务。"
     settings:
@@ -25,8 +27,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.phoneassistant.mobile
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: "小管家"
-        MARKETING_VERSION: "0.9.0"
-        CURRENT_PROJECT_VERSION: "9"
+        MARKETING_VERSION: "0.10.0"
+        CURRENT_PROJECT_VERSION: "11"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES

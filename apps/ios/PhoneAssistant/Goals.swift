@@ -9,6 +9,7 @@ struct StewardGoal: Decodable, Identifiable, Sendable {
         let number, attempts: Int
         let question, state: String
         let result, model: String?
+        let finished_ms: Int64?
         let sources: [Source]?
         var id: Int { number }
     }

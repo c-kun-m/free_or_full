@@ -16,7 +16,7 @@ from statistics import median
 import subprocess
 import tempfile
 
-from simulator_inputs import staged_stamp
+from simulator_inputs import staged_stamp, stage_swift
 
 LOOP = runpy.run_path(str(Path(__file__).with_name('check-ios-loopback.py')))
 IOS = LOOP['IOS']
@@ -127,8 +127,7 @@ def measure(device, reference_ios):
         shutil.copy2(source/'project.yml', stage)
         host = stage/'PhoneAssistant'
         host.mkdir()
-        for f in (source/'PhoneAssistant').glob('*.swift'):
-            shutil.copy2(f, host)
+        stage_swift(source/'PhoneAssistant', host)
         shutil.copytree(source/'PhoneAssistant/Assets.xcassets', host/'Assets.xcassets',
                         ignore=shutil.ignore_patterns('.DS_Store'))
         stamp = staged_stamp(stage).decode()

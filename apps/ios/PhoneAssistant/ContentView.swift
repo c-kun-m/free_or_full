@@ -11,6 +11,7 @@ struct ContentView: View {
     @AppStorage("pa.bargeWhileReading") private var bargeWhileReading = false
     @AppStorage("pa.deviceOnlyVoice") private var deviceOnlyVoice = true
     @AppStorage("pa.wakeLocalQueries") private var wakeLocalQueries = false
+    @AppStorage("pa.wakeSavedTrails") private var wakeSavedTrails = false
     @State private var tab = 0
     @FocusState private var typingMessage: Bool
     @State private var dictationPrefix = ""
@@ -21,6 +22,8 @@ struct ContentView: View {
     @State private var pendingLedger: (BookPeriod, Int, SpendingFilter)?
     @State private var ledgerList = UUID()
     @State private var delegated: ResearchPrompt?
+    @State private var advice: Advice?
+    @State private var researchResult: StewardGoal?
 
     private var conversations: [ChatTurnRecord] {
         var seen = Set<String>()
@@ -111,6 +114,14 @@ struct ContentView: View {
                 }
                 .buttonStyle(.borderless)
                 .scrollDismissesKeyboard(.interactively)
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    AdviceCard(card: $advice, reading: $researchResult) { request in
+                        advice = nil
+                        hush()
+                        todayPath = [.footprints(request)]
+                        tab = 1
+                    }
+                }
                 .task(id: replyAnchor) {
                     await Task.yield()
                     guard !Task.isCancelled, let id = model.visibleChats.last?.id else { return }
@@ -118,6 +129,11 @@ struct ContentView: View {
                 }
             }
             .background(BriefingTrigger(foreground: tab == 0 && !showPairing, card: $briefing))
+            .background(AdvisorTrigger(foreground: tab == 0 && !showPairing && !model.isPairing &&
+                !model.sending && model.pending == nil && delegated == nil && researchResult == nil &&
+                !voice.isRecording && !voice.isSpeaking && !typingMessage && model.draft.isEmpty &&
+                photoTarget == nil && !showSpendingReport && day.sheet == nil && day.agendaDraft == nil,
+                card: $advice))
             .navigationTitle("助手")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -136,6 +152,8 @@ struct ContentView: View {
                             .disabled(!canArm)
                             .accessibilityIdentifier("listenOnce")
                             Toggle("唤醒后直接查本机支出、事项和行程", isOn: $wakeLocalQueries)
+                            Toggle("唤醒后直接查已存城市和收藏", isOn: $wakeSavedTrails)
+                                .accessibilityIdentifier("wakeSavedTrails")
                             Text("输入框为空时可开启，前台听一次，最长 45 秒。说「小管家，今天花了多少钱」。其他内容仅填入输入框。")
                         }
                         Toggle("普通听写仅用本机识别", isOn: $deviceOnlyVoice)
@@ -192,6 +210,16 @@ struct ContentView: View {
 
     private var composed: some View {
         pages
+        .sheet(item: $researchResult) { goal in
+            if let api = model.api, model.isConnected {
+                NavigationStack {
+                    GoalDetail(service: GoalService(api: api), initial: goal, voice: voice)
+                        .toolbar { ToolbarItem(placement: .confirmationAction) {
+                            Button("完成") { researchResult = nil }
+                        } }
+                }.environmentObject(model)
+            }
+        }
         .sheet(item: $delegated) { prompt in
             if let api = model.api { QuickResearch(prompt, api: api, voice: voice).environmentObject(model) }
         }
@@ -215,6 +243,7 @@ struct ContentView: View {
         .environmentObject(mirror)
         .environmentObject(day)
         .environmentObject(agenda)
+        .environmentObject(voice)
     }
 
     private var spoken: some View {
@@ -241,7 +270,14 @@ struct ContentView: View {
         }
         .onChange(of: voice.wakeReady) { _, capture in
             guard let capture, canArm else { return }
-            if let query = WakeWindow.query(capture.text, enabled: wakeLocalQueries) {
+            if let lookup = SavedTrailQuery.spoken(capture.text, enabled: wakeSavedTrails) {
+                Task {
+                    guard canArm && wakeSavedTrails else { return }
+                    model.nextContext = .regular
+                    model.releaseMemoryConsent()
+                    await day.lookupTrail(lookup) { canArm && wakeSavedTrails }
+                }
+            } else if let query = WakeWindow.query(capture.text, enabled: wakeLocalQueries) {
                 Task {
                     if canArm {
                         model.nextContext = .regular
@@ -260,13 +296,19 @@ struct ContentView: View {
         spoken
         .onChange(of: model.connectionGeneration) { _, _ in
             delegated = nil
+            researchResult = nil
+            advice = nil
             day.show(day.reply?.allowAutomaticRead == false ? nil : day.reply)
             hush()
+        }
+        .onChange(of: model.isConnected) { _, connected in
+            if !connected { researchResult = nil }
         }
         .onChange(of: voice.audioInterrupted) { _, _ in model.silence() }
         .onChange(of: voice.error) { _, error in if let error { model.error = error; voice.error = nil } }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background || (phase == .inactive && !voice.isStarting) { hush() }
+            if phase == .background && day.reply?.trail != nil { day.show(nil) }
             if phase == .active, tab == 0 { Task { await day.refreshReport() } }
         }
         .onReceive(NotificationCenter.default.publisher(for: .paymentInboxChanged)) { _ in
@@ -333,7 +375,27 @@ struct ContentView: View {
         hush()
         typingMessage = false
         let text = model.draft
-        if let request = ResearchPrompt.parse(text), !model.isConnected || model.chatModels != nil {
+        if let intent = TrailIntent.parse(text) {
+            model.nextContext = .regular
+            model.releaseMemoryConsent()
+            switch intent {
+            case .clarify(let message):
+                day.show(DayReply(message))
+            case .history(let query):
+                model.draft = ""
+                Task {
+                    await day.lookupTrail(.history(query)) {
+                        scenePhase == .active && tab == 0 && model.draft.isEmpty &&
+                            !model.sending && !voice.isRecording && !showPairing
+                    }
+                }
+            case .show(let request):
+                model.draft = ""
+                day.show(nil)
+                todayPath = [.footprints(request)]
+                tab = 1
+            }
+        } else if let request = ResearchPrompt.parse(text), !model.isConnected || model.chatModels != nil {
             model.nextContext = .regular
             if model.isConnected && model.hasMemory && model.api != nil {
                 day.show(nil)
@@ -390,6 +452,13 @@ struct ContentView: View {
                             }
                                 .font(.subheadline)
                                 .accessibilityIdentifier("expandSpendingReport")
+                        } else if let trail = reply.trail {
+                            Button("查看足迹", systemImage: "map") {
+                                hush()
+                                day.show(nil)
+                                todayPath = [.footprints(trail)]
+                                tab = 1
+                            }.font(.subheadline).accessibilityIdentifier("showSavedTrailAnswer")
                         } else if let period = reply.period {
                             Button("查看明细") { openLedger(period, reply.offset, SpendingFilter()) }
                                 .font(.subheadline)

@@ -13,6 +13,7 @@ import tempfile
 import uuid
 
 from local_model_fixture import SimulatorModels, local_bridge
+from simulator_inputs import stage_swift
 
 loop = runpy.run_path(str(Path(__file__).with_name('check-ios-loopback.py')))
 IOS = loop['IOS']
@@ -84,8 +85,7 @@ def main():
         temp = Path(work)
         for group in ('PhoneAssistant','PhoneAssistantTests','PhoneAssistantUITests'):
             (temp / group).mkdir()
-            for src in (IOS / group).glob('*.swift'):
-                shutil.copy2(src, temp / group)
+            stage_swift(IOS / group, temp / group)
         catalog = Path('PhoneAssistant/Assets.xcassets')
         shutil.copytree(IOS / catalog,temp / catalog)
         shutil.copy2(IOS / 'project.yml',temp)

@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 import zipfile
 
-from simulator_inputs import staged_stamp
+from simulator_inputs import staged_stamp, stage_swift
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -31,8 +31,7 @@ def main():
         shutil.copy2(source / 'project.yml', stage)
         for group in ('PhoneAssistant', 'PhoneAssistantTests', 'PhoneAssistantUITests'):
             (stage / group).mkdir()
-            for file in (source / group).glob('*.swift'):
-                shutil.copy2(file, stage / group)
+            stage_swift(source / group, stage / group)
         catalog = Path('PhoneAssistant') / 'Assets.xcassets'
         shutil.copytree(source / catalog, stage / catalog, ignore=shutil.ignore_patterns('.DS_Store'))
         stamp = staged_stamp(stage)
@@ -47,6 +46,11 @@ def main():
         info = plistlib.loads((app / 'Info.plist').read_bytes())
         if (info.get('CFBundleSupportedPlatforms') != ['iPhoneSimulator']
                 or info.get('CFBundleIdentifier') != 'com.phoneassistant.mobile'
+                or not info.get('NSLocationWhenInUseUsageDescription')
+                or not info.get('NSLocationAlwaysAndWhenInUseUsageDescription')
+                or not (app / 'PrivacyInfo.xcprivacy').is_file()
+                or plistlib.loads((app / 'PrivacyInfo.xcprivacy').read_bytes()) !=
+                   plistlib.loads((stage / 'PhoneAssistant/PrivacyInfo.xcprivacy').read_bytes())
                 or not (app / 'Assets.car').is_file()
                 or any(p.name in ('Loopback.json', 'LocalResearch.json', 'PaymentSync.json', 'Delivery.json',
                                   'LocalFeatures.json', 'LocalInference.json', 'panel-a.png', 'panel-b.png') or p.suffix == '.xctest'

@@ -33,16 +33,17 @@ enum Field {
     case number(Int64)
 }
 
-// Only DayBook's actor touches this connection. Statements are synchronous
+// Each connection belongs to one store actor. Statements are synchronous
 // and never survive an actor suspension or a transaction boundary.
 final class BookConnection {
     let db: OpaquePointer
 
-    init(url: URL?) throws {
+    init(url: URL?, schema: String = BookConnection.daySchema,
+         protection: FileProtectionType = .complete) throws {
         if let url {
             let dir = url.deletingLastPathComponent()
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true,
-                attributes: [.protectionKey: FileProtectionType.complete])
+                attributes: [.protectionKey: protection])
         }
         var handle: OpaquePointer?
         let rc = sqlite3_open_v2(url?.path ?? ":memory:", &handle,
@@ -53,7 +54,13 @@ final class BookConnection {
         }
         db = handle
         sqlite3_busy_timeout(db, 1_000)
-        let schema = """
+        guard sqlite3_exec(handle, schema, nil, nil, nil) == SQLITE_OK else { throw BookError.unavailable }
+        if let url {
+            try FileManager.default.setAttributes([.protectionKey: protection], ofItemAtPath: url.path)
+        }
+    }
+
+    private static let daySchema = """
         PRAGMA journal_mode=WAL;
         PRAGMA secure_delete=ON;
         PRAGMA synchronous=FULL;
@@ -96,12 +103,6 @@ final class BookConnection {
         CREATE TABLE IF NOT EXISTS payment_used(delivery TEXT PRIMARY KEY,closed INTEGER NOT NULL);
         CREATE INDEX IF NOT EXISTS payment_expiry ON payment_used(closed);
         """
-        guard sqlite3_exec(handle, schema, nil, nil, nil) == SQLITE_OK else { throw BookError.unavailable }
-        if let url {
-            try FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: url.path)
-        }
-    }
-
     deinit { sqlite3_close_v2(db) }
 
     func read<T>(_ sql: String, _ args: [Field], row: (OpaquePointer) throws -> T) throws -> [T] {

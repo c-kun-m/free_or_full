@@ -14,7 +14,7 @@ import tempfile
 import zipfile
 
 from local_model_fixture import SimulatorModels, local_bridge
-from simulator_inputs import app_stamp
+from simulator_inputs import app_stamp, is_app_input
 
 HERE = Path(__file__).resolve().parent
 UI = runpy.run_path(str(HERE / 'check-ios-local-ui.py'))
@@ -109,10 +109,9 @@ def run(archive, binary, features=False, compact=False):
 
 def staged_stamp_for_release():
     # Avoid scanning DerivedData or developer configs in the checkout.
-    paths = [IOS / 'project.yml', *(IOS / 'PhoneAssistant').glob('*.swift'),
-             *(IOS / 'PhoneAssistant/Assets.xcassets').rglob('*')]
+    paths = [IOS / 'project.yml', *(IOS / 'PhoneAssistant').rglob('*')]
     return app_stamp({p.relative_to(IOS).as_posix(): p.read_bytes() for p in paths
-                      if p.is_file() and p.name != '.DS_Store'})
+                      if p.is_file() and p.name != '.DS_Store' and is_app_input(p.relative_to(IOS).as_posix())})
 
 
 def main():

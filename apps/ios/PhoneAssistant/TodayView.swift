@@ -17,6 +17,7 @@ extension ExpenseKind {
 
 enum TodayDestination: Hashable {
     case agenda, activities, payments(PaymentWindow?), settings, archive, paymentSetup, watch
+    case footprints(FootprintRequest)
 }
 
 struct TodayView: View {
@@ -52,6 +53,7 @@ struct TodayView: View {
                 }
             }.listRowInsets(EdgeInsets())
             Section {
+                FootprintHomeLink()
                 ActivityLink()
                 PaymentInboxLink()
                 BookSettingsLink()
@@ -132,6 +134,7 @@ struct TodayView: View {
             case .archive: ArchiveView()
             case .paymentSetup: PaymentSetupView()
             case .watch: ReminderCheckView()
+            case .footprints(let request): FootprintMap(initial: request)
             }
         }
         .toolbar {

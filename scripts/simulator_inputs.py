@@ -5,17 +5,31 @@ not a signature and does not establish the provenance of a third-party ZIP.
 """
 
 import hashlib
+import shutil
 from pathlib import Path, PurePosixPath
 
 
 APP = "PhoneAssistant/"
 CATALOG = APP + "Assets.xcassets/"
+PRIVACY = "PrivacyInfo.xcprivacy"
 
 
 def is_app_input(name):
     path = PurePosixPath(name)
-    return (name == "project.yml" or (str(path.parent) == "PhoneAssistant" and path.suffix == ".swift")
+    return (name in ("project.yml", APP + PRIVACY) or (name.startswith(APP) and path.suffix == ".swift")
             or name.startswith(CATALOG))
+
+
+def stage_swift(source: Path, destination: Path):
+    """Preserve Swift modules and the app privacy manifest in isolated builds."""
+    for file in sorted(source.rglob("*")):
+        if file.is_symlink():
+            raise ValueError("Unexpected link in Swift sources")
+        if not file.is_file() or not (file.suffix == ".swift" or file == source / PRIVACY):
+            continue
+        target = destination / file.relative_to(source)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(file, target)
 
 
 def app_stamp(files):
@@ -25,7 +39,7 @@ def app_stamp(files):
     digest = hashlib.sha256()
     for name in selected:
         data = files[name]
-        if PurePosixPath(name).suffix in {".swift", ".json", ".yml"}:
+        if PurePosixPath(name).suffix in {".swift", ".json", ".yml", ".xcprivacy"}:
             data = data.replace(b"\r\n", b"\n")
         digest.update(name.encode("utf-8") + b"\0" + hashlib.sha256(data).digest())
     return b"phone-assistant-ios-inputs-v1:" + digest.hexdigest().encode("ascii")

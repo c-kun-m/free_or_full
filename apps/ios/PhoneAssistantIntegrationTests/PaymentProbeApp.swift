@@ -11,7 +11,7 @@ struct PaymentProbeApp: App {
     var body: some Scene {
         WindowGroup {
             if ready {
-                ContentView().environmentObject(model)
+                ContentView().environmentObject(model).environmentObject(FootprintHub.shared)
             } else if failed {
                 Text("Payment fixture failed")
             } else {

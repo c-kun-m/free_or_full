@@ -14,7 +14,7 @@ struct LocalProbeApp: App {
     var body: some Scene {
         WindowGroup {
             if ready {
-                ContentView().environmentObject(model)
+                ContentView().environmentObject(model).environmentObject(FootprintHub.shared)
             } else if let failedAt {
                 Text("Fixture failed at " + failedAt).accessibilityIdentifier("fixtureFailed")
             } else {

@@ -179,6 +179,7 @@ private struct GoalEditor: View {
 }
 
 struct GoalDetail: View {
+    @EnvironmentObject private var model: AssistantModel
     let service: GoalService
     @ObservedObject var voice: VoiceController
     let quick: Bool
@@ -278,6 +279,11 @@ struct GoalDetail: View {
         .onChange(of: voice.audioInterrupted) { _, _ in readOnSuccess = false }
         .onDisappear { readOnSuccess = false; if voice.isSpeaking { voice.stopSpeaking() } }
         .navigationTitle("目标详情")
+        .task(id: goal.steps.last?.result == nil ? nil : goal.version) {
+            guard let binding = model.bookBinding, model.isConnected,
+                  FootprintHub.shared.prefs.researchBinding == binding, FootprintHub.shared.prefs.researchAdvice else { return }
+            try? await FootprintStore.shared.noteViewed(goal, binding: binding, now: Date())
+        }
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load() }
         .task { await load() }
