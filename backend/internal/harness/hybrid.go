@@ -127,7 +127,7 @@ func otherPeriod(query, item string) bool {
 // A provider may spend time waiting for /api/show. Recheck consent at
 // dispatch without sending another batch or calling a model a second time.
 func (rt *Runtime) memoryGuard(ctx context.Context, owner, query string, history []Message, local bool, route string, facts []string) func() bool {
-	if route != "" {
+	if route != "" && route != "focused" {
 		query = retrievalTopic(query)
 	}
 	return func() bool {
@@ -151,6 +151,8 @@ func (rt *Runtime) memoryGuard(ctx context.Context, owner, query string, history
 		var fresh []string
 		var err error
 		switch {
+		case route == "focused":
+			fresh, err = rt.recallFocused(ctx, owner, query, history, local)
 		case route != "":
 			fresh, err = rt.hybridLexical(ctx, owner, query, history, local)
 		case !local:

@@ -191,6 +191,22 @@ final class CompanionLoopbackTests: XCTestCase {
         XCTAssertEqual(settings.saved?.paused, true)
         print("iOS loopback verified quota and pause")
 
+        let target = try XCTUnwrap(model.focusedTarget)
+        XCTAssertEqual(model.nextContext, .regular)
+        model.nextContext = .focused(target)
+        model.draft = "咖啡口味是什么"
+        await model.send()
+        try await waitUntil { model.chats.first?.recall_route == "focused" && model.chats.first?.status == "succeeded" }
+        XCTAssertTrue(model.chats.first?.output.contains("燕麦咖啡加冰") == true)
+        XCTAssertEqual(model.nextContext, .regular)
+        model.nextContext = .focused(target)
+        model.draft = "我的储物柜编号"
+        await model.send()
+        try await waitUntil { model.chats.first?.recall_route == "focused_empty" && model.chats.first?.status == "succeeded" }
+        XCTAssertFalse(model.chats.first?.output.contains("燕麦咖啡加冰") == true)
+        XCTAssertEqual(model.nextContext, .regular)
+        print("iOS loopback verified one-turn focused recall and empty evidence")
+
         model.nextContext = .recall
         model.draft = "咖啡怎么喝"
         await model.send()

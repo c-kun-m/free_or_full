@@ -143,22 +143,38 @@ extension XCTestCase {
         XCTAssertTrue(app.staticTexts["看图提问 · 仅保留文字"].exists)
         capture(app, "photo answer")
         let context = app.buttons["chatContext"]
+        let field = app.descendants(matching: .any)["messageInput"].firstMatch
+        let allow = app.buttons["允许一次"]
+        context.tap()
+        let focus = app.buttons["chooseFocusedMemory"]
+        XCTAssertTrue(focus.waitForExistence(timeout: 5))
+        focus.tap()
+        XCTAssertTrue(allow.waitForExistence(timeout: 5))
+        capture(app, "one-time focused memory consent")
+        allow.tap()
+        XCTAssertTrue(context.waitForExistence(timeout: 5))
+        XCTAssertTrue(context.label.contains("精简检索"))
+        enter("我上次去杭州是哪天", in: field)
+        app.buttons["sendMessage"].tap()
+        let history = app.staticTexts["dayReply"]
+        XCTAssertTrue(history.waitForExistence(timeout: 6))
+        XCTAssertTrue(history.label.contains("没找到这个名称"))
+        XCTAssertTrue(context.label.contains("普通消息"), "A map question left permission on for another turn")
         context.tap()
         let rank = app.buttons["chooseHybridMemory"]
         XCTAssertTrue(rank.waitForExistence(timeout: 5))
         rank.tap()
-        let allow = app.buttons["允许一次"]
         XCTAssertTrue(allow.waitForExistence(timeout: 5))
         capture(app, "hybrid consent")
         allow.tap()
         XCTAssertTrue(context.waitForExistence(timeout: 5))
         XCTAssertTrue(context.label.contains("本地模型"))
-        let field = app.descendants(matching: .any)["messageInput"].firstMatch
         enter("今天花了多少钱", in: field)
         app.buttons["sendMessage"].tap()
         let reply = app.staticTexts["dayReply"]
         XCTAssertTrue(reply.waitForExistence(timeout: 6))
-        XCTAssertTrue(reply.label.contains("还没有记录支出"))
+        let spending = NSPredicate(format:"label CONTAINS '还没有记录支出'")
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: spending, evaluatedWith: reply)], timeout: 6), .completed)
         XCTAssertTrue(context.label.contains("普通消息"), "A local question left recall enabled for the next prompt")
         context.tap()
         XCTAssertTrue(rank.waitForExistence(timeout: 5))

@@ -10,6 +10,9 @@ private actor TestTransport: CompanionTransport {
     func liveModels() {
         info = #"{"assistant":{"configured":true,"demo":false,"memory":true,"chat_models":["openai/test","ollama/local"]}}"#
     }
+    func focusedModels() {
+        info = #"{"assistant":{"configured":true,"demo":false,"memory":true,"focused_memory":true,"chat_models":["deepseek/deepseek-flash","deepseek/deepseek-v4-pro"]}}"#
+    }
     private var images: [ImageChatUpload] = []
     func imageModels() {
         info = #"{"assistant":{"configured":true,"demo":false,"stop_by_request":true,"memory":true,"chat_models":["openai/test","ollama/local"],"vision_models":["openai/test","ollama/local","ollama/missing"]}}"#
@@ -252,6 +255,87 @@ final class AssistantModelTests: XCTestCase {
         let legacy = try JSONDecoder().decode(EventPayload.self, from: Data(#"{"task_id":"a"}"#.utf8))
         XCTAssertTrue(legacy.needsRefresh(cachedVersion: 3))
     }
+    func testFocusedModeNeverAssumesConsentOrRequiresAnEmbeddingModel() async throws {
+        let api = TestTransport()
+        await api.focusedModels()
+        let (model, _) = try await makeModel(api)
+        XCTAssertNil(model.focusedTarget)
+        model.chooseChatModel(AssistantModel.flash)
+        XCTAssertNil(model.hybridTarget)
+        XCTAssertNil(model.embeddingModel)
+        let recipient = try XCTUnwrap(model.focusedTarget)
+        model.nextContext = .focused(recipient)
+        model.draft = "上次的问题"
+        model.chooseChatModel(AssistantModel.pro)
+        XCTAssertEqual(model.nextContext, .regular)
+        model.nextContext = .focused(recipient)
+        await model.send()
+        XCTAssertEqual(model.draft, "上次的问题")
+        XCTAssertEqual(model.nextContext, .regular)
+        model.nextContext = .focused(AssistantModel.pro)
+        model.draft = "我的储物柜编号"
+        await model.send()
+        XCTAssertEqual(model.nextContext, .regular)
+        model.draft = "新问题"
+        await model.send()
+        let requests = await api.requests
+        XCTAssertEqual(requests.count, 2)
+        XCTAssertEqual(requests.first?.model_id, AssistantModel.pro)
+        XCTAssertEqual(requests.first?.use_memory, true)
+        XCTAssertEqual(requests.first?.focused_memory, true)
+        XCTAssertNil(requests.first?.embedding_model)
+        XCTAssertNil(requests.last?.focused_memory)
+        XCTAssertNil(requests.last?.use_memory)
+    }
+
+    func testFocusedConsentIsReleasedOnClearPauseOrOlderComputer() async throws {
+        let api = TestTransport()
+        await api.focusedModels()
+        let (model, _) = try await makeModel(api)
+        model.chooseChatModel(AssistantModel.flash)
+        model.draft = "有资料吗"
+        model.nextContext = .focused(AssistantModel.flash)
+        model.draft = ""
+        XCTAssertEqual(model.nextContext, .regular)
+        model.nextContext = .focused(AssistantModel.flash)
+        model.pause()
+        XCTAssertEqual(model.nextContext, .regular)
+        try await model.synchronize()
+        model.nextContext = .focused(AssistantModel.flash)
+        await api.deepSeekModels()
+        try await model.synchronize()
+        XCTAssertNil(model.focusedTarget)
+        XCTAssertEqual(model.nextContext, .regular)
+        let requests = await api.requests
+        XCTAssertTrue(requests.isEmpty)
+    }
+
+    func testLostReceiptDoesNotDowngradeFocusedRetryToOrdinaryRecall() async throws {
+        let api = TestTransport()
+        await api.focusedModels()
+        let (model, _) = try await makeModel(api)
+        model.chooseChatModel(AssistantModel.flash)
+        await api.setError(.message("响应中断"))
+        model.nextContext = .focused(AssistantModel.flash)
+        model.draft = "我的票号是多少"
+        await model.send()
+        let original = try XCTUnwrap(model.pending)
+        XCTAssertEqual(original.focused_memory, true)
+        await api.deepSeekModels()
+        try await model.synchronize()
+        await model.retryPending()
+        XCTAssertEqual(model.pending?.request_id, original.request_id)
+        let old = await api.requests
+        XCTAssertEqual(old.count, 1)
+        await api.focusedModels()
+        try await model.synchronize()
+        await model.retryPending()
+        let retried = await api.requests
+        XCTAssertEqual(retried.count, 2)
+        XCTAssertTrue(retried.allSatisfy { $0.request_id == original.request_id && $0.focused_memory == true })
+        XCTAssertNil(model.pending)
+    }
+
     func testHybridConsentBindsOneQuestionToLocalModels() async throws {
         let transport = TestTransport()
         await transport.rankingModels()

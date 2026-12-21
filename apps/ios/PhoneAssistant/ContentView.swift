@@ -77,7 +77,9 @@ struct ContentView: View {
                                 Label("看图提问 · 仅保留文字", systemImage: "photo").font(.caption).foregroundStyle(.secondary)
                             }
                             if let route = turn.recall_route {
-                                Text(route == "reranked" ? "已用本地模型重排记忆" :
+                                Text(route == "focused" ? "已按关键词精简记忆" :
+                                     route == "focused_empty" ? "精简检索未找到明确匹配的记忆" :
+                                     route == "reranked" ? "已用本地模型重排记忆" :
                                      route == "fallback" ? "重排不可用，已按关键词检索" : "本次仅需关键词检索")
                                     .font(.caption).foregroundStyle(.secondary)
                             }

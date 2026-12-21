@@ -2,7 +2,12 @@ import SwiftUI
 
 struct ChatContextMenu: View {
     @EnvironmentObject private var model: AssistantModel
-    @State private var consent = false
+    private struct MemoryConsent {
+        let model: String?
+        let focused: Bool
+        let generation: Int
+    }
+    @State private var consent: MemoryConsent?
     private struct RankingConsent {
         let model: String
         let ranker: String
@@ -14,6 +19,7 @@ struct ChatContextMenu: View {
         switch model.nextContext {
         case .regular: return "普通消息"
         case .recall: return "本次带上相关记忆"
+        case .focused: return "本次精简检索记忆"
         case .hybrid: return "本次用本地模型筛选记忆"
         case .temporary: return "本次只保留聊天记录，不参与整理"
         }
@@ -22,7 +28,14 @@ struct ChatContextMenu: View {
     var body: some View {
         Menu {
             Button("普通消息") { model.nextContext = .regular }
-            Button("本次使用已确认记忆") { consent = true }
+            Button("本次使用已确认记忆") {
+                consent = MemoryConsent(model: model.chatModel, focused: false, generation: model.connectionGeneration)
+            }
+            if let target = model.focusedTarget {
+                Button("本次精简检索记忆（实验）") {
+                    consent = MemoryConsent(model: target, focused: true, generation: model.connectionGeneration)
+                }.accessibilityIdentifier("chooseFocusedMemory")
+            }
             if let name = model.hybridTarget, let recipient = model.chatModel {
                 Button("本次使用混合检索（实验）") {
                     rankingConsent = RankingConsent(model: recipient, ranker: name, generation: model.connectionGeneration)
@@ -49,11 +62,23 @@ struct ChatContextMenu: View {
                     ? "本地对话模型 \(chosen.model) 最多收到 4 条已确认的相关摘录，可能包含私密或仅本地记忆。"
                     : "云端模型 \(chosen.model) 将收到问题和最多 4 条已确认的相关摘录，排除私密和仅本地记忆。"))
         }
-        .alert("本次使用记忆？", isPresented: $consent) {
-            Button("允许一次") { model.nextContext = .recall }
+        .alert(consent?.focused == true ? "本次精简检索记忆？" : "本次使用记忆？", isPresented: Binding(
+            get: { consent != nil }, set: { if !$0 { consent = nil } }
+        ), presenting: consent) { chosen in
+            Button("允许一次") {
+                guard chosen.generation == model.connectionGeneration, chosen.model == model.chatModel,
+                      model.isConnected, model.hasMemory else { return }
+                if !chosen.focused { model.nextContext = .recall }
+                else if let target = model.focusedTarget, target == chosen.model { model.nextContext = .focused(target) }
+            }
             Button("取消", role: .cancel) {}
-        } message: {
-            Text("本次提问会将最多 4 条已确认记忆的相关摘录交给当前模型 \(model.chatModel ?? "")。使用云端模型时，电脑会过滤标有「仅本地模型」的记忆，再将其余摘录发送到服务商。")
+        } message: { chosen in
+            let destination = chosen.model ?? "当前模型"
+            let scope = model.isDemo || destination.hasPrefix("ollama/")
+                ? "本地对话可能包含私密或仅本地记忆。"
+                : "云端对话排除私密和仅本地记忆，按所选模型计费。"
+            let method = chosen.focused ? "电脑用关键词和时间筛选，简短追问可参考上一条提问。不调用额外模型，换个说法可能找不到。" : ""
+            Text("\(method)\(destination) 最多收到 4 条已确认的记忆摘录。\(scope)")
         }
     }
 }

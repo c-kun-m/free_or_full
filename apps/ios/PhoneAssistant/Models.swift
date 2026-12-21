@@ -45,6 +45,7 @@ struct ChatCommand: Codable, Sendable {
     // Only a local pending marker. Never retry this as a text message.
     var image_only: Bool? = nil
     var embedding_model: String? = nil
+    var focused_memory: Bool? = nil
 }
 struct ImageChatUpload: Encodable, Sendable {
     let request_id: String
@@ -114,6 +115,7 @@ struct ServiceInfo: Decodable, Sendable {
         let embedding_model: String?
         let hybrid_models: [String]?
         let memory: Bool?
+        let focused_memory: Bool?
         let stop_by_request: Bool?
         let stop_signal: Bool?
         let expense_sync: Bool?

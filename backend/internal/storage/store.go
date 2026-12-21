@@ -123,6 +123,7 @@ type Command struct {
 	Prompt         string `json:"prompt"`
 	ModelID        string `json:"model_id,omitempty"`
 	UseMemory      bool   `json:"use_memory,omitempty"`
+	FocusedMemory  bool   `json:"focused_memory,omitempty"`
 	EmbeddingModel string `json:"embedding_model,omitempty"`
 	Temporary      bool   `json:"temporary,omitempty"`
 	ConversationID string `json:"conversation_id"`

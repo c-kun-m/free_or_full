@@ -17,6 +17,7 @@ final class AssistantModel: ObservableObject {
     @Published private(set) var supportsBook = false
     @Published private(set) var supportsRevocation = false
     @Published private(set) var supportsResearchNotices = false
+    @Published private(set) var supportsFocusedMemory = false
     @Published private(set) var deviceID: String?
     @Published private(set) var bookBinding: String?
     @Published private(set) var didRestore = false
@@ -39,13 +40,17 @@ final class AssistantModel: ObservableObject {
               embeddingModel?.hasPrefix("ollama/") == true else { return nil }
         return embeddingModel
     }
-    enum ContextChoice: Equatable { case regular, recall, hybrid(String), temporary }
+    var focusedTarget: String? {
+        guard supportsFocusedMemory, hasMemory, isConnected, isPaired, agentConfigured, !isPairing else { return nil }
+        return chatModel
+    }
+    enum ContextChoice: Equatable { case regular, recall, focused(String), hybrid(String), temporary }
     @Published var nextContext: ContextChoice = .regular
     // An abandoned question cannot grant a different question access to
     // memories. A request to skip context is more restrictive and survives.
     func releaseMemoryConsent() {
         switch nextContext {
-        case .hybrid, .recall: nextContext = .regular
+        case .hybrid, .focused, .recall: nextContext = .regular
         case .regular, .temporary: break
         }
     }
@@ -218,6 +223,7 @@ final class AssistantModel: ObservableObject {
         supportsBook = false
         supportsRevocation = false
         supportsResearchNotices = false
+        supportsFocusedMemory = false
         bookBinding = nil
         stopInFlight = nil
         chatModels = nil
@@ -288,6 +294,7 @@ final class AssistantModel: ObservableObject {
         supportsBook = false
         supportsRevocation = false
         supportsResearchNotices = false
+        supportsFocusedMemory = false
         deviceID = nil
         bookBinding = nil
         stopInFlight = nil
@@ -364,6 +371,10 @@ final class AssistantModel: ObservableObject {
         supportsResearchNotices = info.assistant.research_notices == true
         deviceID = info.assistant.device_id
         hasMemory = info.assistant.memory == true
+        supportsFocusedMemory = hasMemory && info.assistant.focused_memory == true
+        if case .focused(let chosen) = nextContext, !supportsFocusedMemory || chosen != chatModel {
+            nextContext = .regular
+        }
         embeddingModel = info.assistant.embedding_model
         if case .hybrid(let chosen) = nextContext, chosen != embeddingModel || !hybridModels.contains(chatModel ?? "") {
             nextContext = .regular
@@ -482,6 +493,15 @@ final class AssistantModel: ObservableObject {
     }
     func send(narrate: Bool = false) async {
         guard canSend else { return }
+        var focused = false
+        if case .focused(let chosen) = nextContext {
+            guard chosen == focusedTarget else {
+                error = "精简检索或对话模型已变更，请重新确认。问题尚未发送。"
+                nextContext = .regular
+                return
+            }
+            focused = true
+        }
         var ranker: String?
         if case .hybrid(let chosen) = nextContext {
             guard chosen == hybridTarget else {
@@ -495,8 +515,9 @@ final class AssistantModel: ObservableObject {
         silence()
         pendingStop = false
         pending = ChatCommand(request_id: UUID().uuidString, prompt: original, conversation_id: conversation, model_id: chatModel,
-            use_memory: hasMemory && (nextContext == .recall || ranker != nil) ? true : nil,
-            temporary: hasMemory && nextContext == .temporary ? true : nil, embedding_model: ranker)
+            use_memory: hasMemory && (nextContext == .recall || ranker != nil || focused) ? true : nil,
+            temporary: hasMemory && nextContext == .temporary ? true : nil, embedding_model: ranker,
+            focused_memory: focused ? true : nil)
         pendingError = nil
         pendingUncertain = false
         draft = ""
@@ -546,6 +567,13 @@ final class AssistantModel: ObservableObject {
     private func transmit(jpeg: Data?, cloudConsent: Bool = false) async {
         guard !sending, !isPairing, !pendingStop, pendingError == nil, let api, let command = pending else { return }
         guard (command.image_only == true) == (jpeg != nil) else { return }
+        if command.focused_memory == true {
+            guard let target = focusedTarget, command.model_id == target, command.use_memory == true,
+                  command.temporary != true, command.embedding_model == nil, jpeg == nil else {
+                error = "当前电脑或模型无法按之前确认的方式检索记忆。待发送请求已保留，请核对连接或撤销。"
+                return
+            }
+        }
         let expected = connectionGeneration
         let selected = selectionGeneration
         let wasUncertain = jpeg == nil && pendingUncertain

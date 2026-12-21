@@ -197,6 +197,9 @@ func (rt *Runtime) submit(owner, kind string, cmd storage.Command, image, imageD
 	if cmd.Temporary && cmd.UseMemory {
 		return empty, ErrInvalid
 	}
+	if cmd.FocusedMemory && (kind != "chat" || image != nil || !cmd.UseMemory || cmd.EmbeddingModel != "") {
+		return empty, ErrInvalid
+	}
 	if cmd.EmbeddingModel != "" && (kind != "chat" || !cmd.UseMemory || !slices.Contains(rt.HybridModels(), cmd.ModelID) || cmd.EmbeddingModel != rt.EmbeddingModel()) {
 		return empty, ErrInvalid
 	}
@@ -326,7 +329,13 @@ func (rt *Runtime) start(r storage.Record, image []byte) {
 				if local {
 					recall = memory.RecallLocalContext
 				}
-				if r.EmbeddingModel != "" {
+				if r.FocusedMemory {
+					facts, err = rt.recallFocused(ctx, r.Device, r.Prompt, in.History, local)
+					recallRoute = "focused"
+					if len(facts) == 0 {
+						recallRoute = "focused_empty"
+					}
+				} else if r.EmbeddingModel != "" {
 					facts, recallRoute, err = rt.recallWithBudget(ctx, r.Device, r.Prompt, in.History, EmbeddingBudget, local)
 				} else {
 					facts, err = recall(ctx, rt.db.DB, r.Device, r.Prompt)
@@ -335,7 +344,7 @@ func (rt *Runtime) start(r storage.Record, image []byte) {
 					in.MemoryAllowed = rt.memoryGuard(ctx, r.Device, r.Prompt, in.History, local, recallRoute, facts)
 				}
 				if err == nil {
-					in.Prompt = memoryPrompt(r.Prompt, facts, r.EmbeddingModel != "")
+					in.Prompt = memoryPrompt(r.Prompt, facts, r.EmbeddingModel != "" || recallRoute == "focused_empty")
 				}
 			}
 			if profile := rt.personality.Load(); err == nil && profile != nil && !r.Temporary && !rt.Demo() {
