@@ -12,6 +12,7 @@ import (
 // questions. Sharing a single word of a proper name is insufficient.
 type focusScope struct {
 	name      string
+	role      string
 	transit   bool
 	referents []string
 }
@@ -22,6 +23,9 @@ var referenceFillers = strings.Fields("我们 刚才 之前 上次 前面 现在
 
 func restrictFocus(query, previous string) focusScope {
 	var scope focusScope
+	if !ambiguousClause.MatchString(query) {
+		scope.role = explicitRole(query)
+	}
 	if strings.ContainsFunc(query, func(r rune) bool { return unicode.Is(unicode.Han, r) }) {
 		phrase := strings.Join(strings.Fields(strings.ToLower(query)), " ")
 		names := compoundName.FindAllString(phrase, 2)
@@ -41,6 +45,11 @@ func restrictFocus(query, previous string) focusScope {
 }
 
 func (s focusScope) supports(text string) bool {
+	if s.role != "" {
+		if other := explicitRole(text); other != "" && other != s.role {
+			return false
+		}
+	}
 	if s.name != "" && !matchesLabel(text, s.name) {
 		return false
 	}
@@ -82,4 +91,38 @@ func sharedSubject(query string, rows []string) []string {
 		return selected
 	}
 	return rows
+}
+
+var namedRoles = [][]string{
+	{"妈妈", "母亲", "妈"}, {"爸爸", "父亲", "爸"}, {"姐姐", "姐"}, {"妹妹", "妹"},
+	{"哥哥", "哥"}, {"弟弟", "弟"}, {"爷爷", "祖父"}, {"奶奶", "祖母"},
+	{"儿子"}, {"女儿"}, {"妻子", "老婆"}, {"丈夫", "老公"},
+	{"同事"}, {"同学"}, {"朋友"}, {"室友"},
+}
+
+// Only infer an actor from a single explicit subject at the start. A
+// possessive prefix ("我的母亲") does not turn a relative into the speaker.
+func explicitRole(text string) string {
+	text = strings.TrimSpace(text)
+	for _, prefix := range []string{"请问", "请告诉我", "告诉我", "记得", "之前", "上次"} {
+		text = strings.TrimPrefix(text, prefix)
+	}
+	if strings.HasPrefix(text, "我们") || strings.HasPrefix(text, "我和") {
+		return ""
+	}
+	self := strings.HasPrefix(text, "我")
+	if self {
+		text = strings.TrimPrefix(strings.TrimPrefix(text, "我"), "的")
+	}
+	for _, aliases := range namedRoles {
+		for _, role := range aliases {
+			if strings.HasPrefix(text, role) {
+				return aliases[0]
+			}
+		}
+	}
+	if self {
+		return "我"
+	}
+	return ""
 }

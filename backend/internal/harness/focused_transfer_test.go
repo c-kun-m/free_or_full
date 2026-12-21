@@ -91,6 +91,25 @@ func captureTransfer(t *testing.T, suite string, row transferCase, archive bool)
 		sources[note] = i
 	}
 
+	// Also measure the plain topic search separately. This is a diagnostic
+	// upper bound for selection without query expansion, not a model input.
+	pool, err := memory.FocusedCandidates(t.Context(), store.DB, "a", retrievalTopic(row.Query), false)
+	if err != nil || len(pool) > 16 {
+		t.Fatal("invalid literal candidate pool")
+	}
+	toPositions := func(bodies []string) []int {
+		positions := make([]int, 0, len(bodies))
+		for _, body := range bodies {
+			pos, found := sources[body]
+			if !found {
+				t.Fatal("unattributed source")
+			}
+			positions = append(positions, pos)
+		}
+		return positions
+	}
+	literal := toPositions(pool)
+
 	// Fresh conversations share the exact same memory index, including the
 	// order of equally relevant records. Only the per-turn flag changes.
 	for _, variant := range []string{"baseline", "focused"} {
@@ -121,16 +140,8 @@ func captureTransfer(t *testing.T, suite string, row transferCase, archive bool)
 				focused && (len(snippets) > 0) != (final.RecallRoute == "focused") || !focused && final.RecallRoute != "" {
 				t.Fatal("unexpected context, route or permission check")
 			}
-			indices := make([]int, 0, len(snippets))
-			for _, s := range snippets {
-				id, found := sources[s]
-				if !found {
-					t.Fatal("unattributed note in captured prompt")
-				}
-				indices = append(indices, id)
-			}
 			evalLog(t, map[string]any{
-				"id": row.ID, "suite": suite, "variant": variant, "source_indices": indices,
+				"id": row.ID, "suite": suite, "variant": variant, "source_indices": toPositions(snippets), "literal_pool": literal,
 				"archive": count, "calls": probe.calls - calls, "checks": probe.checked - checks,
 				"chars":              utf8.RuneCountInString(strings.Join(snippets, "")),
 				"extra_prompt_chars": utf8.RuneCountInString(final.Output) - utf8.RuneCountInString(row.Query),

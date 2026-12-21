@@ -15,7 +15,8 @@ SUPPORT = ["TestFocusedIndependentQuestions", "TestFocusedHardNegatives", "TestF
            "TestFocusedIgnoresAssistantTextAndRejectsOverlongQueries", "TestFocusedChecksFullUserLabelBeforeUsingTagOnlyMatch",
            "TestFocusedNeverBorrowsTagsFromPrivateDuplicate", "TestFocusedEverydayContexts",
            "TestFocusedScopeRelations", "TestFocusedContextGuardAndNegativeControls", "TestFocusedHabitExclusions",
-           "TestFocusedContextConflicts"]
+           "TestFocusedContextConflicts", "TestFocusedDetailGuards", "TestFocusedDetailPermutations",
+           "TestFocusedDetailOpposites", "TestFocusedWidePoolIsBounded"]
 
 
 def cases():

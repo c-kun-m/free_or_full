@@ -145,7 +145,7 @@ func (h habit) parse(text string) (object string, denied bool) {
 }
 
 func (h habit) recall(lookup lookupFacts) ([]string, error) {
-	// One normal, permission-filtered lookup, still capped at four rows.
+	// One permission-filtered lookup. Keep at most four results after screening.
 	// Use complete situation aliases to find the rows; the second independent
 	// condition is verified on the returned text, never inferred from a tag.
 	// Give indexed bigrams around the action a chance to outrank
@@ -175,7 +175,7 @@ func (h habit) recall(lookup lookupFacts) ([]string, error) {
 	type candidate struct{ row, object string }
 	var positive []candidate
 	var denied, out []string
-	for _, row := range rows[:min(len(rows), 4)] {
+	for _, row := range rows[:min(len(rows), 16)] {
 		object, negative := h.parse(row)
 		if object == "" {
 			continue
@@ -193,5 +193,5 @@ func (h habit) recall(lookup lookupFacts) ([]string, error) {
 			out = append(out, item.row)
 		}
 	}
-	return out, nil
+	return out[:min(len(out), 4)], nil
 }

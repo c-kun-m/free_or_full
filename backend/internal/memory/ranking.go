@@ -44,6 +44,12 @@ ORDER BY s.score DESC,m.priority DESC,m.updated DESC,m.rowid DESC LIMIT 16`
 // filter even though the reranker is local. A private, local-only or actively
 // disputed note may not be disclosed to an additional model.
 func rankingPool(ctx context.Context, db *sql.DB, owner, query string, fullText bool) ([]RankNote, error) {
+	return eligibleRankingPool(ctx, db, owner, query, fullText, false)
+}
+
+// Use the same bounded posting lists for local, in-process evidence selection.
+// An embedding model must continue to go through rankingPool above.
+func eligibleRankingPool(ctx context.Context, db *sql.DB, owner, query string, fullText, local bool) ([]RankNote, error) {
 	tokens := terms(strings.TrimSpace(query), 64)
 	if len(tokens) == 0 {
 		return nil, nil
@@ -62,7 +68,7 @@ func rankingPool(ctx context.Context, db *sql.DB, owner, query string, fullText 
     WHERE m.owner=?1 AND ` + eligibleSQL + `
     ORDER BY s.score DESC,m.priority DESC,m.updated DESC,m.rowid DESC LIMIT 16`
 	load := func(querySQL string) ([]RankNote, error) {
-		rows, err := db.QueryContext(ctx, querySQL, owner, string(keys), false)
+		rows, err := db.QueryContext(ctx, querySQL, owner, string(keys), local)
 		if err != nil {
 			return nil, err
 		}
@@ -94,4 +100,27 @@ func scanRankingPool(rows *sql.Rows, query string, tokens []string, fullText boo
 
 func RankingPool(ctx context.Context, db *sql.DB, owner, query string) ([]RankNote, error) {
 	return rankingPool(ctx, db, owner, query, false)
+}
+
+// FocusedCandidates widens a full four-slot window inside the process only.
+// No partial posting list is ranked. Sparse and single-character queries
+// retain ordinary recall semantics. The caller must narrow to four or fewer
+// excerpts before constructing any prompt and recheck at dispatch.
+func FocusedCandidates(ctx context.Context, db *sql.DB, owner, query string, local bool) ([]string, error) {
+	top, err := recall(ctx, db, owner, query, local)
+	if err != nil || len(top) < 4 {
+		return top, err
+	}
+	pool, err := eligibleRankingPool(ctx, db, owner, query, false, local)
+	if err != nil {
+		return nil, err
+	}
+	if len(pool) <= len(top) {
+		return top, nil
+	}
+	out := make([]string, len(pool))
+	for i, note := range pool {
+		out[i] = note.Text
+	}
+	return out, nil
 }

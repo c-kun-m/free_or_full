@@ -14,6 +14,7 @@ def event(required, notes, indices, variant="focused", archive=0):
     else:
         cost = 0 if variant == "baseline" else len("本次没有找到相关记忆。个人事实不可猜测。\n用户当前的问题：\n")
     return dict(variant=variant, source_indices=indices, archive=archive, chars=n,
+                literal_pool=[] if required is None else [required],
                 extra_prompt_chars=cost, checks=int(bool(indices)), calls=1)
 
 
@@ -58,7 +59,7 @@ class TransferTests(unittest.TestCase):
     def test_source_positions_context_costs_and_dispatch_are_checked(self):
         notes = ["a", "笔记"]
         valid = event(1, notes, [1])
-        for change in (dict(source_indices=[False]), dict(source_indices=[-1]), dict(source_indices=[2]),
+        for change in (dict(source_indices=[False]), dict(source_indices=[-1]), dict(literal_pool=[-1]), dict(source_indices=[2]),
                        dict(source_indices=[1, 1]), dict(calls=2), dict(checks=False), dict(checks=0),
                        dict(archive=False), dict(archive=768), dict(chars=3), dict(extra_prompt_chars=3),
                        dict(source_indices=[0]), dict(variant="wrong")):
@@ -73,11 +74,13 @@ class TransferTests(unittest.TestCase):
         run = complete_capture()
         first = next(row for row in run["events"] if row["source_indices"] and row["variant"] == "focused")
         key = first["suite"] + "/" + first["id"]
-        first.update(event(None, [], []))
+        pool = first["literal_pool"]
+        first.update(event(None, [], []), literal_pool=pool)
         result = summarize(run, SUITES, 0)
         self.assertEqual(result["losses"], [key])
         self.assertEqual(result["hit_losses"], [key])
         self.assertEqual(result["wins"], [])
+        self.assertEqual(result["totals"]["focused"]["lost_from_pool"], 1)
         self.assertEqual(result["totals"]["focused"]["hit"], 98)
         self.assertEqual(result["totals"]["baseline"]["exact"], 128)
         self.assertIn("127/128", describe(result))
@@ -85,7 +88,7 @@ class TransferTests(unittest.TestCase):
 
     def test_broken_pairs_do_not_change_the_denominator(self):
         base = complete_capture()
-        for change in ("missing", "extra", "skip", "failure", "parse", "swapped", "suite"):
+        for change in ("missing", "extra", "skip", "failure", "parse", "swapped", "pool", "suite"):
             run = copy.deepcopy(base)
             first = run["events"][0]
             if change == "missing":
@@ -100,6 +103,8 @@ class TransferTests(unittest.TestCase):
                 run["parse_errors"] = 1
             elif change == "swapped":
                 first["variant"] = "focused"
+            elif change == "pool":
+                first["literal_pool"] = []
             elif change == "suite":
                 first["suite"] = "scope"
             with self.subTest(change=change), self.assertRaises(ValueError):

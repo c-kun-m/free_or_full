@@ -50,10 +50,12 @@ def score(row, expected, archive):
     """Verify the cost counters against the original, i.e. not a reported hit."""
     required, notes = expected
     refs = row["source_indices"]
-    if (not isinstance(refs, list) or len(refs) > 4 or
-            any(type(pos) is not int or not -archive <= pos < len(notes) for pos in refs) or
-            len(set(refs)) != len(refs)):
-        raise ValueError("Invalid or duplicated source position")
+    pool = row.get("literal_pool")
+    for indices, limit in ((refs, 4), (pool, 16)):
+        if (not isinstance(indices, list) or len(indices) > limit or
+                any(type(pos) is not int or not -archive <= pos < len(notes) for pos in indices) or
+                len(set(indices)) != len(indices)):
+            raise ValueError("Invalid or duplicated source position")
     if (row["variant"] not in VARIANTS or type(archive) is not int or archive not in (0, 768) or
             any(type(row[k]) is not int for k in ("archive", "calls", "checks", "chars", "extra_prompt_chars")) or
             row["calls"] != 1 or row["checks"] != int(bool(refs)) or row["archive"] != archive):
@@ -71,7 +73,7 @@ def score(row, expected, archive):
     if row["chars"] != sum(map(len, texts)) or row["extra_prompt_chars"] != len(added):
         raise ValueError("Mismatched context size")
     hit = required is not None and required in refs
-    return dict(required=required is not None, hit=hit, rank=refs.index(required) + 1 if hit else None,
+    return dict(required=required is not None, in_pool=required in pool, hit=hit, rank=refs.index(required) + 1 if hit else None,
                 exact=refs == ([] if required is None else [required]), snippets=len(refs),
                 unmatched=len(refs) - int(hit), archived=sum(i < 0 for i in refs),
                 chars=row["chars"], extra_prompt_chars=row["extra_prompt_chars"])
@@ -80,6 +82,9 @@ def score(row, expected, archive):
 def counts(group):
     rows = list(group)
     return dict(total=len(rows), evidence=sum(r["required"] for r in rows),
+                in_pool=sum(r["in_pool"] for r in rows),
+                lost_from_pool=sum(r["in_pool"] and not r["hit"] for r in rows),
+                gained_outside_pool=sum(not r["in_pool"] and r["hit"] for r in rows),
                 hit=sum(r["hit"] for r in rows), top_one=sum(r["rank"] == 1 for r in rows),
                 irrelevant=sum(not r["required"] and not r["exact"] for r in rows),
                 exact=sum(r["exact"] for r in rows),
@@ -98,6 +103,7 @@ def summarize(run, suites, archive):
     if run["exit"] or run["parse_errors"] or not passed(AUDIT):
         raise ValueError("Go transfer capture incomplete")
     both = {v: {} for v in VARIANTS}
+    pools = {}
     for row in run["events"]:
         key, variant = row["suite"] + "/" + row["id"], row["variant"]
         parent = f"{AUDIT}/{key}"
@@ -106,6 +112,8 @@ def summarize(run, suites, archive):
                 or not passed(parent) or not passed(test)):
             raise ValueError("Skipped, duplicated or mislabeled trial")
         both[variant][key] = score(row, expected[key], archive)
+        if pools.setdefault(key, row["literal_pool"]) != row["literal_pool"]:
+            raise ValueError("Candidate pools differ between variants")
     if any(set(table) != set(expected) for table in both.values()):
         raise ValueError("Missing paired observations")
 
@@ -137,6 +145,10 @@ def describe(result):
             lines.append(f"| {suite} | {label} | {r['hit']}/{a} | {r['top_one']}/{a} | "
                          f"{r['irrelevant']}/{n-a} | {r['exact']}/{n} | {r['unmatched']}/{r['snippets']} | "
                          f"{r['archived']} | {r['chars']} | {r['extra_prompt_chars']} |")
+    focus = result["totals"]["focused"]
+    lines.extend(["", f"仅用题目原意做一次字面查询，最多看 16 条，库内命中 {focus['in_pool']}/{focus['evidence']}。"
+                  f"精简检索漏掉其中 {focus['lost_from_pool']} 条，另外找到了字面查询未覆盖的 {focus['gained_outside_pool']} 条。",
+                  "这次独立查询只用于定位漏查发生在哪一步，候选不会直接发给模型。"])
     for k, label in [("wins", "新增严格通过"), ("losses", "失去严格通过"),
                      ("hit_gains", "新增命中"), ("hit_losses", "丢失证据")]:
         lines.append(f"\n- {label} {len(result[k])} 题" + ("，包括 " + "、".join(result[k]) if result[k] else "") + "。")

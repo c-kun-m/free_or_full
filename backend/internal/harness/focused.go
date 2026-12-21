@@ -21,12 +21,8 @@ func (rt *Runtime) recallFocused(ctx context.Context, owner, query string, histo
 			break
 		}
 	}
-	lookup := memory.RecallContext
-	if local {
-		lookup = memory.RecallLocalContext
-	}
 	return focusEvidence(query, previous, func(q string) ([]string, error) {
-		return lookup(ctx, rt.db.DB, owner, q)
+		return memory.FocusedCandidates(ctx, rt.db.DB, owner, q, local)
 	}, func(text string) ([]string, error) {
 		return memory.RecallLabels(ctx, rt.db.DB, owner, text, local)
 	})
@@ -129,8 +125,8 @@ func focusEvidence(query, previous string, lookup, labels lookupFacts) ([]string
 		if err != nil {
 			return nil, err
 		}
-		out := make([]string, 0, min(4, len(rows)))
-		for _, row := range rows[:min(4, len(rows))] {
+		out := make([]string, 0, min(16, len(rows)))
+		for _, row := range rows[:min(16, len(rows))] {
 			if otherPeriod(topic, row) || memory.Sensitive(row) {
 				continue
 			}
@@ -150,7 +146,10 @@ func focusEvidence(query, previous string, lookup, labels lookupFacts) ([]string
 				out = append(out, row)
 			}
 		}
-		return out, nil
+		if key == topic && subject == "" && previous == "" && !scope.transit {
+			out = selectDetail(topic, out)
+		}
+		return out[:min(4, len(out))], nil
 	}
 	raw, err := bounded(topic)
 	if err != nil {
