@@ -125,7 +125,8 @@ def sources(revision):
                                                                                'scripts/evalkit/inspection.html',
                                                                                'scripts/evalkit/paired_memory.html',
                                                                                'scripts/evalkit/archive_budget.html',
-                                                                               'docs/V06_DEVICE_TEST.html'}):
+                                                                               'docs/V06_DEVICE_TEST.html',
+                                                                               'docs/V010_FIELD_TEST.html'}):
                 raise ValueError(f'unexpected source file {name}')
             data = z.read(member)
             if ((name.endswith('.jpg') or (name.endswith('.png') and not name.startswith('apps/ios/PhoneAssistant/Assets.xcassets/')))

@@ -1,0 +1,321 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; connect-src 'none'; object-src 'none'">
+<title>小管家 · 真机验证记录</title>
+<style>
+:root{color-scheme:light;--ink:#16342f;--muted:#526b64;--green:#086652;--line:#d4e2dc;--pale:#e3f4ed;--red:#ad362a;--sand:#96570c}
+*{box-sizing:border-box}
+body{margin:0;background:#f4f7f4;color:var(--ink);font:16px/1.65 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}
+main{width:min(1060px,94%);margin:0 auto;padding:28px 0 44px}
+header,.row,.controls,.groupTop,.actions,.identity,.tabs,.countLine{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,.groupTop,.row,.countLine{justify-content:space-between}
+.identity{font-size:15px;font-weight:700;letter-spacing:.05em}
+.mark{display:grid;place-items:center;width:38px;height:38px;border-radius:12px;background:var(--green);color:white}
+button,select,summary{font:inherit;cursor:pointer}
+button,select{border:1px solid #c4d6cd;color:var(--ink);background:#fff;min-height:44px;padding:8px 14px;border-radius:11px;font-size:14px;font-weight:600}
+button:hover,select:hover{border-color:var(--green)}
+button:focus-visible,select:focus-visible,summary:focus-visible,a:focus-visible{outline:3px solid #d78834;outline-offset:3px}
+button:disabled{opacity:.46;cursor:default}
+button.primary,.tabs button[aria-pressed=true]{background:var(--green);border-color:var(--green);color:#fff}
+button.clear{border-color:transparent;color:var(--muted);background:transparent}
+.controls,.actions{gap:8px}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(25px,4vw,36px);letter-spacing:.01em;line-height:1.4;margin:9px 0}
+h2{font-size:21px;line-height:1.45}h3{font-weight:650;font-size:16px}
+p,small{color:var(--muted)}p{font-size:14px}small{font-size:13px}
+.panel{border:1px solid var(--line);border-radius:20px;background:white;overflow:hidden}
+.hero{padding:26px 28px;margin:22px 0 14px;display:grid;grid-template-columns:1fr minmax(245px,36%);gap:24px;align-items:center}
+.tag{display:inline-block;border-radius:50px;padding:4px 11px;font-size:13px;font-weight:650;line-height:1.5;color:var(--green);background:var(--pale)}
+.data{font-variant-numeric:tabular-nums;display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.data div{display:flex;flex-direction:column;align-items:center}
+.data strong{font-size:25px;line-height:1.4;font-weight:650}
+.pass{color:var(--green)}.fail{color:var(--red)}.blocked{color:var(--sand)}
+.meter{height:8px;border-radius:10px;overflow:hidden;display:flex;background:#e6ece9;margin:14px 0 10px}
+.meter span:first-child{background:#148267}.meter span:nth-child(2){background:#cd553d}.meter span:last-child{background:#e2a33d}
+#message{min-height:24px;margin-left:6px;font-size:14px}#message.error{color:var(--red)}
+.tabs{margin:16px 0;gap:8px}.tabs button{flex:1}
+.groupTop{padding:20px 24px;background:#fbfcfa;border-bottom:1px solid var(--line)}
+.groupTop p{margin-top:5px}.row{padding:17px 24px;align-items:flex-start}
+.row+.row{border-top:1px solid var(--line)}
+.task{flex:1;min-width:0}.task h3{display:flex;align-items:baseline;gap:9px}
+.code{font:600 12px ui-monospace,monospace;color:#507469}
+.task p{margin-top:5px;max-width:740px}
+select{width:126px;align-self:center}
+select[data-choice=pass]{background:#edf9f3;color:var(--green);border-color:#98cbb5}
+select[data-choice=fail]{background:#fff2ef;color:var(--red);border-color:#e2b3aa}
+select[data-choice=blocked]{background:#fff7e6;color:var(--sand);border-color:#e1c79e}
+details{margin:18px 0 12px}summary{display:list-item;padding:17px 24px;font-weight:650}
+.explain{padding:0 24px 15px}#trials .row{border-top:1px solid var(--line)}
+.countLine{gap:16px;margin-top:7px;font-size:14px;color:var(--green);font-weight:600;font-variant-numeric:tabular-nums}
+footer{margin:18px 4px 0;display:flex;gap:14px;align-items:center;justify-content:space-between}
+footer p{max-width:720px}
+@media(max-width:730px){
+main{padding:16px 0 26px}.hero{display:block;padding:18px;margin-top:16px}.summary{margin-top:18px}
+.row,.groupTop,summary{padding:16px}.explain{padding:0 16px 14px}
+.row{display:block}.task h3{font-size:16px}.row select{width:100%;margin-top:10px}
+.tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+.tabs button{padding:7px 2px;font-size:13px;line-height:1.4}
+.controls,.actions{width:100%}.controls button,.actions button{flex:1;padding:7px}
+.actions{margin-top:12px}.actions button{font-size:13px}footer{flex-wrap:wrap}
+}
+@media print{body{background:white}main{width:100%;padding:0}.panel{border-color:#bbb}.actions,.controls,.tabs,footer button,#message{display:none}.row,.groupTop{break-inside:avoid;padding:8px 12px}.hero{break-inside:avoid}.printGroup+.printGroup{margin-top:10px}select{appearance:none;border:none}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<div class="identity"><span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M19 10c0 5-7 11-7 11S5 15 5 10a7 7 0 1 1 14 0Z"/><circle cx="12" cy="10" r="2.6"/></svg></span>小管家 · 0.10</div>
+<div class="controls"><button id="load">导入记录</button><button id="print">打印</button><button class="primary" id="save">导出记录</button></div>
+<input id="file" type="file" accept=".json,application/json" hidden>
+</header>
+<div class="hero panel">
+<div><span class="tag">仅供真机手工记录</span>
+<h1>足迹与管家实测</h1>
+<p>在电脑浏览器打开这张表，操作 iPhone 后选择实际结果。没有手机时可以先看步骤。页面不会连接手机、读取定位或上传内容。</p>
+</div>
+<div class="summary">
+<div class="data" id="numbers"></div>
+<div class="meter" aria-hidden="true"><span></span><span></span><span></span></div>
+<p id="coverage" aria-live="polite"></p>
+</div>
+</div>
+<p id="message" role="status">进度只在当前页面。关页前可导出，下次导入继续。</p>
+<noscript>请用支持 JavaScript 的浏览器打开本地文件。</noscript>
+<nav class="tabs" aria-label="验证分组" id="tabs"></nav>
+<div id="cases"></div>
+<details class="panel" id="observations">
+<summary>实地累计次数与比率</summary>
+<p class="explain">一次事件只在对应行登记一次。漏提示、错城市或错门店也要计入。没有样本的指标显示为“暂无”，不会算成满分。次数独立于上面的单次检查。</p>
+<div id="trials"></div>
+</details>
+<footer>
+<p>只保存用例编号、所选状态和次数。没有地址、时间、账号、设备编号或输入文字。导出的记录是自报结果，需要人工核对。</p>
+<button id="reset" class="clear">清空当前页</button>
+</footer>
+</main>
+<script id="schema">
+"use strict";
+const groups=[
+ {tab:"独立使用",title:"先确认地点、笔记和影像",hint:"不用配对。先准备两张可丢弃的测试照片和一个短视频。",items:[
+  ["A1","不授权定位也能收藏","今日 → 足迹地图 → 选点。把测试地点存为「想去」，备注写「下次坐窗边」，再选两张照片和一段短视频。保存后只多一个收藏，没有增加到访。"],
+  ["A2","重开后还能看照片和视频","退出并重开 App，从清单找到测试地点，查看备注、照片，播放视频。只检查已成功导入的文件，底图或搜索需要网络。"],
+  ["A3","按笔记检索并核对原记录","在聊天页输入「在收藏里搜窗边」。点开正确地点，把备注改成「坐花园」，搜索旧词不再命中，搜索新词能打开。"],
+  ["A4","区分收藏、笔记和到访","为同一处测试收藏添加两次「来过了」记录，再添一条不计到访的笔记。按月回顾只多一个地点、两条到访。"],
+  ["A5","删除副本不动相册","从测试笔记中只删一张照片。重启后这张不再展示，其他附件可用，系统相册中的原照片仍在。只操作测试副本。"]
+ ]},
+ {tab:"实地到访",title:"核对真实到访与建议时机",hint:"只在自然发生这些场景时记录。未授权或没遇到该场景就选「条件不足」。",items:[
+  ["B1","城市与商户分店准确","在熟悉的公共地点使用前台定位，核对城市、分店和图钉。存在同名商户时可人工区分，换店后不会覆盖原收藏。"],
+  ["B2","首访确认与重复到访","使用「发现后确认」到达未点亮城市，确认建议，重开并再次定位。只出现一次首次到访，不会自动把某家店标成去过。"],
+  ["B3","自动点亮新城市","若愿意，出发前打开后台发现和自动点亮，并授予始终和精确定位。自然停留至少 20 分钟并离开后再检查。系统可能延迟。观察期结束后记录发现或漏记，勿以过市界的瞬间为准。"],
+  ["B4","附近建议指向正确分店","开启附近建议。在无临近行程、没有收到过当天推荐的时段，先在地图取得精确位置，再回聊天。若有符合半径的想去收藏，应能打开正确地点，重复进入不再同日打扰。"],
+  ["B5","免打扰与撤权有效","在设置的安静时段核对无推荐。若愿意撤回定位，重开 App 后未确认的位置提示应消失，已收藏的地点和手动记录仍可查询。"]
+ ]},
+ {tab:"语音与电脑",title:"检查语音打断、连接和权限",hint:"先做本机操作。电脑相关项只在你已有配对时进行，模型请求可能产生费用。",items:[
+  ["C1","语音查本机记录","在 App 内手动开麦，问「我今年去过哪些城市」。核对显示的文字与地图回顾相符。只使用测试数据。"],
+  ["C2","打断朗读后只处理新问题","在支持的机型上启用朗读与朗读中打断。让管家朗读较长答复，再插话。旧答复应停下，后续只回答新问题。未开启这些功能时保留未测。"],
+  ["C3","通话打断与恢复","如自然遇到通话，确认管家让出音频。通话结束后按界面提示重新开麦，不重复提交上一句。无需为测试拨出电话。"],
+  ["C4","单次记忆授权按时失效","已配对时选择一次精简检索，但不发送。清空草稿或改用本机指令，检查下一条消息未沿用授权。不要输入个人秘密。"],
+  ["C5","研究有新结果与失效处理","若已有测试委托，可在授权后查看完成提示。点开应对应原任务。已读或已删除的结果不重复提醒、不重跑。没有任务时无需为此付费。"]
+ ]}
+];
+const trialRows=[
+ ["city","首次到访发现率","已提前开启自动点亮并满足停留时间。按亲自确认的首访城市记录，不能只统计收到系统事件的城市。","正确点亮","漏记或错记"],
+ ["near","附近推荐正确率","实际收到的一条附近推荐。核对真实收藏、门店、直线距离及打开的地点。","全部相符","有错或重复"],
+ ["quiet","免打扰误报率","进入聊天时处于安静时段或行程冲突。每个独立观察窗口只记一次。","保持安静","不应出现却出现"],
+ ["resume","本机记录恢复率","每次保存测试笔记并重启后核对，确认原文字与所有已导入文件都可读取。","完整恢复","丢失或打不开"]
+];
+const choices={todo:"未测",pass:"通过",fail:"未通过",blocked:"条件不足"};
+const ids=groups.flatMap(group=>group.items.map(item=>item[0]));
+const trialIDs=trialRows.map(item=>item[0]);
+function blank(){
+ return {format:"pa-field-010-v1",
+  checks:Object.fromEntries(ids.map(key=>[key,"todo"])),
+  trials:Object.fromEntries(trialIDs.map(key=>[key,[0,0]]))};
+}
+function shaped(value,keys){
+ return !!value && typeof value==="object" && !Array.isArray(value) &&
+  Object.keys(value).length===keys.length && keys.every(key=>Object.hasOwn(value,key));
+}
+function parseSheet(raw){
+ if(typeof raw!=="string"||raw.length>4096)throw Error("size");
+ const d=JSON.parse(raw);
+ if(!shaped(d,["format","checks","trials"])||d.format!==blank().format||
+    !shaped(d.checks,ids)||!shaped(d.trials,trialIDs))throw Error("format");
+ const result=blank();
+ for(const key of ids){
+  const state=d.checks[key];
+  if(typeof state!=="string"||!Object.hasOwn(choices,state))throw Error("outcome");
+  result.checks[key]=state;
+ }
+ for(const key of trialIDs){
+  const pair=d.trials[key];
+  if(!Array.isArray(pair)||pair.length!==2||pair.some(n=>!Number.isSafeInteger(n)||n<0||n>9999)) throw Error("count");
+  result.trials[key]=pair;
+ }
+ return result;
+}
+function tally(data,keys=ids){
+ const totals={todo:0,pass:0,fail:0,blocked:0};
+ for(const key of keys)totals[data.checks[key]]++;
+ return totals;
+}
+function ratio(key,pair){
+ const total=pair[0]+pair[1],n=pair[key==="quiet"?1:0];
+ if(!total)return "暂无";
+ const value=n*100/total;
+ const label=value>0&&value<0.1?"<0.1%":value<100&&value>99.9?">99.9%":Number(value.toFixed(1))+"%";
+ return n+"/"+total+" · "+label;
+}
+</script>
+<script>
+"use strict";
+const byID=id=>document.getElementById(id);
+const node=(name,text,klass)=>{
+ const e=document.createElement(name);
+ if(text!==undefined)e.textContent=text;
+ if(klass)e.className=klass;
+ return e;
+};
+const button=(title,run)=>{const b=node("button",title);b.type="button";b.addEventListener("click",run);return b;};
+let state=blank(),active=0,dirty=false,version=0,historyStack=[];
+function notify(text,error=false){
+ byID("message").textContent=text;
+ byID("message").classList.toggle("error",error);
+}
+function summary(){
+ const n=tally(state);
+ byID("numbers").replaceChildren(...["pass","fail","blocked","todo"].map(key=>{
+  const d=node("div");d.append(node("strong",n[key],key),node("small",choices[key]));return d;
+ }));
+ document.querySelectorAll(".meter span").forEach((span,i)=>{span.style.width=(100*n[["pass","fail","blocked"][i]]/ids.length)+"%"});
+ byID("coverage").textContent="通过 "+n.pass+" / "+ids.length+" 项 · 仍需验证 "+(n.blocked+n.todo)+" 项";
+ groups.forEach((group,index)=>{
+  const v=tally(state,group.items.map(item=>item[0]));
+  const badge=byID("progress"+index);
+  if(badge)badge.textContent="已测 "+(v.pass+v.fail)+" / "+group.items.length;
+ });
+}
+function changed(){
+ dirty=true;version++;
+ notify("本页已有改动。离开前请导出记录。");
+ summary();
+}
+function section(group,i){
+ const section=node("section",undefined,"panel printGroup");
+ section.setAttribute("aria-labelledby","group"+i);
+ const top=node("div",undefined,"groupTop"),copy=node("div"),title=node("h2",group.title);
+ title.id="group"+i;copy.append(title,node("p",group.hint));
+ const progress=node("span","", "tag");progress.id="progress"+i;
+ top.append(copy,progress);section.append(top);
+ for(const [id,name,method]of group.items){
+  const row=node("div",undefined,"row"),info=node("div",undefined,"task"),h=node("h3");
+  h.append(node("span",id,"code"),node("span",name));
+  info.append(h,node("p",method));
+  const select=node("select");
+  select.id=id;select.setAttribute("aria-label",id+" "+name);
+  for(const key of Object.keys(choices))select.append(new Option(choices[key],key));
+  select.value=select.dataset.choice=state.checks[id];
+  select.addEventListener("change",()=>{
+   state.checks[id]=select.dataset.choice=select.value;
+   changed();
+  });
+  row.append(info,select);section.append(row);
+ }
+ return section;
+}
+function showCases(printAll=false){
+ byID("cases").replaceChildren(...(printAll?groups.map(section):[section(groups[active],active)]));
+ for(const [index,b]of [...byID("tabs").children].entries())b.setAttribute("aria-pressed",String(index===active));
+ summary();
+}
+groups.forEach((group,i)=>byID("tabs").append(button(group.tab,()=>{active=i;showCases()})));
+function refreshCounts(){
+ for(const [key,,,good,bad]of trialRows){
+  const pair=state.trials[key];
+  byID("total"+key).textContent=ratio(key,pair);
+  byID(key+"0").textContent=good+" "+pair[0]+" ＋";
+  byID(key+"1").textContent=bad+" "+pair[1]+" ＋";
+  for(let i=0;i<2;i++)byID(key+i).disabled=pair[i]>=9999;
+  byID("undo"+key).disabled=!historyStack.some(r=>r[0]===key);
+  for(let i=0;i<2;i++)byID("minus"+key+i).disabled=pair[i]===0;
+ }
+}
+function countActions(key,labels){
+ const controls=node("div",undefined,"actions");
+ for(let i=0;i<2;i++){
+  const add=button(labels[i],()=>{
+   if(state.trials[key][i]>=9999)return;
+   state.trials[key][i]++;
+   historyStack.push([key,i]);if(historyStack.length>100)historyStack.shift();
+   refreshCounts();changed();
+  });
+  add.id=key+i;
+  const minus=button("−",()=>{
+   if(!state.trials[key][i])return;
+   state.trials[key][i]--;
+   historyStack=historyStack.filter(row=>row[0]!==key);
+   refreshCounts();changed();
+  });
+  minus.id="minus"+key+i;
+  minus.setAttribute("aria-label",labels[i]+"减少一次");
+  controls.append(minus,add);
+ }
+ const undo=button("撤销",()=>{
+  const last=historyStack.map(r=>r[0]).lastIndexOf(key);
+  if(last<0)return;
+  const [,index]=historyStack.splice(last,1)[0];
+  state.trials[key][index]--;
+  refreshCounts();changed();
+ });
+ undo.id="undo"+key;undo.setAttribute("aria-label","撤销本行最近一次新增");
+ controls.append(undo);return controls;
+}
+for(const [key,name,method,good,bad]of trialRows){
+ const row=node("div",undefined,"row"),info=node("div",undefined,"task");
+ const total=node("div",undefined,"countLine");total.id="total"+key;total.setAttribute("aria-live","polite");
+ info.append(node("h3",name),node("p",method),total);
+ row.append(info,countActions(key,[good,bad]));byID("trials").append(row);
+}
+function replace(data){
+ state=data;historyStack=[];version++;dirty=false;
+ showCases();refreshCounts();
+}
+byID("save").addEventListener("click",()=>{
+ const raw=JSON.stringify(state,null,2);
+ try{
+  parseSheet(raw);
+  const url=URL.createObjectURL(new Blob([raw],{type:"application/json"}));
+  const a=node("a");a.download="小管家-真机验证.json";a.href=url;document.body.append(a);
+  a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);
+  dirty=false;notify("已请求下载。关页前请确认文件已保存，或使用打印保留记录。");
+ }catch{notify("导出未完成。保留本页，可使用打印。",true)}
+});
+byID("load").addEventListener("click",()=>byID("file").click());
+byID("file").addEventListener("change",async event=>{
+ const file=event.currentTarget.files[0];event.currentTarget.value="";
+ if(!file)return;
+ const start=version;
+ try{
+  if(file.size>4096)throw Error("size");
+  const data=parseSheet(await file.text());
+  if(start!==version){notify("读取期间出现新改动。已保留当前记录，请重新选择文件。",true);return}
+  if(dirty&&!confirm("导入将替换本页未导出的选择和次数。要继续吗？"))return;
+  replace(data);notify("已导入本版真机记录。");
+ }catch{notify("文件不符合本版记录格式。已保留当前记录。",true)}
+});
+byID("reset").addEventListener("click",()=>{
+ if(confirm("只清空本页的手工记录，不影响手机或已导出的文件。确认清空吗？")){
+  replace(blank());notify("已清空本页。");
+ }
+});
+let expanded=false;
+window.addEventListener("beforeprint",()=>{expanded=byID("observations").open;byID("observations").open=true;showCases(true)});
+window.addEventListener("afterprint",()=>{byID("observations").open=expanded;showCases()});
+byID("print").addEventListener("click",()=>window.print());
+window.addEventListener("beforeunload",e=>{if(dirty){e.preventDefault();e.returnValue=""}});
+replace(blank());
+</script>
+</body>
+</html>
