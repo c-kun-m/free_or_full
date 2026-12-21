@@ -14,6 +14,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,6 +24,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 	"phoneassistant/internal/harness"
+	"phoneassistant/internal/modelid"
 	"phoneassistant/internal/storage"
 )
 
@@ -61,11 +63,15 @@ func New(ctx context.Context, db *storage.Store, rt *harness.Runtime) (*API, str
 		}
 		info := map[string]any{"configured": true, "framework": "native", "demo": rt.Demo(), "chat_models": rt.ChatModels(), "memory": true, "stop_by_request": true, "expense_sync": true, "device_revoke": true, "device_id": owner}
 		info["stop_signal"] = true
+		if !rt.Demo() && slices.Contains(rt.ChatModels(), modelid.Flash) {
+			info["recommended_model"] = modelid.Flash
+		}
 		if names := rt.VisionModels(); len(names) > 0 {
 			info["vision_models"] = names
 		}
 		if name := rt.EmbeddingModel(); name != "" {
 			info["embedding_model"] = name
+			info["hybrid_models"] = rt.HybridModels()
 		}
 		send(w, 200, map[string]any{"protocol_version": 1, "project_name": name, "assistant": info})
 		return nil

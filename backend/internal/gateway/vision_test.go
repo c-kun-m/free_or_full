@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"phoneassistant/internal/harness"
+	"phoneassistant/internal/modelid"
 	"phoneassistant/internal/storage"
 )
 
@@ -23,7 +24,7 @@ type visionProbe struct {
 }
 
 func (p *visionProbe) VisionModels() []string {
-	return []string{"ollama/eye", "openai/blocked", "ollama/unknown"}
+	return []string{"ollama/eye", "openai/blocked", "ollama/unknown", modelid.Flash, modelid.Pro}
 }
 func (p *visionProbe) Generate(ctx context.Context, in harness.Input, emit func(string) error) (harness.Response, error) {
 	p.received <- in
@@ -157,4 +158,48 @@ func TestImageChatOffByDefault(t *testing.T) {
 	if _, ok := body.Assistant["vision_models"]; ok {
 		t.Fatal("demo advertised vision")
 	}
+}
+
+func TestDeepSeekPhotoRequiresMatchingConsentAndCannotReplay(t *testing.T) {
+	db, err := storage.Open(filepath.Join(t.TempDir(), "cloud.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.DB.Close()
+	p := &visionProbe{make(chan harness.Input, 4), make(chan struct{})}
+	rt := harness.NewLive(db, p, []string{modelid.Flash, modelid.Pro, "ollama/eye"})
+	defer rt.Close()
+	api, code := New(t.Context(), db, rt)
+	c := &client{t: t, api: api}
+	c.pair(code)
+	if !slices.Equal(rt.VisionModels(), []string{"ollama/eye", modelid.Flash}) {
+		t.Fatal("unapproved model for photos")
+	}
+	const path = "/v2/image-chats"
+	req := harness.ImageRequest{RequestID: "one-image", ModelID: modelid.Flash, Prompt: "what?", JPEG: append(testJPEG(t, 16), []byte("private-tail")...)}
+	c.call("POST", path, req, 403, nil)
+	req.CloudConsent = true
+	for _, name := range []string{modelid.Pro, "ollama/eye"} {
+		bad := req
+		bad.ModelID = name
+		c.call("POST", path, bad, 403, nil)
+	}
+	var turn, again storage.Record
+	c.call("POST", path, req, 202, &turn)
+	select {
+	case in := <-p.received:
+		if in.Model != modelid.Flash || len(in.ImageJPEG) == 0 || bytes.Contains(in.ImageJPEG, []byte("private-tail")) || len(in.History) > 0 ||
+			in.MemoryAllowed != nil || in.ReportUsage == nil || !turn.Temporary || !turn.HasImage {
+			t.Fatal("image not isolated")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("missing single dispatch")
+	}
+	c.call("POST", path, req, 202, &again)
+	if again.ID != turn.ID || len(p.received) > 0 {
+		t.Fatal("image uploaded twice")
+	}
+	req.CloudConsent = false
+	c.call("POST", path, req, 403, nil)
+	c.call("POST", "/v1/chats/"+turn.ID+"/cancel", nil, 200, nil)
 }

@@ -1,10 +1,10 @@
 # Go 服务、iOS 模型选择与后台用量
 
-**0.5 · 2026-12-19 · 本地预览版**　[快速体验](V05_HANDOFF.md) · [本轮验证和限制](V05_VALIDATION.md)
+**[0.9 模型配置](V09_DEEPSEEK.md)**　[0.5 快速体验](V05_HANDOFF.md) · [本轮验证和限制](V05_VALIDATION.md)
 
 [架构基线](HARNESS_IMPLEMENTATION.md) · [模型与用量规范](MODEL_BUDGET.md) · [旧版 iOS 验收记录](IOS_CLIENT_MODULE.md)
 
-Go 服务有两种启动方式。`--demo` 使用模拟模型，显式指定模型时才启用真实适配器。即使使用相同的 `--data`，两种方式也使用不同的证书、数据库和设备令牌，需要分别配对。新服务不接受手机传来的 Shell 命令。用户配置独立 Codex 可执行文件、专用登录目录与回合上限后，可授权[只读单步研究](BACKGROUND_BUDGET.md)。原有 TypeScript 服务继续可用。
+Go 服务有两种启动方式。`--demo` 使用模拟模型。0.9 起，无模型参数时使用 DeepSeek，缺少凭据会在监听前退出。显式选择其他模型时仅启用列出的适配器。即使使用相同的 `--data`，两种方式也使用不同的证书、数据库和设备令牌，需要分别配对。新服务不接受手机传来的 Shell 命令。用户配置独立 Codex 可执行文件、专用登录目录与回合上限后，可授权[只读单步研究](BACKGROUND_BUDGET.md)。原有 TypeScript 服务继续可用。
 
 | 选择 | 对话与语音转写后的文字 | 后台分析 |
 |---|---|---|
@@ -48,7 +48,7 @@ Go 服务有两种启动方式。`--demo` 使用模拟模型，显式指定模�
 
 Windows 使用 `.\.local\assistant.exe` 和相同参数。配对手机时同样需要指定 `--listen 电脑内网IPv4:4319`。只在可信局域网内开放。真实模式默认使用 `.local/go-live`。配对后的手机会取得电脑配置的对话调用权，前台请求没有后台次数或费用保护。请妥善保管配对信息和本地文件。
 
-- DeepSeek 从电脑进程读取 `DEEPSEEK_API_KEY`，启动参数为 `--deepseek deepseek-flash`。使用流式聊天接口，关闭思考模式。默认不开放后台计费。Flash 需另配电脑和设备上限，见[启用步骤](BACKGROUND_BUDGET.md)。
+- DeepSeek 从电脑进程读取 `DEEPSEEK_API_KEY` 或 `ds-apikey`，也可用 `--deepseek deepseek-flash` 只提供 Flash。使用流式聊天接口，Flash 关闭思考模式，Pro 使用低强度推理。默认不开放后台计费。Flash 需另配电脑和设备上限，见[启用步骤](BACKGROUND_BUDGET.md)。
 - OpenAI 从电脑进程读取 `OPENAI_API_KEY`，通过 [Responses 流式接口](https://developers.openai.com/api/docs/guides/streaming-responses/)调用，设置 `store=false`。[OpenAI API 和 ChatGPT 分开计费](https://help.openai.com/en/articles/9039756-managing-billing-for-chatgpt-and-the-api-platform)。尚未接入 ChatGPT 套餐登录，也不读取桌面 Codex 登录信息。
 - Gemini 使用 `GEMINI_API_KEY` 和 [streamGenerateContent](https://ai.google.dev/api/generate-content)。三个云端适配器使用固定官方域名，拒绝重定向。不会将密钥、标注为思考的片段或供应商原始错误文本交给手机。
 - Ollama 只访问 `127.0.0.1:11434`。按[官方离线配置说明](https://docs.ollama.com/faq#how-do-i-disable-ollamas-cloud-features)设置 **Ollama 服务进程**的 `OLLAMA_NO_CLOUD=1`，重启并确认离线模式。传给助手进程的同名变量无法替代服务端设置。发送文本前检查 `/api/show`，拒绝标明云端转发或缺少本地模型元数据的模型。助手无法证明电脑上的第三方服务是否遵守离线设置。模型生成使用 [Ollama 聊天接口](https://docs.ollama.com/api/chat)。

@@ -3,7 +3,12 @@ import SwiftUI
 struct ChatContextMenu: View {
     @EnvironmentObject private var model: AssistantModel
     @State private var consent = false
-    @State private var rankingConsent: String?
+    private struct RankingConsent {
+        let model: String
+        let ranker: String
+        let generation: Int
+    }
+    @State private var rankingConsent: RankingConsent?
 
     private var label: String {
         switch model.nextContext {
@@ -18,8 +23,10 @@ struct ChatContextMenu: View {
         Menu {
             Button("普通消息") { model.nextContext = .regular }
             Button("本次使用已确认记忆") { consent = true }
-            if let name = model.hybridTarget {
-                Button("本次使用混合检索（实验）") { rankingConsent = name }
+            if let name = model.hybridTarget, let recipient = model.chatModel {
+                Button("本次使用混合检索（实验）") {
+                    rankingConsent = RankingConsent(model: recipient, ranker: name, generation: model.connectionGeneration)
+                }
                     .accessibilityIdentifier("chooseHybridMemory")
             }
             Button("本次跳过上下文和整理，保留聊天记录") { model.nextContext = .temporary }
@@ -32,11 +39,15 @@ struct ChatContextMenu: View {
             get: { rankingConsent != nil }, set: { if !$0 { rankingConsent = nil } }
         ), presenting: rankingConsent) { chosen in
             Button("允许一次") {
-                if chosen == model.hybridTarget { model.nextContext = .hybrid(chosen) }
+                if chosen.generation == model.connectionGeneration && chosen.model == model.chatModel &&
+                    chosen.ranker == model.hybridTarget { model.nextContext = .hybrid(chosen.ranker) }
             }
             Button("取消", role: .cancel) {}
         } message: { chosen in
-            Text("候选较多时，把当前问题和最多 16 条摘录交给电脑上的 \(chosen) 排序，排除私密和仅本地记忆。对话模型 \(model.chatModel ?? "") 最多收到 4 条已确认的相关摘录，可能包含私密或仅本地记忆。超时会回到关键词检索。")
+            Text("候选较多时，把当前问题和最多 16 条非私密、可分享的摘录交给电脑上的 \(chosen.ranker) 排序。超时改用关键词检索。" +
+                 (chosen.model.hasPrefix("ollama/")
+                    ? "本地对话模型 \(chosen.model) 最多收到 4 条已确认的相关摘录，可能包含私密或仅本地记忆。"
+                    : "云端模型 \(chosen.model) 将收到问题和最多 4 条已确认的相关摘录，排除私密和仅本地记忆。"))
         }
         .alert("本次使用记忆？", isPresented: $consent) {
             Button("允许一次") { model.nextContext = .recall }

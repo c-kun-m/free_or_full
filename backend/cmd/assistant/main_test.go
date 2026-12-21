@@ -15,17 +15,21 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"phoneassistant/internal/modelid"
 )
 
 func TestStartupValidationBeforeSideEffects(t *testing.T) {
-	for _, k := range []string{"DEEPSEEK_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"} {
+	for _, k := range []string{"DEEPSEEK_API_KEY", "ds-apikey", "OPENAI_API_KEY", "GEMINI_API_KEY"} {
 		t.Setenv(k, "")
 	}
 	for _, args := range [][]string{
-		{"--version", "--demo"}, {"--unknown"}, {"--demo", "trailing"},
+		{}, {"--version", "--demo"}, {"--unknown"}, {"--demo", "trailing"},
+		{"--demo", "--deepseek-vision"}, {"--ollama-local", "eye", "--deepseek-vision"},
 		{"--demo", "--deepseek", "deepseek-flash"}, {"--demo", "--research-dir", "."},
 		{"--demo", "--ollama-vision", "eye"}, {"--demo", "--ollama-embedding", "rank"},
 		{"--ollama-local", "chat", "--ollama-vision", "eye"},
@@ -53,7 +57,7 @@ func TestStartupValidationBeforeSideEffects(t *testing.T) {
 		}
 	}
 	var b bytes.Buffer
-	if err := run(t.Context(), []string{"--version"}, &b); err != nil || !strings.HasPrefix(b.String(), "Phone Assistant 0.8.0 ") {
+	if err := run(t.Context(), []string{"--version"}, &b); err != nil || !strings.HasPrefix(b.String(), "Phone Assistant 0.9.0 ") {
 		t.Fatal("incorrect version output")
 	}
 }
@@ -257,5 +261,63 @@ func TestDamagedIdentityIsNotSilentlyReplaced(t *testing.T) {
 	after, err := os.ReadFile(file)
 	if err != nil || !bytes.Equal(bad, after) {
 		t.Fatal("identity unexpectedly overwritten")
+	}
+}
+
+func TestDesktopDefaultsAndCredentialIsolation(t *testing.T) {
+	t.Setenv("DEEPSEEK_API_KEY", "")
+	t.Setenv("ds-apikey", "synthetic-alias-only")
+	t.Setenv("OPENAI_API_KEY", "synthetic-not-selected")
+	for _, arg := range []string{"--ollama-local=", "--ollama-vision=", "--ollama-embedding=", "--ollama-embedding=rank", "--deepseek=", "--openai="} {
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		if err := run(ctx, []string{arg, "--listen", "127.0.0.1:0", "--data", t.TempDir()}, io.Discard); err == nil {
+			t.Fatalf("empty or partial option enabled implicit cloud chat: %s", arg)
+		}
+	}
+	cases := []struct {
+		label     string
+		args      []string
+		chat      []string
+		vision    []string
+		rank      string
+		recommend string
+	}{
+		{"defaults", nil, []string{modelid.Flash, modelid.Pro}, nil, "", modelid.Flash},
+		{"photos", []string{"--deepseek-vision"}, []string{modelid.Flash, modelid.Pro}, []string{modelid.Flash}, "", modelid.Flash},
+		{"rank-only", []string{"--deepseek", modelid.DefaultDeepSeek, "--ollama-embedding", "rank"}, []string{modelid.Flash, modelid.Pro}, nil, "ollama/rank", modelid.Flash},
+		{"only-pro", []string{"--deepseek", modelid.ProName}, []string{modelid.Pro}, nil, "", ""},
+		{"local-only", []string{"--ollama-local", "tiny"}, []string{"ollama/tiny"}, nil, "", ""},
+		{"explicit-other", []string{"--openai", "tiny"}, []string{"openai/tiny"}, nil, "", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.label, func(t *testing.T) {
+			s := start(t, t.TempDir(), "live", tc.args...)
+			claim := fmt.Sprintf(`{"code":"%s","name":"test"}`, s.code)
+			var paired struct{ Token string }
+			if json.Unmarshal(s.request(t, "POST", "/v1/pairings/claim", claim, "", 201), &paired) != nil || paired.Token == "" {
+				t.Fatal("pair")
+			}
+			raw := s.request(t, "GET", "/v1/info", "", paired.Token, 200)
+			var info struct {
+				Assistant struct {
+					Chat        []string `json:"chat_models"`
+					Vision      []string `json:"vision_models"`
+					Hybrid      []string `json:"hybrid_models"`
+					Embedding   string   `json:"embedding_model"`
+					Recommended string   `json:"recommended_model"`
+				}
+			}
+			if bytes.Contains(raw, []byte("synthetic-")) || json.Unmarshal(raw, &info) != nil {
+				t.Fatal("invalid public settings")
+			}
+			got := info.Assistant
+			if !slices.Equal(got.Chat, tc.chat) || !slices.Equal(got.Vision, tc.vision) || got.Embedding != tc.rank || got.Recommended != tc.recommend {
+				t.Fatal("capability mismatch", got)
+			}
+			if tc.rank != "" && !slices.Equal(got.Hybrid, tc.chat) || tc.rank == "" && len(got.Hybrid) > 0 {
+				t.Fatal("unexpected hybrid choices")
+			}
+		})
 	}
 }

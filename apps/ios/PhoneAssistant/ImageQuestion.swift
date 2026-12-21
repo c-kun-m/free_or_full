@@ -52,6 +52,8 @@ struct ImageQuestion: View {
     @State private var problem: String?
     @State private var submitted = false
     @State private var checkingChart = false
+    @State private var confirmCloud = false
+    private var cloud: Bool { target.modelID == AssistantModel.flash }
 
     init(target: PhotoDestination, narrate: Bool) {
         self.target = target
@@ -72,11 +74,13 @@ struct ImageQuestion: View {
         NavigationStack {
             Form {
                 Section {
-                    Label(target.modelID, systemImage: "desktopcomputer")
-                    Text("点发送后，配对电脑会收到压缩图和本次问题。聊天只保存文字，可能包含图中隐私。模型可能猜错金额。")
+                    Label(target.modelID, systemImage: cloud ? "cloud" : "desktopcomputer")
+                    Text(cloud
+                         ? "确认后，电脑会把预览图和问题发给 DeepSeek。可能产生 API 费用。请先检查图中是否有隐私信息。"
+                         : "点发送后，配对电脑会收到压缩图和本次问题。聊天只保存文字，可能包含图中隐私。模型可能猜错金额。")
                         .font(.footnote)
                     if !sameDestination { Text("连接、模型或草稿有变化，请返回聊天重新选择。").foregroundStyle(.red) }
-                } header: { Text("电脑本地模型 · 新对话") }
+                } header: { Text(cloud ? "DeepSeek 云端 · 新对话" : "电脑本地模型 · 新对话") }
                 Section {
                     if let image, let preview = UIImage(data: image) {
                         Image(uiImage: preview).resizable().scaledToFit().frame(maxHeight: 254)
@@ -101,7 +105,9 @@ struct ImageQuestion: View {
                         .lineLimit(2...6).accessibilityIdentifier("imageQuestionText")
                     if question.unicodeScalars.count > 2000 { Text("问题最多 2000 个字符。").foregroundStyle(.red) }
                 } header: { Text("你的问题") }
-                Text("提问不附带历史或记忆。小管家不保存图片，也不把本次问答用于记忆整理。电脑的模型服务可能缓存输入，请使用可信的离线服务。")
+                Text(cloud
+                     ? "不附带历史或记忆。小管家只保存问答文字，文字可能包含图中内容。云端服务按其规则处理图片。金额请自行核对。"
+                     : "提问不附带历史或记忆。小管家不保存图片，也不把本次问答用于记忆整理。电脑的模型服务可能缓存输入，请使用可信的离线服务。")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             .navigationTitle("看图提问")
@@ -109,12 +115,20 @@ struct ImageQuestion: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("发送", action: send)
+                    Button(cloud ? "发给云端" : "发送") {
+                        if cloud { confirmCloud = true } else { send() }
+                    }
                         .disabled(!canSend)
                         .accessibilityLabel("发送图片和问题")
                         .accessibilityIdentifier("sendImageQuestion")
                 }
             }
+        }
+        .alert("发送这张图给 DeepSeek？", isPresented: $confirmCloud) {
+            Button("仅发送这一次") { send(cloudConsent: true) }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("电脑会把这张压缩图和当前问题交给 DeepSeek Flash。可能产生 API 费用，取消后不会上传。")
         }
         .sheet(isPresented: $checkingChart) {
             if let image { ChartReview(jpeg: image) }
@@ -143,15 +157,15 @@ struct ImageQuestion: View {
         }
     }
 
-    private func send() {
-        guard canSend, let jpeg = image else { return }
+    private func send(cloudConsent: Bool = false) {
+        guard cloudConsent == cloud, canSend, let jpeg = image else { return }
         submitted = true
         let text = question
         image = nil
         dismiss()
         Task {
             await model.sendPhoto(jpeg, question: text, modelID: target.modelID,
-                                  generation: target.generation, narrate: narrate)
+                                  generation: target.generation, narrate: narrate, cloudConsent: cloudConsent)
         }
     }
 }

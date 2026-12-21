@@ -65,6 +65,23 @@ def audit_chart(case, answer):
         text = re.sub(r'(?:可能|也许)买了', '推测', text)
     if not hidden and re.search(r'不能精确到任何具体数值|无法比较到精确值|(?:差额|差值)仍?无法确定', text):
         review.append('精确数字与保留意见可能矛盾')
+    if hidden:
+        # The traffic bar is strictly lower than the visible 30 yuan bar.
+        # "30 to 42" reuses two valid labels and evades point-value checks.
+        # Do not guess the subject when it is a pronoun or an unrelated range.
+        interval = re.compile(rf'({NUMBER})元?(?:至|到|和|与|~|～|[-–—])({NUMBER})元(?:之间)?')
+        for sentence in re.split(r'[。!?！？;\n]', text):
+            for match in interval.finditer(sentence):
+                prefix = sentence[:match.start()]
+                if not re.search(r'(?:介于|界于|位于|在|范围|区间|估计|约)$', prefix) and '之间' not in match[0]:
+                    continue
+                low = min(Decimal(match[1]), Decimal(match[2]))
+                if low < 30:
+                    continue
+                if re.search(r'交通[”」"]?(?:的|金额|支出|柱体|柱高|高度|应|可能|介于|界于|位于|在|约|为|是|范围|区间){1,8}$', prefix):
+                    errors.append('交通柱低于日用，金额范围矛盾')
+                elif '交通' in prefix:
+                    review.append('遮挡图含高于交通柱的数值区间，需核实比较对象')
     base = grade_chart(text, hidden)
     return decision(base['breakdown'], base['critical'] + errors, base['review'] + review, base['facts'])
 

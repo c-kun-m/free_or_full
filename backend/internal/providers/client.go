@@ -5,6 +5,7 @@ package providers
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"phoneassistant/internal/harness"
+	"phoneassistant/internal/modelid"
 )
 
 const (
@@ -79,7 +81,10 @@ func New(open, google, ollama, deep string, getEnv func(string) string) (*Client
 	if deep != "" {
 		c.deepSeekKey = strings.TrimSpace(getEnv("DEEPSEEK_API_KEY"))
 		if c.deepSeekKey == "" {
-			return nil, errors.New("missing DEEPSEEK_API_KEY")
+			c.deepSeekKey = strings.TrimSpace(getEnv("ds-apikey"))
+		}
+		if c.deepSeekKey == "" {
+			return nil, errors.New("missing DEEPSEEK_API_KEY or ds-apikey; use scripts/start-deepseek or select --demo for offline use")
 		}
 	}
 	if len(c.background) == 0 {
@@ -109,8 +114,21 @@ func (c *Client) ConfigureVision(names string) error {
 	return nil
 }
 
+// Cloud photo uploads require a separate host switch in addition to the
+// one-shot phone confirmation checked by SubmitImage.
+func (c *Client) EnableDeepSeekVision() error {
+	if !slices.Contains(c.models, modelid.Flash) || c.deepSeekKey == "" {
+		return errors.New("--deepseek-vision requires DeepSeek Flash chat")
+	}
+	if !slices.Contains(c.vision, modelid.Flash) {
+		c.vision = append(c.vision, modelid.Flash)
+	}
+	return nil
+}
+
 var upstream = &harness.Fault{Code: 502, Message: "模型连接或响应异常，请核对电脑上的模型配置"}
 var incomplete = &harness.Fault{Code: 502, Message: "模型未完整返回回答，已停止且未自动重试"}
+var outputLimit = &harness.Fault{Code: 502, Message: "已达到模型输出或上下文上限（含推理），请缩短问题或分步提问。未自动重试。"}
 
 func (c *Client) post(ctx context.Context, endpoint string, body any) (io.ReadCloser, error) {
 	return c.postChecked(ctx, endpoint, body, nil)
@@ -206,7 +224,8 @@ func (c *Client) generate(ctx context.Context, in harness.Input, emit func(strin
 	kind, name, _ := strings.Cut(in.Model, "/")
 	capability := ""
 	if in.ImageJPEG != nil {
-		if kind != "ollama" || !slices.Contains(c.vision, in.Model) || len(in.History) != 0 ||
+		if (kind != "ollama" && in.Model != modelid.Flash) || !slices.Contains(c.vision, in.Model) || len(in.History) != 0 ||
+			in.MemoryAllowed != nil ||
 			len(in.ImageJPEG) == 0 || len(in.ImageJPEG) > harness.MaxImageBytes {
 			return empty, harness.ErrInvalid
 		}
@@ -218,7 +237,28 @@ func (c *Client) generate(ctx context.Context, in harness.Input, emit func(strin
 	switch kind {
 	case "deepseek":
 		endpoint = deepSeek
-		body = map[string]any{"model": name, "messages": messages, "stream": true, "max_tokens": maxTokens, "thinking": map[string]string{"type": "disabled"}}
+		// Flash is the interactive route. Reasoning only runs when the user
+		// explicitly switches to Pro. Hidden reasoning is never a chat delta.
+		mode := "disabled"
+		if in.Model == modelid.Pro {
+			mode = "enabled"
+		}
+		body = map[string]any{"model": name, "messages": messages, "stream": true, "max_tokens": maxTokens,
+			"stream_options": map[string]bool{"include_usage": true}, "thinking": map[string]string{"type": mode}}
+		if in.Model == modelid.Pro {
+			// Reasoning and the visible response share the same token cap.
+			body["reasoning_effort"] = "low"
+		}
+		if in.ImageJPEG != nil {
+			body["messages"] = []map[string]any{{
+				"role": "user", "content": []map[string]any{
+					{"type": "text", "text": in.Prompt},
+					{"type": "image_url", "image_url": map[string]string{
+						"url": "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(in.ImageJPEG),
+					}},
+				},
+			}}
+		}
 	case "openai":
 		endpoint = openAI
 		body = map[string]any{"model": name, "store": false, "stream": true, "input": messages, "max_output_tokens": maxTokens}
@@ -253,7 +293,21 @@ func (c *Client) generate(ctx context.Context, in harness.Input, emit func(strin
 	if err := ctx.Err(); err != nil {
 		return empty, err
 	}
-	err = readStream(res, kind, emit)
+	var terminal func([]byte)
+	if kind == "deepseek" && in.ReportUsage != nil {
+		// DeepSeek attaches usage to the final choice. An absent or malformed
+		// receipt is unknown, never zero. The background ledger is separate.
+		terminal = func(line []byte) {
+			var r receipt
+			if json.Unmarshal(line, &r) != nil {
+				return
+			}
+			if u, ok := r.countsFor(name, maxTokens); ok {
+				in.ReportUsage(u)
+			}
+		}
+	}
+	err = readStreamObserved(res, kind, emit, terminal)
 	if ctx.Err() != nil {
 		return empty, ctx.Err()
 	}

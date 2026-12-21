@@ -2,6 +2,7 @@
 import argparse
 import io
 import json
+import os
 from pathlib import Path
 import plistlib
 import runpy
@@ -52,6 +53,14 @@ def bundle(extra=None, arch=b'\xcf\xfa\xed\xfe\x0c\x00\x00\x01', platform='iPhon
 
 
 class PreviewTests(unittest.TestCase):
+    def test_installer_and_demo_do_not_inherit_model_keys(self):
+        env = {'PATH': 'ok', 'DEEPSEEK_API_KEY': 'fixture', 'ds-apikey': 'fixture',
+               'SIMCTL_CHILD_ds-apikey': 'fixture', 'SIMCTL_CHILD_DEEPSEEK_API_KEY': 'fixture',
+               'OPENAI_API_KEY': 'fixture', 'GEMINI_API_KEY': 'fixture'}
+        with patch.dict(os.environ, env, clear=True):
+            self.assertEqual(LAUNCH['simulator_environment'](), {'PATH': 'ok'})
+            self.assertEqual(os.environ['ds-apikey'], 'fixture')
+
     def test_installed_upgrade_needs_each_stage_and_both_verified_releases(self):
         inspect = UPGRADE['inspect']
         with self.assertRaises(ValueError):

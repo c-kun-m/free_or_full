@@ -77,8 +77,11 @@ async function native(dir, live = false) {
     await writeFile(join(library,'beans.md'),'咖啡产地与品种记录。供分析的本地资料。');
     mode.push('--deepseek-daily-fen','500','--deepseek-monthly-fen','2500','--research-dir',library);
   }
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+    !/^(DEEPSEEK_API_KEY|ds-apikey|OPENAI_API_KEY|GEMINI_API_KEY|GOOGLE_API_KEY)$/i.test(key)));
+  if (deep) env['ds-apikey'] = 'offline-fixture-only';
   const child = spawn(exe, [...mode,'--listen','127.0.0.1:0','--data',dir],
-    { windowsHide: true, env: deep ? {...process.env,DEEPSEEK_API_KEY:'offline-fixture-only'} : process.env, stdio: ['ignore','pipe','inherit'] });
+    { windowsHide: true, env, stdio: ['ignore','pipe','inherit'] });
   const closed = once(child, 'close');
   const stop = async () => { child.kill(); await closed; };
   try {

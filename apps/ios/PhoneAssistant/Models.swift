@@ -51,6 +51,7 @@ struct ImageChatUpload: Encodable, Sendable {
     let model_id: String
     let prompt: String
     let jpeg: Data
+    var cloud_consent: Bool? = nil
     static let maxBytes = 768 * 1024
 }
 struct EventMessage: Decodable, Sendable {
@@ -85,6 +86,8 @@ struct ChatTurnRecord: Codable, Identifiable, Sendable {
     var model_id: String? = nil
     var has_image: Bool? = nil
     var recall_route: String? = nil
+    var input_tokens: Int? = nil
+    var output_tokens: Int? = nil
     var isRunning: Bool { status == "running" }
     var statusLabel: String {
         switch status {
@@ -106,8 +109,10 @@ struct ServiceInfo: Decodable, Sendable {
         let configured: Bool
         let demo: Bool?
         let chat_models: [String]?
+        let recommended_model: String?
         let vision_models: [String]?
         let embedding_model: String?
+        let hybrid_models: [String]?
         let memory: Bool?
         let stop_by_request: Bool?
         let stop_signal: Bool?

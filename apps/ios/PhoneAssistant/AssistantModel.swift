@@ -21,6 +21,10 @@ final class AssistantModel: ObservableObject {
     @Published private(set) var didRestore = false
     @Published var agentConfigured = false
     @Published private(set) var chatModels: [String]?
+    static let flash = "deepseek/deepseek-flash"
+    static let pro = "deepseek/deepseek-v4-pro"
+    @Published private(set) var recommendedModel: String?
+    @Published private(set) var hybridModels: [String] = []
     @Published private(set) var visionModels: [String] = []
     var visionTarget: String? {
         guard isConnected, isPaired, agentConfigured, !isPairing, supportsRequestStop,
@@ -30,7 +34,8 @@ final class AssistantModel: ObservableObject {
     @Published private(set) var embeddingModel: String?
     var hybridTarget: String? {
         guard hasMemory, isConnected, isPaired, agentConfigured, !isPairing,
-              chatModel?.hasPrefix("ollama/") == true, embeddingModel?.hasPrefix("ollama/") == true else { return nil }
+              let chatModel, hybridModels.contains(chatModel),
+              embeddingModel?.hasPrefix("ollama/") == true else { return nil }
         return embeddingModel
     }
     enum ContextChoice: Equatable { case regular, recall, hybrid(String), temporary }
@@ -214,6 +219,8 @@ final class AssistantModel: ObservableObject {
         bookBinding = nil
         stopInFlight = nil
         chatModels = nil
+        recommendedModel = nil
+        hybridModels = []
         visionModels = []
         embeddingModel = nil
         chatModel = nil
@@ -282,6 +289,8 @@ final class AssistantModel: ObservableObject {
         bookBinding = nil
         stopInFlight = nil
         chatModels = nil
+        recommendedModel = nil
+        hybridModels = []
         visionModels = []
         embeddingModel = nil
         hasMemory = false
@@ -333,10 +342,18 @@ final class AssistantModel: ObservableObject {
         try await refresh()
         guard expected == epoch else { return }
         chatModels = info.assistant.chat_models
-        visionModels = (info.assistant.vision_models ?? []).filter {
-            $0.hasPrefix("ollama/") && chatModels?.contains($0) == true
-        }
         isDemo = info.assistant.demo == true
+        recommendedModel = !isDemo && info.assistant.recommended_model == Self.flash &&
+            chatModels?.contains(Self.flash) == true ? Self.flash : nil
+        visionModels = (info.assistant.vision_models ?? []).filter {
+            !isDemo && ($0.hasPrefix("ollama/") || $0 == Self.flash) && chatModels?.contains($0) == true
+        }
+        // Older companions only supported local generation with embeddings.
+        hybridModels = (chatModels ?? []).filter { id in
+            guard !isDemo else { return false }
+            if id.hasPrefix("ollama/") { return info.assistant.hybrid_models?.contains(id) ?? true }
+            return (id == Self.flash || id == Self.pro) && info.assistant.hybrid_models?.contains(id) == true
+        }
         supportsRequestStop = info.assistant.stop_by_request == true
         supportsStopSignal = supportsRequestStop && info.assistant.stop_signal == true
         supportsBook = info.assistant.expense_sync == true
@@ -344,7 +361,7 @@ final class AssistantModel: ObservableObject {
         deviceID = info.assistant.device_id
         hasMemory = info.assistant.memory == true
         embeddingModel = info.assistant.embedding_model
-        if case .hybrid(let chosen) = nextContext, chosen != embeddingModel {
+        if case .hybrid(let chosen) = nextContext, chosen != embeddingModel || !hybridModels.contains(chatModel ?? "") {
             nextContext = .regular
             error = "电脑上的检索模型已变更，请重新选择本次是否使用记忆。"
         }
@@ -355,6 +372,7 @@ final class AssistantModel: ObservableObject {
         }
         if let chatModels {
             if !chatModels.contains(chatModel ?? "") {
+                releaseMemoryConsent()
                 chatModel = isDemo ? chatModels.first : nil
                 try persist()
             }
@@ -487,8 +505,10 @@ final class AssistantModel: ObservableObject {
         nextContext = .regular
         await retryPending()
     }
-    func sendPhoto(_ jpeg: Data, question: String, modelID: String, generation: Int, narrate: Bool = false) async {
+    func sendPhoto(_ jpeg: Data, question: String, modelID: String, generation: Int, narrate: Bool = false,
+                   cloudConsent: Bool = false) async {
         guard generation == connectionGeneration, visionTarget == modelID, !sending, pending == nil,
+              cloudConsent == (modelID == Self.flash),
               !jpeg.isEmpty, jpeg.count <= ImageChatUpload.maxBytes, question.unicodeScalars.count <= 2000,
               !question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             error = "图片未发送。请检查连接、模型、问题长度和图片大小，再重新确认。"
@@ -513,13 +533,13 @@ final class AssistantModel: ObservableObject {
         }
         if narrate { narrationRequest = pending?.request_id }
         nextContext = .regular
-        await transmit(jpeg: jpeg)
+        await transmit(jpeg: jpeg, cloudConsent: cloudConsent)
     }
     func retryPending() async {
         guard pending?.image_only != true else { return }
         await transmit(jpeg: nil)
     }
-    private func transmit(jpeg: Data?) async {
+    private func transmit(jpeg: Data?, cloudConsent: Bool = false) async {
         guard !sending, !isPairing, !pendingStop, pendingError == nil, let api, let command = pending else { return }
         guard (command.image_only == true) == (jpeg != nil) else { return }
         let expected = connectionGeneration
@@ -534,7 +554,8 @@ final class AssistantModel: ObservableObject {
             let turn: ChatTurnRecord
             if let jpeg {
                 guard let modelID = command.model_id else { throw ClientError.message("未找到看图模型。") }
-                let upload = ImageChatUpload(request_id: command.request_id, model_id: modelID, prompt: command.prompt, jpeg: jpeg)
+                let upload = ImageChatUpload(request_id: command.request_id, model_id: modelID, prompt: command.prompt,
+                                             jpeg: jpeg, cloud_consent: cloudConsent ? true : nil)
                 turn = try await api.post("v2/image-chats", body: upload, as: ChatTurnRecord.self)
                 guard turn.has_image == true, turn.model_id == modelID else { throw ClientError.message("电脑未确认图片问题。") }
             } else {

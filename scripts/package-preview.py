@@ -16,7 +16,7 @@ import zipfile
 from simulator_inputs import archive_stamp
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = '0.8.0'
+VERSION = '0.9.0'
 SERIES = 'v' + ''.join(VERSION.split('.')[:2])
 APP = 'PhoneAssistant.app/'
 SHOTS = ('chat-screen', 'pairing-screen', 'activity-trend', 'local-spending-summary',
@@ -25,11 +25,13 @@ SOURCE = ['backend', 'apps', 'docs', 'scripts', 'packages', '.github/workflows',
           '.gitattributes', '.gitignore', 'package.json', 'README.md', 'TECHNICAL_ARCHITECTURE.md',
           'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'tsconfig.json']
 ALLOWED = {'.swift', '.go', '.ts', '.mjs', '.json', '.yaml', '.yml', '.ps1', '.sh', '.py',
-           '.mod', '.sum', '.md', '.png'}
+           '.mod', '.sum', '.md', '.png', '.jpg'}
 SIM = 'PhoneAssistant-Simulator.zip'
 CHARTS = {
     'backend/internal/harness/testdata/eval/panel-a.png': 'fbd7d455c7bb9d0f745fd50277b8857e900b70a4d9f65b5ab5db664022c32a30',
     'backend/internal/harness/testdata/eval/panel-b.png': '68614a7509e86580922981b42744402e72d8ca11c90aa153db3f860a9f4439fb',
+    'backend/internal/harness/testdata/eval/panel-a.jpg': '0f02f096f826196fb4b4f3e7fded500b919a8671bf926bf4a5a954b32e3ebbd6',
+    'backend/internal/harness/testdata/eval/panel-b.jpg': '8f611ff76a5eae6d868b94dcaaed524a3df19f4c228a5db7250220e51c1ecbe8',
 }
 TARGETS = {'Mac': [('darwin', 'arm64'), ('darwin', 'amd64')], 'Windows': [('windows', 'amd64')]}
 SECRET = re.compile(rb'(?:\bsk-[a-zA-Z0-9_-]{26,}|(?:^|\n)[ \t]*-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----)')
@@ -107,7 +109,7 @@ def sources(revision):
                                                                                'docs/V06_DEVICE_TEST.html'}):
                 raise ValueError(f'unexpected source file {name}')
             data = z.read(member)
-            if (name.endswith('.png') and not name.startswith('apps/ios/PhoneAssistant/Assets.xcassets/')
+            if ((name.endswith('.jpg') or (name.endswith('.png') and not name.startswith('apps/ios/PhoneAssistant/Assets.xcassets/')))
                     and CHARTS.get(name) != digest(data)):
                 raise ValueError(f'unexpected source image {name}')
             if SECRET.search(data):

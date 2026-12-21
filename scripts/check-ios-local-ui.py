@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import runpy
 import shutil
+import sqlite3
 import subprocess
 import tempfile
 import uuid
@@ -87,8 +88,9 @@ def main():
         loop['isolated_bundle'](temp, 'localprobe')
         shutil.copy2(inputs / 'LocalProbeApp.swift', temp / 'PhoneAssistant/PhoneAssistantApp.swift')
         shutil.copy2(inputs / 'LocalFlowUITests.swift', temp / 'PhoneAssistantUITests')
-        with loop['companion'](binary,temp,name='features',features=True) as pairing:
-            (temp / 'PhoneAssistant/LocalFeatures.json').write_text(json.dumps(pairing))
+        with loop['companion'](binary,temp,name='features',features=True) as pairing, \
+                loop['companion'](binary,temp,name='consent',deepseek_consent=True) as consent:
+            (temp / 'PhoneAssistant/LocalFeatures.json').write_text(json.dumps(dict(local=pairing, cloud=consent)))
             subprocess.run(['xcodegen','generate'],cwd=temp,check=True)
             cmd = ['xcodebuild','test','-project','PhoneAssistant.xcodeproj','-scheme','PhoneAssistant',
                    '-destination','platform=iOS Simulator,id='+device,'-derivedDataPath',str(temp / 'build'),
@@ -102,6 +104,13 @@ def main():
             subprocess.run(cmd,cwd=temp,check=True,timeout=900)
             models.verified_counts()
             print('iOS local UI verified one answered photo, one interrupted before text, one ranking and consent reset')
+        # Each companion holds its SQLite directory exclusively until it stops.
+        db = temp / 'consent/go-live.sqlite'
+        with contextlib.closing(sqlite3.connect(db.as_uri() + '?mode=ro', uri=True)) as con:
+            paired, turns = con.execute('SELECT (SELECT COUNT(*) FROM devices), (SELECT COUNT(*) FROM records)').fetchone()
+            if paired != 1 or turns:
+                raise RuntimeError('Expected one paired device and no submissions on the consent host')
+        print('iOS verified Flash opt-in and photo cancellation twice without creating a cloud turn')
 
 
 if __name__ == '__main__':

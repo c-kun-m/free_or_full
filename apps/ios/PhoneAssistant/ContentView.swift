@@ -50,7 +50,9 @@ struct ContentView: View {
                                 Text(issue).font(.caption).foregroundStyle(.secondary)
                                 Button("重新连接") { Task { await model.reconnect() } }
                             }
-                            if model.isConnected && !model.agentConfigured {
+                            if model.isConnected && !model.agentConfigured && model.recommendedModel != nil {
+                                PreferredChatButton()
+                            } else if model.isConnected && !model.agentConfigured {
                                 Text(model.chatModels == nil ? "电脑尚未启用助手模型，请在电脑上配置模型后重启服务。" : "请先在「设置」里选择对话模型。")
                                     .font(.caption).foregroundStyle(.secondary)
                             } else if let name = model.chatModel {
@@ -93,6 +95,10 @@ struct ContentView: View {
                                 } else if turn.isRunning { ProgressView("正在回答…") }
                                 else if turn.status != "succeeded" { Text(turn.statusLabel).font(.caption).foregroundStyle(.secondary) }
                                 if let error = turn.error { Text(error).font(.caption).foregroundStyle(.red) }
+                                if let input = turn.input_tokens, let output = turn.output_tokens, input > 0, output > 0 {
+                                    Text("本次 API 用量 · 输入 \(input) · 输出 \(output) token")
+                                        .font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("chatTokenUsage")
+                                }
                                 if !turn.task_ids.isEmpty {
                                     Text("已关联 \(turn.task_ids.count) 个电脑任务，可在“电脑任务”查看进度与审批。").font(.caption)
                                 }

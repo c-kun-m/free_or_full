@@ -4,6 +4,39 @@ import XCTest
 // Never install this target on a phone or a simulator with a personal library.
 final class LocalFlowUITests: XCTestCase {
     @MainActor
+    func testDeepSeekConsentBeforeChatAndEveryPhoto() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments += ["-AppleLanguages", "(en)"]
+        app.launchEnvironment["PA_PROBE_CONSENT"] = "1"
+        app.launch()
+        let choose = app.buttons["chooseDeepSeek"]
+        XCTAssertTrue(choose.waitForExistence(timeout: 20))
+        let start = app.buttons["askAboutImage"]
+        XCTAssertFalse(start.exists)
+        let alert = app.alerts.firstMatch
+        choose.tap()
+        XCTAssertTrue(alert.buttons["取消"].waitForExistence(timeout: 6))
+        alert.buttons["取消"].tap()
+        XCTAssertTrue(choose.waitForExistence(timeout: 6))
+        XCTAssertFalse(start.exists)
+        choose.tap()
+        XCTAssertTrue(alert.buttons["允许并切换"].waitForExistence(timeout: 6))
+        alert.buttons["允许并切换"].tap()
+        XCTAssertTrue(start.waitForExistence(timeout: 8))
+        start.tap()
+        pickSyntheticPhoto(app)
+        for _ in 0..<2 {
+            app.buttons["sendImageQuestion"].tap()
+            XCTAssertTrue(alert.buttons["仅发送这一次"].waitForExistence(timeout: 6))
+            alert.buttons["取消"].tap()
+            XCTAssertTrue(alert.waitForNonExistence(timeout: 6))
+        }
+        app.buttons["取消"].firstMatch.tap()
+        XCTAssertTrue(start.waitForExistence(timeout: 6))
+    }
+
+    @MainActor
     func testPhotoConfirmationAndSingleUseMemory() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -23,7 +56,7 @@ extension XCTestCase {
     }
 
     @MainActor
-    private func pickSyntheticPhoto(_ app: XCUIApplication) {
+    fileprivate func pickSyntheticPhoto(_ app: XCUIApplication) {
         let picker = app.buttons["chooseQuestionImage"]
         XCTAssertTrue(picker.waitForExistence(timeout: 6))
         let send = app.buttons["sendImageQuestion"]

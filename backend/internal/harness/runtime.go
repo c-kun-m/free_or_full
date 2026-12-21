@@ -197,7 +197,7 @@ func (rt *Runtime) submit(owner, kind string, cmd storage.Command, image, imageD
 	if cmd.Temporary && cmd.UseMemory {
 		return empty, ErrInvalid
 	}
-	if cmd.EmbeddingModel != "" && (kind != "chat" || !cmd.UseMemory || !strings.HasPrefix(cmd.ModelID, "ollama/") || cmd.EmbeddingModel != rt.EmbeddingModel()) {
+	if cmd.EmbeddingModel != "" && (kind != "chat" || !cmd.UseMemory || !slices.Contains(rt.HybridModels(), cmd.ModelID) || cmd.EmbeddingModel != rt.EmbeddingModel()) {
 		return empty, ErrInvalid
 	}
 	if cmd.ConversationID == "" {
@@ -266,6 +266,7 @@ func (rt *Runtime) start(r storage.Record, image []byte) {
 		var flush *time.Timer
 		var flushErr error
 		var recallRoute string
+		var tokens Usage
 		publish := func(delta string) error {
 			rt.mu.Lock()
 			defer rt.mu.Unlock()
@@ -306,6 +307,9 @@ func (rt *Runtime) start(r storage.Record, image []byte) {
 		if r.Chat != nil {
 			direct := func(ctx context.Context, call func(context.Context) error) error { return call(ctx) }
 			in := Input{Model: r.ModelID, Prompt: r.Prompt, ImageJPEG: image}
+			if strings.HasPrefix(r.ModelID, "deepseek/") {
+				in.ReportUsage = func(u Usage) { tokens = u }
+			}
 			if !rt.Demo() && !r.Temporary {
 				var records []storage.Record
 				records, err = rt.db.Recent(r.Device, r.ConversationID, r.ModelID)
@@ -323,7 +327,7 @@ func (rt *Runtime) start(r storage.Record, image []byte) {
 					recall = memory.RecallLocalContext
 				}
 				if r.EmbeddingModel != "" {
-					facts, recallRoute, err = rt.recallHybrid(ctx, r.Device, r.Prompt, in.History)
+					facts, recallRoute, err = rt.recallWithBudget(ctx, r.Device, r.Prompt, in.History, EmbeddingBudget, local)
 				} else {
 					facts, err = recall(ctx, rt.db.DB, r.Device, r.Prompt)
 				}
@@ -360,6 +364,10 @@ func (rt *Runtime) start(r storage.Record, image []byte) {
 		saveErr := rt.update(r, func(current *storage.Record) {
 			if current.Chat != nil {
 				current.RecallRoute = recallRoute
+				if tokens.InputTokens > 0 && tokens.OutputTokens > 0 {
+					current.InputTokens = tokens.InputTokens
+					current.OutputTokens = tokens.OutputTokens
+				}
 			}
 			switch {
 			case flushErr != nil:

@@ -23,13 +23,16 @@ func parse(kind string, data []byte) (string, bool, error) {
 		if bytes.Equal(data, []byte("[DONE]")) {
 			return "", false, incomplete
 		}
-		if json.Unmarshal(data, &event) != nil || event.Error != nil {
+		if json.Unmarshal(data, &event) != nil || event.Error != nil && string(event.Error) != "null" || len(event.Choices) > 1 {
 			return "", false, upstream
 		}
 		if len(event.Choices) == 0 {
 			return "", false, nil
 		}
 		item := event.Choices[0]
+		if item.Finish == "length" {
+			return "", true, outputLimit
+		}
 		if item.Finish != "" && item.Finish != "stop" {
 			return "", false, incomplete
 		}
@@ -103,12 +106,18 @@ func parse(kind string, data []byte) (string, bool, error) {
 }
 
 func readStream(r io.Reader, kind string, emit func(string) error) error {
+	return readStreamObserved(r, kind, emit, nil)
+}
+
+func readStreamObserved(r io.Reader, kind string, emit func(string) error, last func([]byte)) error {
 	scanner := bufio.NewScanner(io.LimitReader(r, 8<<20))
 	scanner.Buffer(make([]byte, 4096), 1<<20)
 	// Reuse one SSE frame buffer. Decoding completes before the next scan.
 	var payload []byte
 	total := 0
 	waitDeepSeekDone := false
+	var finalErr error
+	var receiptFrame []byte
 	for scanner.Scan() {
 		line := scanner.Bytes()
 		if kind != "ollama" {
@@ -135,12 +144,17 @@ func readStream(r io.Reader, kind string, emit func(string) error) error {
 		// completes its SSE response. EOF or extra data here is not success.
 		if waitDeepSeekDone {
 			if bytes.Equal(line, []byte("[DONE]")) {
-				return nil
+				if last != nil {
+					last(receiptFrame)
+				}
+				return finalErr
 			}
 			return incomplete
 		}
 		text, done, err := parse(kind, line)
-		if err != nil {
+		if err == outputLimit {
+			finalErr = err
+		} else if err != nil {
 			return err
 		}
 		if text != "" {
@@ -153,11 +167,16 @@ func readStream(r io.Reader, kind string, emit func(string) error) error {
 			}
 		}
 		if done {
-			if total == 0 {
+			if total == 0 && finalErr == nil {
 				return incomplete
 			}
 			if kind != "deepseek" {
 				return nil
+			}
+			if last != nil {
+				// The SSE frame buffer is reused until [DONE]. Only accept
+				// complete streams, including a billed length-limited answer.
+				receiptFrame = bytes.Clone(line)
 			}
 			waitDeepSeekDone = true
 		}

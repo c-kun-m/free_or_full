@@ -141,9 +141,11 @@ type Task struct {
 	Approval  *Approval `json:"approval"`
 }
 type Chat struct {
-	TaskIDs     []string `json:"task_ids"`
-	HasImage    bool     `json:"has_image,omitempty"`
-	RecallRoute string   `json:"recall_route,omitempty"`
+	TaskIDs      []string `json:"task_ids"`
+	HasImage     bool     `json:"has_image,omitempty"`
+	RecallRoute  string   `json:"recall_route,omitempty"`
+	InputTokens  int64    `json:"input_tokens,omitempty"`
+	OutputTokens int64    `json:"output_tokens,omitempty"`
 }
 type Record struct {
 	Command

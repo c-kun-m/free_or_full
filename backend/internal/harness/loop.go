@@ -16,11 +16,13 @@ type Message struct {
 type Input struct {
 	Model, Prompt, ToolResult string
 	History                   []Message
-	// Exclusively for explicitly authorized, one-shot local vision requests.
+	// Only for explicitly authorized, one-shot vision requests.
 	ImageJPEG []byte `json:"-"`
 	// Recheck selected facts after provider readiness checks, just before
 	// writing a request. Never transmit this function or store its inputs.
 	MemoryAllowed func() bool `json:"-"`
+	// Foreground provider receipt only. It is not a background spending permit.
+	ReportUsage func(Usage) `json:"-"`
 }
 
 // Usage reports upstream billable token counts. Zero values mean missing evidence.

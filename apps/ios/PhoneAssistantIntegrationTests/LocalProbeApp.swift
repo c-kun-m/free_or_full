@@ -30,7 +30,9 @@ struct LocalProbeApp: App {
                   let file = Bundle.main.url(forResource: "LocalFeatures", withExtension: "json") else {
                 throw BookError.invalid
             }
-            let fixture = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: file))
+            let cloud = ProcessInfo.processInfo.environment["PA_PROBE_CONSENT"] == "1"
+            let fixtures = try JSONDecoder().decode([String: Fixture].self, from: Data(contentsOf: file))
+            guard let fixture = fixtures[cloud ? "cloud" : "local"] else { throw BookError.invalid }
             stage = "pairing"
             guard fixture.address.hasPrefix("https://127.0.0.1:"),
                   let port = UInt16(fixture.address.dropFirst("https://127.0.0.1:".count)), port > 0,
@@ -40,6 +42,13 @@ struct LocalProbeApp: App {
             for _ in 0..<200 where !model.isConnected { try await Task.sleep(for: .milliseconds(30)) }
             guard model.isConnected else { throw BookError.invalid }
             stage = "capabilities"
+            if cloud {
+                guard model.chatModel == nil, model.recommendedModel == AssistantModel.flash,
+                      model.visionModels == [AssistantModel.flash], model.embeddingModel == nil else { throw BookError.invalid }
+                model.draft = "合成图片，取消上传"
+                ready = true
+                return
+            }
             model.chooseChatModel("ollama/pa-eye:1")
             guard model.visionTarget != nil, model.hybridTarget != nil, let api = model.api else { throw BookError.invalid }
             stage = "memories"

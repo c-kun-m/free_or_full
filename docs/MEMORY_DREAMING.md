@@ -14,9 +14,9 @@
 bash scripts/start-deepseek.sh
 ~~~
 
-脚本默认使用 `deepseek-flash`。若电脑没有设置 `DEEPSEEK_API_KEY`，脚本通过隐藏输入提示读取，只供这次进程使用。不要把密钥作为命令行参数、模型名称或聊天内容。如果密钥已经公开，请先去服务商后台轮换。配对码和证书指纹只在启动终端显示。
+[0.9 启动脚本](V09_DEEPSEEK.md)默认提供 `deepseek-flash` 和 `deepseek-v4-pro`，优先推荐 Flash。若电脑没有设置 `DEEPSEEK_API_KEY` 或 `ds-apikey`，脚本通过隐藏输入提示读取，只供这次进程使用。不要把密钥作为命令行参数、模型名称或聊天内容。如果密钥已经公开，请先去服务商后台轮换。配对码和证书指纹只在启动终端显示。
 
-也可自行给电脑进程配置环境变量，运行 `assistant --deepseek deepseek-flash`。直接启动时可传入多个用逗号分隔的模型名。模型 ID 和可用性以 [DeepSeek 官方入口](https://api-docs.deepseek.com/)及账户权限为准。助手使用 `https://api.deepseek.com/chat/completions`，默认[关闭思考模式](https://api-docs.deepseek.com/guides/thinking_mode/)，限制前台单次输出为 2,048 token。只转发可见文本，不回传推理片段、密钥或原始服务端错误。遇到断流、令牌截断和限流时不自动重发。
+也可自行给电脑进程配置环境变量，运行 `assistant --deepseek deepseek-flash`。直接启动时可传入多个用逗号分隔的模型名。模型 ID 和可用性以 [DeepSeek 官方入口](https://api-docs.deepseek.com/)及账户权限为准。助手使用 `https://api.deepseek.com/chat/completions`，Flash [关闭思考模式](https://api-docs.deepseek.com/zh-cn/guides/thinking_mode/)，Pro 开启低强度推理，限制前台单次输出为 2,048 token。只转发可见文本，不回传推理片段、密钥或原始服务端错误。遇到断流、令牌截断和限流时不自动重发。
 
 在「设置 → 模型与用量」选择 `deepseek/deepseek-flash` 并确认。下一次主动发送消息才会调用云端，前台费用不走后台限额。配对设备取得所选电脑服务的调用权限。请在可信网络使用。程序默认仅监听本机 4319 端口。上述命令不开放付费后台。需要启用后台 Flash 或电脑资料库时，请按[额外授权步骤](BACKGROUND_BUDGET.md)配置。
 

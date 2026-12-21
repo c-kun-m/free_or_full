@@ -18,6 +18,9 @@ private actor TestTransport: CompanionTransport {
     func rankingModels() {
         info = #"{"assistant":{"configured":true,"demo":false,"memory":true,"chat_models":["openai/test","ollama/local"],"embedding_model":"ollama/ranker"}}"#
     }
+    func deepSeekModels() {
+        info = #"{"assistant":{"configured":true,"demo":false,"memory":true,"stop_by_request":true,"chat_models":["deepseek/deepseek-flash","deepseek/deepseek-v4-pro"],"recommended_model":"deepseek/deepseek-flash","vision_models":["deepseek/deepseek-flash","deepseek/deepseek-v4-pro"],"embedding_model":"ollama/local-embedding","hybrid_models":["deepseek/deepseek-flash","deepseek/deepseek-v4-pro"]}}"#
+    }
     private var stopIDs: [String] = []
     private var simulateStopFailure = false
     func enableEarlyStop(fail: Bool = false) {
@@ -135,6 +138,64 @@ final class AssistantModelTests: XCTestCase {
         let snapshot = String(decoding: try Data(contentsOf: file), as: UTF8.self)
         XCTAssertFalse(snapshot.contains(bytes.base64EncodedString()))
         XCTAssertFalse(snapshot.contains("jpeg"))
+    }
+    func testDeepSeekDoesNotSelectOrUploadWithoutConsent() async throws {
+        let transport = TestTransport()
+        await transport.deepSeekModels()
+        let (model, file) = try await makeModel(transport)
+        XCTAssertEqual(model.recommendedModel, AssistantModel.flash)
+        XCTAssertNil(model.chatModel)
+        XCTAssertFalse(model.agentConfigured)
+        XCTAssertEqual(model.visionModels, [AssistantModel.flash])
+        let data = Data("synthetic-preview".utf8)
+        let generation = model.connectionGeneration
+        model.chooseChatModel(AssistantModel.flash)
+        XCTAssertEqual(model.visionTarget, AssistantModel.flash)
+        await model.sendPhoto(data, question: "未授权", modelID: AssistantModel.flash, generation: generation)
+        await model.sendPhoto(data, question: "旧连接", modelID: AssistantModel.flash, generation: generation - 1,
+                              cloudConsent: true)
+        model.chooseChatModel(AssistantModel.pro)
+        XCTAssertNil(model.visionTarget)
+        await model.sendPhoto(data, question: "错误目标", modelID: AssistantModel.flash, generation: generation,
+                              cloudConsent: true)
+        model.chooseChatModel(AssistantModel.flash)
+        await model.sendPhoto(data, question: "这一次", modelID: AssistantModel.flash, generation: generation,
+                              cloudConsent: true)
+        await model.sendPhoto(data, question: "没有再次授权", modelID: AssistantModel.flash, generation: generation)
+        let uploaded = await transport.uploads()
+        XCTAssertEqual(uploaded.map(\.prompt), ["这一次"])
+        XCTAssertEqual(uploaded.first?.cloud_consent, true)
+        let cached = String(decoding: try Data(contentsOf: file), as: UTF8.self)
+        XCTAssertFalse(cached.contains(data.base64EncodedString()))
+        XCTAssertFalse(cached.contains("cloud_consent"))
+        await transport.liveModels()
+        try await model.synchronize()
+        XCTAssertNil(model.recommendedModel)
+        XCTAssertNil(model.chatModel)
+        XCTAssertNil(model.visionTarget)
+    }
+    func testDeepSeekLocalRerankerCannotCarryConsentToPro() async throws {
+        let transport = TestTransport()
+        await transport.deepSeekModels()
+        let (model, _) = try await makeModel(transport)
+        model.chooseChatModel(AssistantModel.flash)
+        let ranker = try XCTUnwrap(model.hybridTarget)
+        XCTAssertEqual(ranker, "ollama/local-embedding")
+        model.nextContext = .hybrid(ranker)
+        model.chooseChatModel(AssistantModel.pro)
+        XCTAssertEqual(model.nextContext, .regular)
+        model.draft = "书会选了什么书？"
+        model.nextContext = .hybrid(ranker)
+        await model.send()
+        let sent = await transport.requests
+        XCTAssertEqual(sent.count, 1)
+        XCTAssertEqual(sent.first?.model_id, AssistantModel.pro)
+        XCTAssertEqual(sent.first?.embedding_model, ranker)
+        XCTAssertEqual(sent.first?.use_memory, true)
+        XCTAssertEqual(model.nextContext, .regular)
+        model.chooseChatModel(nil)
+        try await model.synchronize()
+        XCTAssertNil(model.chatModel)
     }
 
     func testImageTimeoutStopsOnceInsteadOfRetryingTextOrImage() async throws {

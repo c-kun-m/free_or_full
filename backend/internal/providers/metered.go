@@ -9,12 +9,13 @@ import (
 	"unicode/utf8"
 
 	"phoneassistant/internal/harness"
+	"phoneassistant/internal/modelid"
 )
 
 // Keep the requested model and generation cap aligned with the budget ledger.
 // https://api-docs.deepseek.com/api/create-chat-completion/
 const (
-	flashModel      = "deepseek-flash"
+	flashModel      = modelid.FlashName
 	meteredOutput   = 1024
 	maxReceiptBytes = 1 << 20
 )
@@ -38,10 +39,14 @@ type receipt struct {
 // Missing output usage cannot be treated as a zero-token completion. The
 // input count includes cache hits so the ledger can settle at its ceiling rate.
 func (r receipt) counts() (harness.Usage, bool) {
+	return r.countsFor(flashModel, meteredOutput)
+}
+
+func (r receipt) countsFor(name string, limit int64) (harness.Usage, bool) {
 	u := r.Usage
-	if r.Model != flashModel || (r.Error != nil && string(r.Error) != "null") ||
+	if r.Model != name || (r.Error != nil && string(r.Error) != "null") ||
 		u.Prompt <= 0 || u.Prompt > 1<<20 || u.Completion == nil || *u.Completion < 0 ||
-		*u.Completion > meteredOutput || u.Total != u.Prompt+*u.Completion || len(u.ServerTools) != 0 {
+		*u.Completion > limit || u.Total != u.Prompt+*u.Completion || len(u.ServerTools) != 0 {
 		return harness.Usage{}, false
 	}
 	if u.Hit != nil || u.Miss != nil {

@@ -4,13 +4,15 @@ import (
 	"database/sql"
 	"errors"
 	"time"
+
+	"phoneassistant/internal/modelid"
 )
 
 // CNY, peak rates without a cache discount. Amounts in the ledger are integer
 // millionths of one yuan. Do not estimate a token upper bound from characters.
 // https://api-docs.deepseek.com/zh-cn/quick_start/pricing
 const (
-	Flash              = "deepseek/deepseek-flash"
+	Flash              = modelid.Flash
 	PriceID            = "flash-cny-20261218-v1"
 	maxInput     int64 = 1 << 20
 	maxOutput    int64 = 1024

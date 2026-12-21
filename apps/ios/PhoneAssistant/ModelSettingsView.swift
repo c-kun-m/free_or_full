@@ -1,5 +1,28 @@
 import SwiftUI
 
+struct PreferredChatButton: View {
+    @EnvironmentObject private var model: AssistantModel
+    @State private var connection: Int?
+
+    var body: some View {
+        Button("使用 DeepSeek Flash") { connection = model.connectionGeneration }
+            .accessibilityIdentifier("chooseDeepSeek")
+            .disabled(model.pending != nil || model.sending || model.isPairing)
+            .alert("使用 DeepSeek Flash？", isPresented: Binding(
+                get: { connection != nil }, set: { if !$0 { connection = nil } }
+            ), presenting: connection) { generation in
+                Button("允许并切换") {
+                    guard model.isConnected, model.connectionGeneration == generation,
+                          model.recommendedModel == AssistantModel.flash else { return }
+                    model.chooseChatModel(AssistantModel.flash)
+                }
+                Button("取消", role: .cancel) {}
+            } message: { _ in
+                Text("发送消息时，电脑会将文字与本次对话中最近最多 6 轮上下文交给 DeepSeek，按 API 用量计费。图片、记忆和后台分析需另外授权。")
+            }
+    }
+}
+
 struct ModelSettingsView: View {
     @EnvironmentObject private var model: AssistantModel
 
@@ -46,7 +69,7 @@ private struct ConnectedSettings: View {
         Form {
             chat
             if !demo && (!model.visionModels.isEmpty || model.embeddingModel != nil) {
-                localExperiments
+                modelExperiments
             }
             if let issue = settings.issue {
                 Section {
@@ -105,26 +128,28 @@ private struct ConnectedSettings: View {
         }
     }
 
-    private var localExperiments: some View {
+    private var modelExperiments: some View {
         Section {
             if !model.visionModels.isEmpty {
                 Label("看图提问", systemImage: "photo")
-                if model.visionTarget != nil {
+                if model.visionTarget == AssistantModel.flash {
+                    Text("每次发送前会单独确认是否将图片和问题交给 DeepSeek Flash。").font(.footnote)
+                } else if model.visionTarget != nil {
                     Text("从聊天页选一张图。点发送才会交给电脑，首次加载可能较慢。")
                         .font(.footnote)
                 } else {
-                    Text("请选择标有「可看图」的本地对话模型。").font(.footnote)
+                    Text("请选择标有「可看图」的对话模型。").font(.footnote)
                 }
             }
             if let name = model.embeddingModel {
                 LabeledContent("记忆重排", value: name)
-                Text(model.hybridTarget == nil ? "选择本地对话模型后可用。" : "在聊天页点「普通消息」，选择混合检索。每次提问都需要单独允许。")
+                Text(model.hybridTarget == nil ? "请选择支持混合检索的模型。" : "电脑本地排序，在聊天页点「普通消息」单次授权。选择 DeepSeek 时，允许分享的摘录会发送到云端。")
                     .font(.footnote)
             }
         } header: {
-            Text("电脑上的实验功能")
+            Text("实验功能")
         } footer: {
-            Text("由配对电脑配置，发送时再检查模型能力。请只使用可信的离线模型服务。")
+            Text("由配对电脑分别开启。关闭这些功能仍可进行普通文字对话。")
         }
     }
 
@@ -136,13 +161,16 @@ private struct ConnectedSettings: View {
     private var chat: some View {
         Section {
             Label(demo ? "离线模拟" : "已配对电脑", systemImage: demo ? "testtube.2" : "desktopcomputer")
+            if model.recommendedModel != nil && model.chatModel != AssistantModel.flash {
+                PreferredChatButton()
+            }
             Menu {
                 ForEach(models, id: \.self) { name in
                     Button {
                         if demo || name.hasPrefix("ollama/") { model.chooseChatModel(name) }
                         else { proposedModel = name }
                     } label: {
-                        let title = model.visionModels.contains(name) ? name + " · 可看图" : name
+                        let title = displayName(name) + (model.visionModels.contains(name) ? " · 可看图" : "")
                         if name == model.chatModel { Label(title, systemImage: "checkmark") }
                         else { Text(title) }
                     }
@@ -154,7 +182,7 @@ private struct ConnectedSettings: View {
                 HStack {
                     Text("当前模型")
                     Spacer()
-                    Text(model.chatModel ?? "请选择").multilineTextAlignment(.trailing)
+                    Text(model.chatModel.map(displayName) ?? "请选择").multilineTextAlignment(.trailing)
                     Image(systemName: "chevron.up.chevron.down").font(.caption)
                 }
             }
@@ -166,6 +194,12 @@ private struct ConnectedSettings: View {
             if model.pending != nil { Text("请先处理聊天页待发送的消息。") }
             else { Text(demo ? "使用模拟回复，不消耗真实额度。" : "切换后从新对话开始，后台分析模型保持不变。电脑配置的模型会在发送时验证。") }
         }
+    }
+
+    private func displayName(_ name: String) -> String {
+        if name == AssistantModel.flash { return "DeepSeek Flash · 日常对话" }
+        if name == AssistantModel.pro { return "DeepSeek V4 Pro · 推理" }
+        return name
     }
 
     private func usage(_ saved: AnalysisPolicy) -> some View {

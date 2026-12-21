@@ -1,9 +1,11 @@
 # Run the local companion with an inherited or masked, session-only API key.
 [CmdletBinding()]
 param(
-    [string]$Models = 'deepseek-flash',
+    [ValidateNotNullOrEmpty()][string]$Models = 'deepseek-flash,deepseek-v4-pro',
     [string]$Listen = '127.0.0.1:4319',
     [string]$OllamaLocal = '',
+    [string]$OllamaEmbedding = '',
+    [switch]$Vision,
     [int]$DailyFen = 0,
     [int]$MonthlyFen = 0,
     [string]$ResearchDir = '',
@@ -21,23 +23,44 @@ if (-not (Test-Path -LiteralPath $binary -PathType Leaf)) {
 if (-not $Data) { $Data = Join-Path $root '.local/go-live' }
 $flags = @('--deepseek', $Models, '--listen', $Listen, '--data', $Data)
 if ($OllamaLocal) { $flags += @('--ollama-local', $OllamaLocal) }
+if ($OllamaEmbedding) { $flags += @('--ollama-embedding', $OllamaEmbedding) }
+if ($Vision) { $flags += '--deepseek-vision' }
 if ($DailyFen -ne 0 -or $MonthlyFen -ne 0) {
     if ($DailyFen -lt 211 -or $MonthlyFen -lt 211) { throw 'CNY caps must each be at least 211 fen.' }
     $flags += @('--deepseek-daily-fen', $DailyFen, '--deepseek-monthly-fen', $MonthlyFen)
 }
 if ($ResearchDir) { $flags += @('--research-dir', $ResearchDir) }
-$prompted = -not $env:DEEPSEEK_API_KEY
+$previous = $env:DEEPSEEK_API_KEY
+$prompted = [string]::IsNullOrWhiteSpace($previous)
 try {
     if ($prompted) {
-        $secret = Read-Host -Prompt 'DeepSeek API key (hidden, this run only)' -AsSecureString
-        try {
-            $env:DEEPSEEK_API_KEY = [System.Net.NetworkCredential]::new('', $secret).Password
-        } finally {
-            $secret.Dispose()
+        # A terminal may predate an environment settings change. Prefer an
+        # explicit process value, then the current user, then the machine.
+        $targets = @('Process')
+        if ($env:OS -eq 'Windows_NT') { $targets += @('User','Machine') }
+        foreach ($target in $targets) {
+            foreach ($name in 'DEEPSEEK_API_KEY','ds-apikey') {
+                $key = [Environment]::GetEnvironmentVariable($name, $target)
+                if (-not [string]::IsNullOrWhiteSpace($key)) {
+                    $env:DEEPSEEK_API_KEY = $key
+                    break
+                }
+            }
+            if (-not [string]::IsNullOrWhiteSpace($env:DEEPSEEK_API_KEY)) { break }
+        }
+        $key = $null
+        if ([string]::IsNullOrWhiteSpace($env:DEEPSEEK_API_KEY)) {
+            $secret = Read-Host -Prompt 'DeepSeek API key (hidden, this run only)' -AsSecureString
+            try {
+                $env:DEEPSEEK_API_KEY = [System.Net.NetworkCredential]::new('', $secret).Password
+            } finally {
+                $secret.Dispose()
+            }
         }
     }
+    if ([string]::IsNullOrWhiteSpace($env:DEEPSEEK_API_KEY)) { throw 'A DeepSeek API key is required.' }
     & $binary @flags
     if ($LASTEXITCODE -ne 0) { throw "Assistant exited with code $LASTEXITCODE" }
 } finally {
-    if ($prompted) { Remove-Item -LiteralPath Env:DEEPSEEK_API_KEY -ErrorAction SilentlyContinue }
+    if ($prompted) { $env:DEEPSEEK_API_KEY = $previous }
 }

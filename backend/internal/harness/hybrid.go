@@ -9,9 +9,10 @@ import (
 	"unicode/utf8"
 
 	"phoneassistant/internal/memory"
+	"phoneassistant/internal/modelid"
 )
 
-// The caller pins both local model names. The additional model may see a
+// The caller pins the chat model and the local embedding model. The latter may see a
 // bounded batch only after its local status and the notes have been rechecked.
 type localRanker interface {
 	EmbeddingModel() string
@@ -25,18 +26,36 @@ func (rt *Runtime) EmbeddingModel() string {
 	return ""
 }
 
+func (rt *Runtime) HybridModels() []string {
+	if rt.EmbeddingModel() == "" {
+		return nil
+	}
+	var models []string
+	for _, name := range rt.allowed {
+		if strings.HasPrefix(name, "ollama/") || modelid.DeepSeekChat(name) {
+			models = append(models, name)
+		}
+	}
+	return models
+}
+
 // EmbeddingBudget includes candidate selection and the optional local call.
 const EmbeddingBudget = 1200 * time.Millisecond
 const queryInstruction = "Instruct: Find personal notes answering this question.\nQuery: "
 
 func (rt *Runtime) recallHybrid(ctx context.Context, owner, query string, history []Message) ([]string, string, error) {
-	return rt.recallWithBudget(ctx, owner, query, history, EmbeddingBudget)
+	return rt.recallWithBudget(ctx, owner, query, history, EmbeddingBudget, true)
 }
 
-func (rt *Runtime) hybridLexical(ctx context.Context, owner, query string, history []Message) ([]string, error) {
+func (rt *Runtime) hybridLexical(ctx context.Context, owner, query string, history []Message, localChat bool) ([]string, error) {
 	lookup := func(q string) ([]string, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
+		}
+		// The chat recipient controls eligibility. A local reranker must
+		// never expand what a cloud model may receive, even on timeout.
+		if !localChat {
+			return memory.RecallContext(ctx, rt.db.DB, owner, q)
 		}
 		return memory.RecallLocalContext(ctx, rt.db.DB, owner, q)
 	}
@@ -115,7 +134,9 @@ func (rt *Runtime) memoryGuard(ctx context.Context, owner, query string, history
 		if ctx.Err() != nil {
 			return false
 		}
-		if route == "reranked" && local {
+		if route == "reranked" {
+			// RankingPool always enforces external eligibility even when
+			// both models run on the computer.
 			current, err := memory.RankingPool(ctx, rt.db.DB, owner, query)
 			if err != nil {
 				return false
@@ -130,21 +151,21 @@ func (rt *Runtime) memoryGuard(ctx context.Context, owner, query string, history
 		var fresh []string
 		var err error
 		switch {
+		case route != "":
+			fresh, err = rt.hybridLexical(ctx, owner, query, history, local)
 		case !local:
 			fresh, err = memory.RecallContext(ctx, rt.db.DB, owner, query)
-		case route == "":
-			fresh, err = memory.RecallLocalContext(ctx, rt.db.DB, owner, query)
 		default:
-			fresh, err = rt.hybridLexical(ctx, owner, query, history)
+			fresh, err = memory.RecallLocalContext(ctx, rt.db.DB, owner, query)
 		}
 		return err == nil && ctx.Err() == nil && slices.Equal(facts, fresh)
 	}
 }
 
-func (rt *Runtime) recallWithBudget(ctx context.Context, owner, query string, history []Message, budget time.Duration) ([]string, string, error) {
+func (rt *Runtime) recallWithBudget(ctx context.Context, owner, query string, history []Message, budget time.Duration, localChat bool) ([]string, string, error) {
 	raw := query
 	query = retrievalTopic(query)
-	base, err := rt.hybridLexical(ctx, owner, query, history)
+	base, err := rt.hybridLexical(ctx, owner, query, history, localChat)
 	if err != nil || len(base) != 4 || ctx.Err() != nil || utf8.RuneCountInString(raw) > 512 || memory.Sensitive(raw) {
 		return base, "lexical", err
 	}
@@ -157,7 +178,7 @@ func (rt *Runtime) recallWithBudget(ctx context.Context, owner, query string, hi
 		return base, "lexical", nil
 	}
 	recheck := func() ([]string, string, error) {
-		fresh, err := rt.hybridLexical(ctx, owner, query, history)
+		fresh, err := rt.hybridLexical(ctx, owner, query, history, localChat)
 		return fresh, "fallback", err
 	}
 	limited, cancel := context.WithTimeout(ctx, budget)

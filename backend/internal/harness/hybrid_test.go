@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"phoneassistant/internal/memory"
+	"phoneassistant/internal/modelid"
 	"phoneassistant/internal/storage"
 )
 
@@ -290,14 +291,11 @@ func TestMemoryGuardForUnrankedAndFallback(t *testing.T) {
 	var checks []func() bool
 	for _, route := range []string{"", "lexical", "fallback"} {
 		for _, local := range []bool{true, false} {
-			if route != "" && !local {
-				continue
-			}
 			var facts []string
 			var err error
 			switch {
 			case route != "":
-				facts, err = rt.hybridLexical(ctx, "a", "茶园", nil)
+				facts, err = rt.hybridLexical(ctx, "a", "茶园", nil, local)
 			case local:
 				facts, err = memory.RecallLocal(store.DB, "a", "茶园")
 			default:
@@ -370,7 +368,7 @@ func TestHybridRechecksConsentAndHandlesFailure(t *testing.T) {
 			if scenario == "timeout" {
 				timeout = 50 * time.Millisecond
 			}
-			out, route, err := rt.recallWithBudget(ctx, "a", "茶园", nil, timeout)
+			out, route, err := rt.recallWithBudget(ctx, "a", "茶园", nil, timeout, true)
 			if scenario == "cancel" {
 				if !errors.Is(err, context.Canceled) || len(out) != 0 {
 					t.Fatal("cancelled retrieval leaked", err, out)
@@ -400,5 +398,69 @@ func TestHybridBudgetAndUpdatedPrivacy(t *testing.T) {
 		if err != nil || route != "lexical" || !slices.Contains(out, "茶园 午后休息") {
 			t.Fatal(stmt, route, err, out)
 		}
+	}
+}
+
+func TestDeepSeekMemoryRoutesRespectCloudEligibility(t *testing.T) {
+	for _, name := range []string{modelid.Flash, modelid.Pro} {
+		t.Run(name, func(t *testing.T) {
+			rt, store, p, notes := crowded(t)
+			rt.allowed = append(rt.allowed, name)
+			if !slices.Equal(rt.HybridModels(), []string{"ollama/chat", name}) {
+				t.Fatal("incorrect ranking choices")
+			}
+			eligible := func(s string) {
+				t.Helper()
+				for _, blocked := range []string{"private_item", "other_owner", "gone", "local_only_item"} {
+					if strings.Contains(s, blocked) {
+						t.Error("ineligible memory at dispatch", blocked)
+					}
+				}
+			}
+			p.rank = func(_ context.Context, batch []string, valid func() bool) ([][]float64, error) {
+				if !valid() {
+					t.Error("no valid ranking batch")
+				}
+				eligible(strings.Join(batch, " "))
+				if p.calls.Load() == 2 {
+					return nil, errors.New("ranker unavailable")
+				}
+				return rankNotes(batch), nil
+			}
+			for i, route := range []string{"reranked", "fallback", "lexical", ""} {
+				cmd := storage.Command{RequestID: fmt.Sprintf("deep-%d", i), ModelID: name, Prompt: "茶园", UseMemory: true, EmbeddingModel: testEmbedding}
+				if route == "lexical" {
+					cmd.Prompt = "茶园和车站分别在哪"
+				}
+				if route == "" {
+					cmd.EmbeddingModel = ""
+				}
+				r, err := rt.Submit("a", "chat", cmd)
+				if err != nil {
+					t.Fatal(err)
+				}
+				answer := waitRecord(t, rt, r.ID, 3*time.Second)
+				if answer.Status != "succeeded" || answer.RecallRoute != route {
+					t.Fatal(route, answer.RecallRoute, answer.Status)
+				}
+				eligible(answer.Output)
+				if route == "reranked" && !strings.Contains(answer.Output, "最早") {
+					t.Fatal("ranked fact missing")
+				}
+				if route == "fallback" && !strings.Contains(answer.Output, "午后") {
+					t.Fatal("missing lexical fallback")
+				}
+			}
+			guard := rt.memoryGuard(t.Context(), "a", "茶园", nil, false, "reranked", []string{notes[0].Text})
+			if !guard() {
+				t.Fatal("eligible note withheld")
+			}
+			if _, err := store.DB.Exec("UPDATE memories SET local_only=1 WHERE id=?", notes[0].ID); err != nil {
+				t.Fatal(err)
+			}
+			if guard() || p.calls.Load() != 2 {
+				t.Fatal("eligibility changed before cloud dispatch or extra embedding batch")
+			}
+		})
 	}
 }

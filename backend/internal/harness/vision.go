@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"phoneassistant/internal/modelid"
 	"phoneassistant/internal/storage"
 )
 
@@ -20,10 +21,11 @@ const (
 // An upload is intentionally separate from a durable storage.Command. The
 // answer and the question are ordinary text records, the attachment is not.
 type ImageRequest struct {
-	RequestID string `json:"request_id"`
-	ModelID   string `json:"model_id"`
-	Prompt    string `json:"prompt"`
-	JPEG      []byte `json:"jpeg"`
+	RequestID    string `json:"request_id"`
+	ModelID      string `json:"model_id"`
+	Prompt       string `json:"prompt"`
+	JPEG         []byte `json:"jpeg"`
+	CloudConsent bool   `json:"cloud_consent,omitempty"`
 }
 
 func (rt *Runtime) VisionModels() []string {
@@ -33,7 +35,7 @@ func (rt *Runtime) VisionModels() []string {
 	}
 	var out []string
 	for _, name := range p.VisionModels() {
-		if strings.HasPrefix(name, "ollama/") && slices.Contains(rt.allowed, name) {
+		if (strings.HasPrefix(name, "ollama/") || name == modelid.Flash) && slices.Contains(rt.allowed, name) {
 			out = append(out, name)
 		}
 	}
@@ -43,7 +45,10 @@ func (rt *Runtime) VisionModels() []string {
 func (rt *Runtime) SubmitImage(ctx context.Context, owner string, req ImageRequest) (storage.Record, error) {
 	var empty storage.Record
 	if !slices.Contains(rt.VisionModels(), req.ModelID) {
-		return empty, &Fault{403, "请在电脑上单独启用本地看图模型"}
+		return empty, &Fault{403, "请在电脑上单独启用所选看图模型"}
+	}
+	if req.CloudConsent != (req.ModelID == modelid.Flash) {
+		return empty, &Fault{403, "本次图片授权与所选模型不符，请核对接收方再发送。"}
 	}
 	if !requestID.MatchString(req.RequestID) || strings.TrimSpace(req.Prompt) == "" || utf8.RuneCountInString(req.Prompt) > 2000 ||
 		len(req.JPEG) == 0 || len(req.JPEG) > MaxImageBytes {

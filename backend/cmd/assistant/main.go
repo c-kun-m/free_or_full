@@ -32,6 +32,7 @@ import (
 	"phoneassistant/internal/budget"
 	"phoneassistant/internal/gateway"
 	"phoneassistant/internal/harness"
+	"phoneassistant/internal/modelid"
 	"phoneassistant/internal/providers"
 	"phoneassistant/internal/research"
 	"phoneassistant/internal/scheduler"
@@ -98,7 +99,7 @@ func version() string {
 			}
 		}
 	}
-	return "Phone Assistant 0.8.0 " + runtime.GOOS + "/" + runtime.GOARCH + rev
+	return "Phone Assistant 0.9.0 " + runtime.GOOS + "/" + runtime.GOARCH + rev
 }
 
 func run(ctx context.Context, args []string, out io.Writer) error {
@@ -112,7 +113,8 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	dir := options.String("data", "", "Private service data directory")
 	open := options.String("openai", "", "Comma-separated chat models (OPENAI_API_KEY)")
 	google := options.String("gemini", "", "Comma-separated chat models (GEMINI_API_KEY)")
-	deep := options.String("deepseek", "", "Comma-separated chat models, e.g. deepseek-flash (DEEPSEEK_API_KEY)")
+	deep := options.String("deepseek", "", "DeepSeek chat models (default when no provider specified: "+modelid.DefaultDeepSeek+" with DEEPSEEK_API_KEY or ds-apikey)")
+	deepVision := options.Bool("deepseek-vision", false, "Allow one-shot DeepSeek Flash photo questions with separate phone approval")
 	local := options.String("ollama-local", "", "Local-only Ollama models for chat and analysis")
 	vision := options.String("ollama-vision", "", "Opt in to one-photo questions for a subset of --ollama-local")
 	embedding := options.String("ollama-embedding", "", "Opt in to per-question local memory reranking with one installed embedding model")
@@ -155,8 +157,12 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	if preparing && (!*prepare || incompatible || *local == "" || options.NArg() != 0) {
 		return errors.New("--prepare-local accepts one --ollama-local model and only optional --ollama-vision and --ollama-embedding")
 	}
-	var hasRevoke, serviceFlags bool
+	var hasRevoke, serviceFlags, explicitProvider bool
 	options.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "openai", "gemini", "ollama-local", "ollama-vision", "ollama-embedding", "deepseek":
+			explicitProvider = true
+		}
 		switch f.Name {
 		case "revoke-device":
 			hasRevoke = true
@@ -202,11 +208,16 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return errors.New("unexpected positional argument")
 	}
 	if *demo {
-		if *open != "" || *google != "" || *local != "" || *vision != "" || *embedding != "" || *deep != "" || limits.Library || limits.Paid() || limits.USDModels != "" || caps != (budget.ToolCaps{}) {
+		if *open != "" || *google != "" || *local != "" || *vision != "" || *embedding != "" || *deep != "" || *deepVision || limits.Library || limits.Paid() || limits.USDModels != "" || caps != (budget.ToolCaps{}) {
 			return errors.New("--demo cannot be combined with live models")
 		}
 	} else {
 		mode = "live"
+		// An explicit local-only configuration never inherits a cloud key.
+		// Empty or incomplete Ollama flags must not enable cloud chat either.
+		if !explicitProvider {
+			*deep = modelid.DefaultDeepSeek
+		}
 		var err error
 		client, err = providers.New(*open, *google, *local, *deep, os.Getenv)
 		if err != nil {
@@ -215,9 +226,14 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		if err := client.ConfigureVision(*vision); err != nil {
 			return err
 		}
+		if *deepVision {
+			if err := client.EnableDeepSeekVision(); err != nil {
+				return err
+			}
+		}
 		if *embedding != "" {
-			if *local == "" {
-				return errors.New("--ollama-embedding requires --ollama-local")
+			if *local == "" && !slices.ContainsFunc(client.Models(), modelid.DeepSeekChat) {
+				return errors.New("--ollama-embedding requires local chat or explicitly enabled DeepSeek Flash or Pro")
 			}
 			if err := client.ConfigureEmbedding(*embedding); err != nil {
 				return err
@@ -320,6 +336,12 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		fmt.Fprintf(out, "SQLite: journal=%s synchronous=%d\n", journal, synchronous)
 	} else {
 		fmt.Fprintln(out, "Phone Assistant · LIVE · configured cloud chat may incur API charges")
+		if slices.Contains(client.Models(), modelid.Flash) {
+			fmt.Fprintln(out, "Recommended chat: DeepSeek Flash (phone confirmation required)")
+		}
+		if *deepVision {
+			fmt.Fprintln(out, "DeepSeek Flash photos: one-shot phone consent required")
+		}
 		for _, s := range jobs.ToolSpecs() {
 			fmt.Fprintf(out, "Research tool %s requires device quota and separate plan approval\n", s.Target)
 		}
