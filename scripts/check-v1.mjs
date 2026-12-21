@@ -1,19 +1,20 @@
 // Run "pnpm build" and build backend/cmd/assistant into .local/assistant first.
 // Both hosts use temporary DBs and deterministic providers. No account is used.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { promisify } from 'node:util';
 import { once } from 'node:events';
 import { mkdtemp, readFile, rm, mkdir, writeFile } from 'node:fs/promises';
 import https from 'node:https';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { X509Certificate, randomUUID } from 'node:crypto';
+import { createHash, X509Certificate, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import WebSocket from 'ws';
 import selfsigned from 'selfsigned';
 import { createApp } from '../dist/apps/companion/src/server.js';
-import { pairedBenchmark, recordPersistence } from './bench-v1.mjs';
+import { desktopPair, pairedBenchmark, recordPersistence } from './bench-v1.mjs';
 
 const cases = JSON.parse(await readFile(new URL('../packages/contracts/v1/cases.json', import.meta.url)));
 const exe = resolve(process.env.PA_DEMO_EXE ?? (process.platform === 'win32' ? '.local/assistant.exe' : '.local/assistant'));
@@ -68,7 +69,7 @@ async function legacy(dir, comparison) {
   } catch(error) { await service.app.close(); throw error; }
 }
 
-async function native(dir, live = false) {
+async function native(dir, live = false, binary = exe) {
   const deep = live === 'deepseek' || live === 'controlled';
   const mode = deep ? ['--deepseek', 'deepseek-flash'] : live ? ['--ollama-local', 'pa-fixture:1'] : ['--demo'];
   if (live === 'controlled') {
@@ -80,7 +81,7 @@ async function native(dir, live = false) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
     !/^(DEEPSEEK_API_KEY|ds-apikey|OPENAI_API_KEY|GEMINI_API_KEY|GOOGLE_API_KEY)$/i.test(key)));
   if (deep) env['ds-apikey'] = 'offline-fixture-only';
-  const child = spawn(exe, [...mode,'--listen','127.0.0.1:0','--data',dir],
+  const child = spawn(binary, [...mode,'--listen','127.0.0.1:0','--data',dir],
     { windowsHide: true, env, stdio: ['ignore','pipe','inherit'] });
   const closed = once(child, 'close');
   const stop = async () => { child.kill(); await closed; };
@@ -267,6 +268,30 @@ if (process.argv.includes('--bench-local-stream')) {
   const { benchmarkModel } = await import('./bench-local-stream.mjs');
   const rows = await benchmarkModel(run=>withHost(dir=>native(dir,true),run));
   await new Promise((done,fail)=>process.stdout.write(JSON.stringify(rows)+'\n',err=>err?fail(err):done()));
+  process.exit(0);
+}
+
+// Only use paths to trusted builds. The pairing report contains version
+// metadata, timing samples and digests, never executable paths or credentials.
+if(process.argv.includes('--bench-upgrade')){
+  const [flag,oldPath,newPath,output,...extra]=process.argv.slice(2);
+  assert.ok(flag==='--bench-upgrade' && !extra.length &&
+    [oldPath,newPath,output].every(file=>file && !file.startsWith('-')),
+    'Use --bench-upgrade with trusted 0.9 and 0.10 desktop executables and a new output folder');
+  const programs={legacy:resolve(oldPath),native:resolve(newPath)};
+  const inspect=async path=>{
+    const {stdout}=await promisify(execFile)(path,['--version'],{
+      env:{},encoding:'utf8',timeout:10000,maxBuffer:4096,windowsHide:true,
+    });
+    return {version:stdout.trim(),sha256:createHash('sha256').update(await readFile(path)).digest('hex')};
+  };
+  const profile=desktopPair(await inspect(programs.legacy),await inspect(programs.native));
+  const run=(host,fn)=>withHost(dir=>native(dir,false,programs[host]),(request,open,device,db)=>{
+    recordPersistence(profile,host,db);
+    return fn(request,open,device);
+  });
+  for(const host of ['legacy','native'])await run(host,verify);
+  await pairedBenchmark(resolve(output),host=>run(host,sample),profile);
   process.exit(0);
 }
 

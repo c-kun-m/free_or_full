@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { order, recordPersistence, summarize } from './bench-v1.mjs';
+import { desktopPair, order, recordPersistence, replayDesktop, summarize } from './bench-v1.mjs';
 import { readDelivery } from './bench-local-stream.mjs';
 
 function samples(){
@@ -28,6 +28,50 @@ test('storage probe keeps the original gate distinct from a matched FULL diagnos
   }
   assert.throws(()=>recordPersistence({mode:'full-diagnostic'},'legacy',initial));
   assert.throws(()=>recordPersistence({mode:'original'},'legacy',{...initial,synchronous:2}));
+});
+test('native upgrade pairing rejects mixed architectures, dirty versions and mismatched SQLite settings',()=>{
+  const old={version:'Phone Assistant 0.9.0 windows/amd64 123456789abc',sha256:'1'.repeat(64)};
+  const next={version:'Phone Assistant 0.10.0 windows/amd64 23456789abcd',sha256:'2'.repeat(64)};
+  const profile=desktopPair({...old,extra:'not reported'},next);
+  assert.equal(profile.mode,'desktop-upgrade');
+  assert.equal(profile.builds.native.revision,'23456789abcd');
+  assert.equal(profile.builds.legacy.extra,undefined);
+  for(const candidate of [
+    {...next,version:next.version+'-dirty'},{...next,version:next.version.replace('windows','darwin')},
+    {...next,version:next.version.replace('23456789abcd','123456789abc')},
+    {...next,sha256:old.sha256},{...next,sha256:'xyz'},old,
+  ]) assert.throws(()=>desktopPair(old,candidate));
+  assert.throws(()=>desktopPair(next,old));
+  for(const host of ['legacy','native']){
+    const full={journal:'wal',initial:2,synchronous:2};
+    recordPersistence(profile,host,full);
+    for(const wrong of [{journal:'delete'},{initial:1},{synchronous:1}]){
+      assert.throws(()=>recordPersistence({mode:'desktop-upgrade'},host,{...full,...wrong}));
+    }
+  }
+});
+test('release timing replay reconciles all raw samples, per-round binaries and storage',()=>{
+  const persistence=desktopPair(
+    {version:'Phone Assistant 0.9.0 darwin/arm64 123456789abc',sha256:'1'.repeat(64)},
+    {version:'Phone Assistant 0.10.0 darwin/arm64 23456789abcd',sha256:'2'.repeat(64)}
+  );
+  for(const host of ['legacy','native'])recordPersistence(persistence,host,{journal:'wal',initial:2,synchronous:2});
+  const rounds=samples().map(row=>({...row,persistence:structuredClone(persistence)}));
+  const summary={schema:1,node:'v24.0.0',platform:'darwin',arch:'arm64',connections:50,unit:'ms',
+    rounds:10,persistence,...summarize(rounds)};
+  assert.deepEqual(replayDesktop(rounds,summary),summary);
+  for(const change of [
+    s=>s.connections=49,s=>s.arch='x64',s=>s.persistence.mode='original',
+    s=>s.first.pooled.legacy.p95=12,s=>s.cancelled.within10Percent=false,
+    (_,r)=>r[8].persistence.builds.legacy.sha256='a'.repeat(64),
+    (_,r)=>r[2].persistence.native.synchronous=1,(_,r)=>r[7].samples.native[0].first[3]=17,
+    (_,r)=>r.splice(5,1),(_,r)=>r[0].samples.other=[],(_,r)=>r[1].undocumented=true,
+    (s,r)=>{s.persistence.native.extra=1;for(const row of r)row.persistence.native.extra=1;},
+  ]){
+    const edited=structuredClone(summary),records=structuredClone(rounds);
+    change(edited,records);
+    assert.throws(()=>replayDesktop(records,edited));
+  }
 });
 test('alternates starts, calculates P95 before pooling and enforces the unrounded limit',()=>{
   const data=samples();

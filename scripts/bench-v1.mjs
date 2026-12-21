@@ -1,7 +1,7 @@
 // Independent of the service, the model and the clock. A round is two fresh
 // servers per implementation, 50 serial requests per server, 50 WSS clients.
 import assert from 'node:assert/strict';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 const metrics = ['first', 'cancelled'];
@@ -13,16 +13,32 @@ export const order = round => round % 2 === 1 ? [...hosts] : [...hosts].reverse(
 // Never pool those results or accept them as an alternative release gate.
 export function recordPersistence(profile, host, setting) {
   assert.ok(hosts.includes(host));
-  assert.ok(['original','full-diagnostic'].includes(profile.mode));
+  assert.ok(['original','full-diagnostic','desktop-upgrade'].includes(profile.mode));
   assert.equal(setting?.journal,'wal');
   const {initial,synchronous}=setting;
   assert.ok(Number.isInteger(initial) && initial>=1 && initial<=3);
   const level=host==='legacy' && profile.mode==='original'?initial:2;
   assert.equal(synchronous,level);
   assert.ok(synchronous>=initial);
-  if(host==='native')assert.equal(initial,2);
+  if(host==='native' || profile.mode==='desktop-upgrade')assert.equal(initial,2);
   if(profile[host])assert.deepEqual(profile[host],setting);
   else profile[host]={journal:'wal',initial,synchronous};
+}
+
+// Use the same pairing and quantile method, with both sides running native
+// demo binaries. Keep their identities explicit in every saved round.
+export function desktopPair(oldBuild,newBuild){
+  const parse=(build,expected)=>{
+    const match=/^Phone Assistant (\d+\.\d+\.\d+) (windows\/amd64|darwin\/(?:arm64|amd64)) ([0-9a-f]{12})$/.exec(build.version);
+    assert.ok(match && match[1]===expected,'Expected a clean desktop release '+expected);
+    assert.match(build.sha256,/^[a-f0-9]{64}$/);
+    return {version:match[1],platform:match[2],revision:match[3],sha256:build.sha256};
+  };
+  const legacy=parse(oldBuild,'0.9.0'), native=parse(newBuild,'0.10.0');
+  assert.equal(legacy.platform,native.platform);
+  assert.notEqual(legacy.revision,native.revision);
+  assert.notEqual(legacy.sha256,native.sha256);
+  return {mode:'desktop-upgrade',builds:{legacy,native}};
 }
 
 function median(values) {
@@ -100,4 +116,38 @@ export async function pairedBenchmark(output, sample, persistence) {
   await save('summary.json',{schema:1,node:process.version,platform:process.platform,arch:process.arch,
     connections:50,unit:'ms',rounds:rounds.length,persistence,...result});
   for(const key of metrics) console.log(key,result[key].medianP95);
+}
+
+// Replay uses only the anonymous round arrays. The binaries are never executed.
+export function replayDesktop(rounds,summary){
+  const {node,platform,arch,persistence}=summary;
+  assert.match(node,/^v\d+\.\d+\.\d+$/);
+  const {legacy,native}=persistence.builds;
+  const build=x=>({version:'Phone Assistant '+[x.version,x.platform,x.revision].join(' '),sha256:x.sha256});
+  const profile=desktopPair(build(legacy),build(native));
+  const target={win32:'windows',darwin:'darwin'}[platform]+'/'+{x64:'amd64',arm64:'arm64'}[arch];
+  assert.equal(target,native.platform);
+  for(const host of hosts){
+    assert.deepEqual(Object.keys(persistence[host]).sort(),['initial','journal','synchronous']);
+    recordPersistence(profile,host,persistence[host]);
+  }
+  assert.deepEqual(profile,persistence);
+  for(const row of rounds){
+    assert.deepEqual(Object.keys(row).sort(),['persistence','round','samples','sequence']);
+    assert.deepEqual(Object.keys(row.samples).sort(),hosts);
+    assert.deepEqual(row.persistence,profile);
+  }
+  const verified={schema:1,node,platform,arch,connections:50,unit:'ms',rounds:10,persistence,...summarize(rounds)};
+  assert.deepEqual(summary,verified);
+  return verified;
+}
+
+if(import.meta.main){
+  const [flag,dir,...more]=process.argv.slice(2);
+  assert.ok(flag==='--replay-upgrade' && dir && !more.length,'Use --replay-upgrade with a completed timing folder');
+  const files=Array.from({length:10},(_,i)=>'round-'+String(i+1).padStart(2,'0')+'.json');
+  assert.deepEqual((await readdir(dir)).filter(s=>s.startsWith('round-')).sort(),files);
+  const load=async name=>JSON.parse(await readFile(join(dir,name),'utf8'));
+  const checked=replayDesktop(await Promise.all(files.map(load)),await load('summary.json'));
+  for(const key of metrics)console.log('Verified',key,checked[key].medianP95);
 }
