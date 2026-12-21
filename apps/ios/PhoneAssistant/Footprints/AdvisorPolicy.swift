@@ -47,6 +47,7 @@ extension GoalService {
 }
 
 enum AdvisorPolicy {
+    static let afterStart: TimeInterval = 15 * 60
     static let dailyKey = "nearby-daily"
 
     static func canAsk(_ settings: FootprintPreferences, now: Date, entries: [AgendaItem]?,
@@ -70,7 +71,7 @@ enum AdvisorPolicy {
         let lead = Double(settings.freeMinutes * 60)
         // Account for a recently started reminder as well. There is no
         // meeting-end data in AgendaItem, so never promise an open time slot.
-        let from = now.addingTimeInterval(-15 * 60)
+        let from = now.addingTimeInterval(-afterStart)
         for item in entries where item.active {
             guard item.valid else { return nil }
             if let next = item.next(after: from, calendar: calendar) {

@@ -44,7 +44,13 @@ final class ResearchAdviceUITests: XCTestCase {
         XCTAssertFalse(action.waitForExistence(timeout: 4))
         XCTAssertTrue(prepared.waitForExistence(timeout: 6))
         prepared.tap()
+        #if RESULT_AFTER_AGENDA
+        XCTAssertFalse(action.waitForExistence(timeout: 4))
+        XCTAssertTrue(action.waitForExistence(timeout: 125))
+        print("RESEARCH_UI remained idle through the scheduled quiet window")
+        #else
         XCTAssertTrue(action.waitForExistence(timeout: 42))
+        #endif
         XCTAssertFalse(app.staticTexts["fixtureFailed"].exists)
         print("RESEARCH_UI received an opt-in event and refreshed while remaining on chat")
         #else

@@ -36,15 +36,38 @@ def verify_host(file, withdrawn):
         raise RuntimeError('Unexpected rerun, deletion, or extra chat request in the demo')
 
 
+def verify_window(support, host):
+    def column(file, sql):
+        with closing(sqlite3.connect(file.as_uri() + '?mode=ro', uri=True)) as con:
+            rows = con.execute(sql).fetchall()
+            if len(rows) != 1 or type(rows[0][0]) is not int:
+                raise RuntimeError('Missing unique timestamp for quiet window verification')
+            return rows[0][0]
+    offer = column(support / 'PersonalFootprints/trips.sqlite',
+                   "SELECT stamp FROM suggestion_seen WHERE id LIKE 'offered-goal-%'")
+    agenda = column(support / 'PrivateDayBook/daybook.sqlite', "SELECT stamp FROM day_entries WHERE kind='agenda'")
+    finished = column(host, "SELECT json_extract(body, '$.steps[#-1].finished_ms') FROM goals WHERE priority=1")
+    end = agenda + 15 * 60_000
+    if not agenda < finished < end <= offer < end + 15_000:
+        raise RuntimeError('Expected research during the meeting and an offer only after the quiet interval')
+    print('RESEARCH_WINDOW completed_before_ms', end - finished, 'offered_after_ms', offer - end)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--binary', type=Path, required=True)
     parser.add_argument('--compact', action='store_true')
     parser.add_argument('--while-open', action='store_true',
                         help='Finish research after the user is already idle on the chat screen.')
+    parser.add_argument('--after-agenda', action='store_true',
+                        help='Complete during a meeting and check exact offer times without navigating away.')
     parser.add_argument('--withdraw', action='store_true', help='Remove the latest result before opening the offer.')
     parser.add_argument('--result', type=Path, help='Optional unused .xcresult path.')
     args = parser.parse_args()
+    if args.after_agenda:
+        if args.withdraw:
+            parser.error('--after-agenda checks the completion time and requires the result to remain available')
+        args.while_open = True
     binary = args.binary.resolve(strict=True)
     if args.result and (args.result.exists() or args.result.suffix != '.xcresult'):
         parser.error('Select an unused .xcresult path')
@@ -70,7 +93,8 @@ def main():
                        '-enableCodeCoverage', 'NO', '-only-testing:PhoneAssistantUITests/ResearchAdviceUITests',
                        'CODE_SIGNING_ALLOWED=NO']
                 flags = [key for key, enabled in [('WITHDRAW_RESULT', args.withdraw),
-                                                  ('RESULT_WHILE_OPEN', args.while_open)] if enabled]
+                                                  ('RESULT_WHILE_OPEN', args.while_open),
+                                                  ('RESULT_AFTER_AGENDA', args.after_agenda)] if enabled]
                 if flags:
                     cmd.append('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) ' + ' '.join(flags))
                 if args.result:
@@ -78,6 +102,10 @@ def main():
                 subprocess.run(cmd, cwd=temp, check=True, timeout=720)
                 container = Path(local['simctl']('get_app_container', device, bundle, 'data'))
                 verify_client(container / 'Library/Application Support/PersonalFootprints/trips.sqlite', args.withdraw)
+            # The companion holds its SQLite database exclusively until shutdown.
+            # Retain the disposable simulator while comparing both clocks.
+            if args.after_agenda:
+                verify_window(container / 'Library/Application Support', temp / 'results/go-demo.sqlite')
             verify_host(temp / 'results/go-demo.sqlite', args.withdraw)
     print('Verified prior consent, one result offer, actual read status, no reruns, no chat or location writes')
 

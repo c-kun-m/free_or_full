@@ -14,14 +14,21 @@ final class ResearchNoticeReader {
         let session: Session
         let revision: UInt64
         var abandoned = false
+        var retryOnce = false
+        var spentRetry = false
         let retryAfter: ContinuousClock.Instant
+    }
+    private enum Reply: Sendable {
+        case results([ResearchNotice])
+        case transient
+        case unavailable
     }
     private var last: Attempt?
 
-    /// A completion or UI cancellation during the 30-second window merits
-    /// one deferred check. No timer runs when the feed has not changed.
+    /// A new completion, cancelled UI or a transient read failure may each
+    /// warrant a deferred check. Only retry a failed live hint once.
     func deferredCheck(for session: Session, revision: UInt64) -> ContinuousClock.Instant? {
-        guard let last, session == last.session, last.abandoned || revision != last.revision else { return nil }
+        guard let last, session == last.session, last.abandoned || last.retryOnce || revision != last.revision else { return nil }
         return last.retryAfter
     }
 
@@ -32,26 +39,41 @@ final class ResearchNoticeReader {
               fetch: @escaping @Sendable () async throws -> [ResearchNotice]) async -> [ResearchNotice] {
         guard !Task.isCancelled, !session.binding.isEmpty else { return [] }
         if let last, session == last.session, now < last.retryAfter { return [] }
-        let attempt = Attempt(session: session, revision: revision, retryAfter: now.advanced(by: .seconds(30)))
+        var attempt = Attempt(session: session, revision: revision, retryAfter: now.advanced(by: .seconds(30)))
+        if let last, session == last.session, revision == last.revision {
+            attempt.spentRetry = last.spentRetry || last.retryOnce
+        }
         last = attempt
-        let selected = await withTaskGroup(of: [ResearchNotice].self) { group in
+        let selected = await withTaskGroup(of: Reply.self) { group in
             group.addTask {
                 do {
                     try Task.checkCancellation()
-                    return Array(try await fetch().prefix(24))
-                } catch { return [] }
+                    return .results(Array(try await fetch().prefix(24)))
+                } catch let error as URLError {
+                    switch error.code {
+                    case .timedOut, .networkConnectionLost, .notConnectedToInternet, .cannotConnectToHost:
+                        return .transient
+                    default: return .unavailable
+                    }
+                } catch { return .unavailable }
             }
             group.addTask {
-                try? await Task.sleep(for: timeout)
-                return []
+                do { try await Task.sleep(for: timeout) } catch { return .unavailable }
+                return .transient
             }
-            let first = await group.next() ?? []
+            let first = await group.next() ?? .unavailable
             group.cancelAll()
             return first
         }
         guard last?.id == attempt.id else { return [] }
         if Task.isCancelled { last?.abandoned = true; return [] }
-        return selected
+        switch selected {
+        case .results(let notices): return notices
+        case .unavailable: return []
+        case .transient:
+            last?.retryOnce = revision > 0 && !attempt.spentRetry
+            return []
+        }
     }
 }
 

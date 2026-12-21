@@ -11,6 +11,14 @@ private struct AdviceContext: Equatable {
     let arrival: ArrivalEvidence?
     let authorized: Bool
     let revision: UUID
+    let timeChange: UUID
+
+    func hasEvidence(at now: Date) -> Bool {
+        if resultAvailable { return true }
+        guard authorized else { return false }
+        if let arrival, now.timeIntervalSince(arrival.observed) < ArrivalPolicy.maximumAge { return true }
+        return preferences.nearbyAdvice && location?.usable(at: now) == true
+    }
 }
 
 struct AdvisorTrigger: View {
@@ -20,6 +28,7 @@ struct AdvisorTrigger: View {
     @EnvironmentObject private var day: DayModel
     let foreground: Bool
     @Binding var card: Advice?
+    @State private var timeChange = UUID()
     @State private var reader = ResearchNoticeReader()
     @State private var presented: TimedAdvice?
     @State private var presentedFor: AdviceContext?
@@ -33,55 +42,81 @@ struct AdvisorTrigger: View {
             resultAvailable: licensed, researchRevision: licensed ? model.researchRevision : 0,
             location: p.nearbyAdvice ? hub.fix : nil,
             arrival: p.mode == .manual ? nil : hub.snapshot.pending.first, authorized: hub.authorized && !hub.reduced,
-            revision: day.changed)
+            revision: day.changed, timeChange: timeChange)
     }
 
     var body: some View {
         Color.clear
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
+                timeChange = UUID()
+            }
+            .task(id: presented) {
+                guard let delivery = presented else { return }
+                await dismissOnExpiry(delivery)
+            }
             .task(id: context) {
                 let key = context
                 await evaluate(key)
                 // One coalesced refresh after a live hint that arrived during
                 // the minimum read interval, never an ongoing poll.
-                guard current(key), key.resultAvailable, let binding = key.binding, let since = key.preferences.activeAt else { return }
+                guard active(key), key.resultAvailable, let binding = key.binding, let since = key.preferences.activeAt else { return }
                 let session = ResearchNoticeReader.Session(binding: binding, generation: key.generation, enabledAt: since)
                 guard let due = reader.deferredCheck(for: session, revision: key.researchRevision) else { return }
                 do { try await Task.sleep(until: due, clock: .continuous) } catch { return }
-                guard current(key) else { return }
+                guard active(key) else { return }
                 await evaluate(key)
             }
     }
 
+    private func active(_ key: AdviceContext) -> Bool {
+        !Task.isCancelled && key.active && context == key
+    }
+
     private func current(_ key: AdviceContext) -> Bool {
-        !Task.isCancelled && key.active && context == key && hub.prefs.maySuggest(at: Date())
+        active(key) && hub.prefs.maySuggest(at: Date())
+    }
+
+    // One wait at most. A changed agenda, UI state, pairing, time zone or
+    // permission invalidates this task. No network request during the wait.
+    private func availableEntries(_ key: AdviceContext) async throws -> [AgendaItem]? {
+        var entries = try await day.book.list(AgendaItem.self, limit: 1000)
+        let observed = Date()
+        guard active(key), let opening = await hub.store.nextAdviceOpening(key.preferences, entries: entries, now: observed),
+              active(key), key.hasEvidence(at: opening) else { return nil }
+        if opening > observed {
+            try await Task.sleep(for: .seconds(max(0, opening.timeIntervalSinceNow)))
+            guard current(key) else { return nil }
+            entries = try await day.book.list(AgendaItem.self, limit: 1000)
+        }
+        guard current(key), key.hasEvidence(at: Date()),
+              AdvisorPolicy.canAsk(key.preferences, now: Date(), entries: entries) else { return nil }
+        return entries
     }
 
     private func evaluate(_ key: AdviceContext) async {
-        // A late location fix or a new pending city must not erase an
-        // already-presented research result. Changes in consent, connection
-        // or agenda always invalidate the old decision.
-        if case .research = card, let previous = presented, card == previous.card,
-           let old = presentedFor, current(key), key.resultAvailable,
-           key.preferences == old.preferences, key.generation == old.generation,
-           key.binding == old.binding, key.revision == old.revision, previous.expires > Date() {
-            await dismissOnExpiry(previous)
-            return
-        }
-        card = nil
-        presented = nil
-        presentedFor = nil
+        guard !Task.isCancelled, context == key else { return }
+        // An empty or throttled refresh must not consume a local card's
+        // only chance to be seen. A higher priority offer may replace it.
+        let keep = retainingCard(for: key)
+        if !keep {
+            card = nil
+            presented = nil
+            presentedFor = nil
+        } else if case .research = card { return }
         let prefs = key.preferences
-        guard current(key), key.resultAvailable || key.arrival != nil || prefs.nearbyAdvice else { return }
-        // At most one read of an existing, explicitly authorized result feed.
-        // A connection change during this await invalidates the entire decision.
+        guard active(key), key.hasEvidence(at: Date()) else { return }
         do {
-            let entries = try await day.book.list(AgendaItem.self, limit: 1000)
-            guard current(key), AdvisorPolicy.canAsk(prefs, now: Date(), entries: entries) else { return }
+            guard let entries = try await availableEntries(key) else { return }
             var input = AdviceEvidence(settings: prefs, entries: entries, authorized: key.authorized,
                                        location: key.location, arrival: key.arrival, spots: hub.snapshot.spots)
+            if keep {
+                // Do not claim another daily or city receipt behind the visible card.
+                input.location = nil
+                if case .city = card { input.arrival = nil }
+            }
             if key.resultAvailable, let api = model.api, let binding = key.binding, let enabled = prefs.activeAt {
                 try await Task.sleep(for: .milliseconds(180))
-                guard current(key) else { return }
+                guard current(key), AdvisorPolicy.canAsk(prefs, now: Date(), entries: entries) else { return }
                 input.binding = binding
                 let identity = ResearchNoticeReader.Session(binding: binding, generation: key.generation, enabledAt: enabled)
                 input.notices = await reader.read(session: identity, revision: key.researchRevision) {
@@ -93,16 +128,30 @@ struct AdvisorTrigger: View {
             card = delivery.card
             presented = delivery
             presentedFor = key
-            await dismissOnExpiry(delivery)
         } catch {
-            if current(key) { card = nil }
+            if current(key) && !keep { card = nil }
+        }
+    }
+
+    private func retainingCard(for key: AdviceContext) -> Bool {
+        guard let previous = presented, card == previous.card, let old = presentedFor, current(key),
+              key.preferences == old.preferences, key.generation == old.generation, key.binding == old.binding,
+              key.revision == old.revision, key.timeChange == old.timeChange, previous.expires > Date() else { return false }
+        switch previous.card {
+        case .research: return key.resultAvailable
+        case .city(let arrival): return key.authorized && key.arrival == arrival
+        case .place(let idea):
+            return key.authorized && key.location == old.location && hub.snapshot.saved(idea.place.id)?.spot == idea.place &&
+                hub.snapshot.saved(idea.place.id)?.visited == false
         }
     }
 
     private func dismissOnExpiry(_ delivery: TimedAdvice) async {
         try? await Task.sleep(for: .seconds(max(0, delivery.expires.timeIntervalSinceNow)))
-        if !Task.isCancelled && card == delivery.card { card = nil }
-        if !Task.isCancelled { presented = nil; presentedFor = nil }
+        guard !Task.isCancelled, presented == delivery else { return }
+        if card == delivery.card { card = nil }
+        presented = nil
+        presentedFor = nil
     }
 }
 

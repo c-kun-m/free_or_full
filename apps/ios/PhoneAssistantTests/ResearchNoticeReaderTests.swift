@@ -138,6 +138,45 @@ final class ResearchNoticeReaderTests: XCTestCase {
         XCTAssertNil(reader.deferredCheck(for: device, revision: 2))
     }
 
+    func testLiveTransientFailuresRetryOnceAndAnotherCompletionRearmsTheBudget() async {
+        let reader = ResearchNoticeReader(), device = session()
+        let at = ContinuousClock.now
+        _ = await reader.read(session: device, revision: 7, now: at) { throw URLError(.networkConnectionLost) }
+        XCTAssertEqual(reader.deferredCheck(for: device, revision: 7), at.advanced(by: .seconds(30)))
+        _ = await reader.read(session: device, revision: 7, now: at.advanced(by: .seconds(30))) {
+            throw URLError(.notConnectedToInternet)
+        }
+        XCTAssertNil(reader.deferredCheck(for: device, revision: 7))
+        XCTAssertEqual(reader.deferredCheck(for: device, revision: 8), at.advanced(by: .seconds(60)))
+        _ = await reader.read(session: device, revision: 8, now: at.advanced(by: .seconds(60))) {
+            throw URLError(.timedOut)
+        }
+        XCTAssertEqual(reader.deferredCheck(for: device, revision: 8), at.advanced(by: .seconds(90)))
+        let counter = NoticeCounter()
+        let recovered = await reader.read(session: device, revision: 8, now: at.advanced(by: .seconds(90))) {
+            try await counter.notice()
+        }
+        XCTAssertEqual(recovered.count, 1)
+        XCTAssertNil(reader.deferredCheck(for: device, revision: 8))
+    }
+
+    func testNoAutomaticReattemptForUntrustedUnauthorizedOrEmptyResponses() async {
+        let reader = ResearchNoticeReader(), device = session()
+        let at = ContinuousClock.now
+        _ = await reader.read(session: device, revision: 0, now: at) { throw URLError(.timedOut) }
+        XCTAssertNil(reader.deferredCheck(for: device, revision: 0))
+        _ = await reader.read(session: device, revision: 1, now: at.advanced(by: .seconds(30))) {
+            throw ClientError.certificateMismatch
+        }
+        XCTAssertNil(reader.deferredCheck(for: device, revision: 1))
+        _ = await reader.read(session: device, revision: 2, now: at.advanced(by: .seconds(60))) {
+            throw ClientError.http(403, "未授权")
+        }
+        XCTAssertNil(reader.deferredCheck(for: device, revision: 2))
+        _ = await reader.read(session: device, revision: 3, now: at.advanced(by: .seconds(90))) { [] }
+        XCTAssertNil(reader.deferredCheck(for: device, revision: 3))
+    }
+
     func testSubscriptionFiltersOldPairingsUnknownHostsAndNonzeroEvents() {
         var watch = ResearchSubscription()
         let signal = EventMessage(event_seq: 0, type: "research.refresh",

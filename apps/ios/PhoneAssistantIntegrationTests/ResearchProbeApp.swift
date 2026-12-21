@@ -32,6 +32,15 @@ struct ResearchProbeApp: App {
                         guard hub.prefs.researchAdvice, !submitted else { return }
                         submitted = true
                         #if RESULT_WHILE_OPEN
+                        #if RESULT_AFTER_AGENDA
+                        // Seed a real list-only agenda item. The quiet window ends
+                        // on a minute boundary, 50–110 s after this save.
+                        do {
+                            let item = AgendaItem(title: "模拟会议", date: Date().addingTimeInterval(110 - 15 * 60),
+                                                  channel: .list)
+                            _ = try await DayBook.shared.save([item])
+                        } catch { failed = true; return }
+                        #endif
                         // The UI test switches back to chat, waits for the empty
                         // feed and triggers completion without opening another tab.
                         seeded = true

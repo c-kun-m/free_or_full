@@ -40,7 +40,7 @@ struct AdviceEvidence: Sendable {
     var spots = [SpotSummary]()
 }
 
-struct TimedAdvice: Sendable {
+struct TimedAdvice: Equatable, Sendable {
     let card: Advice
     let expires: Date
 }
