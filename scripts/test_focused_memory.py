@@ -26,6 +26,14 @@ class FocusedGraderTests(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 assess(dict(self.event, **change), self.expected, 1)
 
+    def test_complete_coverage_does_not_hide_surplus_evidence(self):
+        full = assess(self.event, self.expected, 1)
+        self.assertEqual(full["unmatched"], 0)
+        data = dict(self.event, snippets=3, matches=[[1], [], [0]])
+        mixed = assess(data, self.expected, 1)
+        self.assertEqual(mixed["outcome"], "surplus_evidence")
+        self.assertEqual(mixed["unmatched"], 1)
+
     def test_no_evidence_and_temporary_gate(self):
         none = dict(self.event, needed=0, matched=0, matches=[[], []])
         self.assertEqual(assess(none, ("dev", 0, False), 1)["outcome"], "unrelated_evidence")
@@ -34,6 +42,33 @@ class FocusedGraderTests(unittest.TestCase):
             assess(none, ("dev", 0, True), 1)
         none.update(matches=[], checks=0, snippets=0, chars=0, extra_prompt_chars=0)
         self.assertEqual(assess(none, ("dev", 0, True), 1)["outcome"], "pass")
+
+    def test_surplus_changes_paired_score_in_both_directions(self):
+        run = dict(exit=0, parse_errors=0, tests={name: {"status": "pass"} for name in [AUDIT, *SUPPORT]},
+                   events=[])
+        targets = []
+        for key, (split, needed, temporary) in cases().items():
+            for variant in ("baseline", "focused"):
+                name = f"{AUDIT}/{key}/{variant}"
+                run["tests"][name] = {"status": "pass"}
+                event = dict(test=name, id=key, split=split, temporary=temporary, focused=variant == "focused",
+                             needed=needed, matched=needed, matches=[list(range(needed))] if needed else [],
+                             snippets=int(bool(needed)), chars=8 if needed else 0,
+                             extra_prompt_chars=64 if needed else 0, checks=int(bool(needed)), calls=1,
+                             samples_ms=[] if temporary else [0.5])
+                if needed and len(targets) < 2 and event["focused"] == bool(targets):
+                    if not targets or key != targets[0]:
+                        event.update(snippets=2, chars=12)
+                        event["matches"].append([])
+                        targets.append(key)
+                run["events"].append(event)
+        result = summarize(run, 1)
+        self.assertEqual(result["wins"], targets[:1])
+        self.assertEqual(result["losses"], targets[1:])
+        for variant, key in zip(("baseline", "focused"), targets, strict=True):
+            self.assertEqual(result["totals"][variant]["exact"], 23)
+            self.assertEqual(result["totals"][variant]["unmatched"], 1)
+            self.assertEqual(result["totals"][variant]["surplus"], [key])
 
     def test_neither_skipped_nor_missing_cases_can_improve_rate(self):
         run = dict(exit=0, parse_errors=0, tests={key: dict(status="pass") for key in [AUDIT, *SUPPORT]}, events=[])

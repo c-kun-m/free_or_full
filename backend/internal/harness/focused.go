@@ -106,6 +106,12 @@ func focusEvidence(query, previous string, lookup, labels lookupFacts) ([]string
 		return nil, nil
 	}
 	topic := retrievalTopic(query)
+	if items, applies, err := compareHabitEvidence(topic, lookup); applies {
+		return items, err
+	}
+	if habit, ok := habitFor(topic); ok {
+		return habit.recall(lookup)
+	}
 	// Never use an assistant response as a search query. Only a short
 	// demonstrative follow-up may bring in the preceding user's subject.
 	if utf8.RuneCountInString(previous) > 48 || memory.Sensitive(previous) || privateHistory.MatchString(previous) ||
@@ -113,6 +119,7 @@ func focusEvidence(query, previous string, lookup, labels lookupFacts) ([]string
 		previous = ""
 	}
 	subject := identifierSubject(topic)
+	scope := restrictFocus(topic, previous)
 	words := concepts(topic + " " + expandQuery(topic, previous))
 	if len(words) == 0 {
 		return nil, nil
@@ -130,12 +137,12 @@ func focusEvidence(query, previous string, lookup, labels lookupFacts) ([]string
 			if subject != "" && !supportsIdentifier(subject, row) {
 				continue
 			}
-			if len(matchesIn(row, words)) == 0 {
+			if !scope.supports(row) || len(matchesIn(row, words)) == 0 {
 				tags, err := labels(row)
 				if err != nil {
 					return nil, err
 				}
-				if !slices.ContainsFunc(tags, func(tag string) bool { return matchesLabel(key, tag) }) {
+				if !slices.ContainsFunc(tags, func(tag string) bool { return matchesLabel(key, tag) && scope.supports(row+" "+tag) }) {
 					continue
 				}
 			}
@@ -150,5 +157,5 @@ func focusEvidence(query, previous string, lookup, labels lookupFacts) ([]string
 		return nil, err
 	}
 	_, selected, err := tiedEvidence(topic, previous, raw, bounded)
-	return selected, err
+	return sharedSubject(topic, selected), err
 }

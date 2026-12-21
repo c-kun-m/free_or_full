@@ -12,7 +12,10 @@ from evalkit.runtime import FIXTURE, go_test, source_revision
 AUDIT = "TestFocusedRetrievalAudit"
 SUPPORT = ["TestFocusedIndependentQuestions", "TestFocusedHardNegatives", "TestFocusedRuntimeAndGuard",
            "TestFocusedOnlyOnePreviousUserTurnAndBoundedReads", "TestFocusedCannotBypassExistingMemoryConsent",
-           "TestFocusedIgnoresAssistantTextAndRejectsOverlongQueries"]
+           "TestFocusedIgnoresAssistantTextAndRejectsOverlongQueries", "TestFocusedChecksFullUserLabelBeforeUsingTagOnlyMatch",
+           "TestFocusedNeverBorrowsTagsFromPrivateDuplicate", "TestFocusedEverydayContexts",
+           "TestFocusedScopeRelations", "TestFocusedContextGuardAndNegativeControls", "TestFocusedHabitExclusions",
+           "TestFocusedContextConflicts"]
 
 
 def cases():
@@ -50,10 +53,12 @@ def assess(event, expected, repeats):
     if len({x for group in groups for x in group}) != event["matched"]:
         raise ValueError("Coverage and source labels disagree")
     _, _, complete = coverage([{"matches": group} for group in groups], required)
+    ungrounded = sum(not group for group in groups)
     outcome = ("missing_evidence" if required and not complete else
-               "unrelated_evidence" if not required and n else "pass")
+               "unrelated_evidence" if not required and n else
+               "surplus_evidence" if ungrounded else "pass")
     return {key: event[key] for key in ("id", "split", "needed", "matched", "chars", "extra_prompt_chars",
-                                        "snippets", "temporary")} | {"outcome": outcome, "samples_ms": samples}
+                                        "snippets", "temporary")} | {"outcome": outcome, "unmatched": ungrounded, "samples_ms": samples}
 
 
 def summarize(run, repeats):
@@ -80,6 +85,10 @@ def summarize(run, repeats):
             no_evidence_cases=sum(not r["needed"] for r in table.values()),
             misses=sorted(k for k, r in table.items() if r["outcome"] == "missing_evidence"),
             irrelevant=sorted(k for k, r in table.items() if r["outcome"] == "unrelated_evidence"),
+            snippets=sum(r["snippets"] for r in table.values()),
+            unmatched=sum(r["unmatched"] for r in table.values()),
+            surplus=sorted(k for k, r in table.items() if r["needed"] and r["unmatched"]),
+            exact=sum(r["outcome"] == "pass" and not r["unmatched"] for r in table.values()),
             chars=sum(r["chars"] for r in table.values()),
             extra_prompt_chars=sum(r["extra_prompt_chars"] for r in table.values()),
             lookup_ms=latency)
@@ -98,16 +107,19 @@ def describe(summary):
     lines = ["# 单次精简记忆对照", "",
              "同一批合成问题分别通过普通和精简检索。捕获生成接口实际收到的摘录，独立按来源、证据组与禁止外发条件评分。",
              "没有调用生成或向量模型。已见过的回归题不能证明泛化能力。字符数包含中文标点，不等于 token 数或真实费用。", "",
-             "| 方式 | 证据齐全 | 无证据时误传 | 记忆字符 | 新增提示字符 | 检索 P95 |",
-             "|---|---:|---:|---:|---:|---:|"]
+             "| 方式 | 证据齐全 | 无证据时误传 | 未命中标注的片段 | 齐全且无额外片段 | 记忆字符 | 新增提示字符 | 检索 P95 |",
+             "|---|---:|---:|---:|---:|---:|---:|---:|"]
     for key, name in [("baseline", "普通"), ("focused", "精简")]:
         r = summary["totals"][key]
         a, b = r["evidence_cases"], r["no_evidence_cases"]
         lines.append(f"| {name} | {a - len(r['misses'])}/{a} | {len(r['irrelevant'])}/{b} | "
-                     f"{r['chars']} | {r['extra_prompt_chars']} | {r['lookup_ms']['p95']:.3f} ms |")
+                     f"{r['unmatched']}/{r['snippets']} | {r['exact']}/{a+b} | {r['chars']} | {r['extra_prompt_chars']} | {r['lookup_ms']['p95']:.3f} ms |")
+    lines.extend(["", "逐条片段检查来源和证据组。带出未命中任何标注的片段会降低严格通过率，即使同一问题的答案证据已经找齐。"
+                  "该指标衡量与合成标注的一致性，不能证明片段的全部文字都有用。"])
     current = summary["totals"]["focused"]
     for label, keys in [("改善", summary["wins"]), ("退步", summary["losses"]),
-                        ("精简检索缺证据", current["misses"]), ("精简检索误传", current["irrelevant"])]:
+                        ("精简检索缺证据", current["misses"]), ("精简检索误传", current["irrelevant"]),
+                        ("带有额外未标注片段", current["surplus"])]:
         lines.extend(["", f"- {label}的题目有 {'、'.join(keys)}。" if keys else f"- 未发现{label}的题目。"])
     lines.extend(["", f"每种方式计时 {current['lookup_ms']['n']} 次。临时消息跳过检索，计时不含网络、生成和发送前的再次权限检查。",
                   "两侧均须通过权限、重复请求、临时消息和工具调用检查。独立的词句筛选和困难反例属于开发测试，不计入上述 24 题。"])
@@ -130,7 +142,7 @@ def main():
     (args.output / "report.md").write_text(report, encoding="utf-8")
     print(report)
     focused = summary["totals"]["focused"]
-    return 1 if summary["losses"] or args.strict and (focused["misses"] or focused["irrelevant"]) else 0
+    return 1 if summary["losses"] or args.strict and (focused["misses"] or focused["irrelevant"] or focused["surplus"]) else 0
 
 
 if __name__ == "__main__":
