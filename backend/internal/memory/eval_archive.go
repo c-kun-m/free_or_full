@@ -9,6 +9,12 @@ import (
 	"time"
 )
 
+// EvaluationArchiveText is also used to attribute distractors in capture
+// tests. The grader can distinguish them without writing note bodies to logs.
+func EvaluationArchiveText(index int) string {
+	return fmt.Sprintf("日常记录：晚间散步第%d段。", index+1)
+}
+
 // SeedEvaluationArchive adds older, unrelated confirmed notes under the
 // same paired device in a fresh synthetic trial. Use the real indexer but
 // exclude the cost of 768 individual full commits from the chat latency.
@@ -27,7 +33,7 @@ func SeedEvaluationArchive(db *sql.DB, owner string) (int, error) {
 	}
 	const size = 768
 	for i := range size {
-		text := fmt.Sprintf("日常记录：晚间散步第%d段。", i+1)
+		text := EvaluationArchiveText(i)
 		sum := sha256.Sum256([]byte(text))
 		entry := Entry{ID: fmt.Sprintf("%x", sum[:16]), Text: text}
 		stamp := time.Unix(1704067200+int64(i), 0).UTC().Format(time.RFC3339)
