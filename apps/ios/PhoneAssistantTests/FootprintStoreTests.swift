@@ -55,6 +55,79 @@ final class FootprintStoreTests: XCTestCase {
         XCTAssertEqual(visits.count, 2)
     }
 
+    func testMapWithoutProvinceCannotMarkNearbyManuallyLitCityAgain() async throws {
+        let db = database()
+        let qualified = TrailCity("杭州市", province: "浙江省")
+        try await db.saveNote(TravelNote(date: now, city: qualified, point: GeoPoint(30.26, 120.17), origin: .manual))
+        await db.close()
+        let decision = try await db.consider(sample(), mode: .automatic, backgroundAllowed: true)
+        XCTAssertEqual(decision, .skip)
+        let fresh = ArrivalEvidence(source: .foreground, point: point, city: city, arrival: now, accuracy: 35)
+        let foreground = try await db.consider(fresh, mode: .confirm, backgroundAllowed: false)
+        XCTAssertEqual(foreground, .skip)
+        let saved = try await db.snapshot()
+        XCTAssertTrue(saved.pending.isEmpty)
+        XCTAssertEqual(saved.cities.map(\.city.id), [qualified.id])
+        XCTAssertEqual(saved.cities.first?.count, 1)
+    }
+
+    func testVisitAtQualifiedShopRetiresEarlierUnqualifiedPromptAndStaleConfirmation() async throws {
+        let db = database()
+        let signal = sample(nil)
+        try await db.consider(signal, mode: .confirm, backgroundAllowed: true)
+        var place = spot()
+        place.city = TrailCity("杭州", province: "浙江")
+        let shop = try await db.saveSpot(place)
+        let before = try await db.snapshot()
+        XCTAssertEqual(before.pending.count, 1, "An unvisited bookmark does not resolve a city arrival")
+        try await db.saveNote(TravelNote(spotID: shop.id, date: now))
+        let after = try await db.snapshot()
+        XCTAssertTrue(after.pending.isEmpty)
+        do {
+            try await db.confirm(signal, as: city, date: now)
+            XCTFail("Old confirmation should be invalidated")
+        } catch { XCTAssertEqual(error as? TrailError, .expired) }
+        let restored = FootprintStore(root: db.root)
+        let decision = try await restored.consider(sample(), mode: .automatic, backgroundAllowed: true)
+        XCTAssertEqual(decision, .skip)
+        let saved = try await restored.snapshot()
+        XCTAssertEqual(saved.cities.map(\.city.id), [shop.city!.id])
+    }
+
+    func testAmbiguousMissingProvinceRequiresConfirmationWithoutChangingOldCities() async throws {
+        let db = database()
+        let town = TrailCity("Springfield", province: "Illinois", country: "US")
+        try await db.saveNote(TravelNote(date: now, city: town, point: GeoPoint(39.78, -89.65), origin: .manual))
+        let visit = sample()
+        let unqualified = TrailCity("Springfield", country: "US")
+        let far = ArrivalEvidence(source: .visit, point: GeoPoint(37.20, -93.29), city: unqualified,
+                                  arrival: visit.arrival, departure: visit.departure, accuracy: 35)
+        let decision = try await db.consider(far, mode: .automatic, backgroundAllowed: true)
+        XCTAssertEqual(decision, .ask)
+        let saved = try await db.snapshot()
+        XCTAssertEqual(saved.cities.map(\.city.id), [town.id])
+        let candidate = try XCTUnwrap(saved.pending.first)
+        XCTAssertTrue(candidate.uncertain)
+        let other = TrailCity("Springfield", province: "Missouri", country: "US")
+        try await db.confirm(candidate, as: other, date: now)
+        let confirmed = try await db.snapshot()
+        XCTAssertEqual(Set(confirmed.cities.map(\.city.id)), [town.id, other.id])
+    }
+
+    func testTwoExplicitProvincesAndDifferentCountriesStayDistinct() async throws {
+        for other in [TrailCity("同名", province: "乙"), TrailCity("同名", province: "", country: "CA")] {
+            let db = database()
+            let first = TrailCity("同名", province: "甲")
+            try await db.saveNote(TravelNote(date: now, city: first, point: point, origin: .manual))
+            var visit = sample()
+            visit.city = other
+            let outcome = try await db.consider(visit, mode: .automatic, backgroundAllowed: true)
+            XCTAssertEqual(outcome, .light)
+            let saved = try await db.snapshot()
+            XCTAssertEqual(Set(saved.cities.map(\.city.id)), [first.id, other.id])
+        }
+    }
+
     func testMapIDsAreUniqueButNamesAreNot() async throws {
         let db = database()
         var a = spot(), b = spot()

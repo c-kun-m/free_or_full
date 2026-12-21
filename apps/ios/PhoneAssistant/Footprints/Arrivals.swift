@@ -38,7 +38,7 @@ struct ArrivalEvidence: Codable, Equatable, Identifiable, Sendable {
             (departure.map { $0 >= arrival && $0.timeIntervalSince1970 < 1e11 } ?? true)
     }
     var explanation: String {
-        if uncertain { return "所在城市有歧义，请先核对。" }
+        if uncertain { return "城市归属不确定，请核对地点，遇到同名城市可在「地区信息」补充省或州。" }
         if source == .foreground { return "根据刚才的定位发现，点亮前请核对城市。" }
         if let duration { return "系统记录到约 \(Int(duration / 60)) 分钟的停留，可能包含中途换乘。" }
         return "系统检测到到访，暂时还不知道停留了多久。"

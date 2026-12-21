@@ -140,10 +140,10 @@ actor FootprintStore {
             """, [id,.number(Int64(spot.revision)),stamp(spot.savedAt),city,.text(spot.mapID ?? ""),try json(spot)])
         if prior?.city?.id != spot.city?.id {
             try conn.write("UPDATE notes SET city=NULLIF(?,'') WHERE spot=?", [city,id])
-            if let key = spot.city?.id,
+            if let visitedCity = spot.city,
                try !conn.read("SELECT 1 FROM notes WHERE spot=? AND visited=1 LIMIT 1", [id],
                               row: { _ in true }).isEmpty {
-                try settle(city: key, at: Date(), in: conn)
+                try settleVisit(city: visitedCity, at: Date(), in: conn)
             }
         }
         return spot
@@ -237,7 +237,7 @@ actor FootprintStore {
                   .number(note.visited ? 1 : 0),.text(city?.id ?? ""),.number(Int64(note.assets.count)),try json(note)])
         for key in replaced { try conn.write("DELETE FROM assets WHERE id=? AND note=?", [.text(key.uuidString),id]) }
         for item in added { try conn.write("INSERT INTO assets(id,note) VALUES(?,?)", [.text(item.id.uuidString),id]) }
-        if note.visited, let city { try settle(city: city.id, at: Date(), in: conn) }
+        if note.visited, let city { try settleVisit(city: city, at: Date(), in: conn) }
         return note
     }
 

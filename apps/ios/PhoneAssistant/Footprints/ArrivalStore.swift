@@ -32,6 +32,57 @@ extension FootprintStore {
         try conn.write("DELETE FROM arrivals WHERE city=?", [.text(city)])
     }
 
+    private enum RegionalMatch { case none, nearby, ambiguous }
+
+    // Newer MapKit may omit the province that a user entered manually.
+    // Compare keys without rewriting user data. Never merge two explicit
+    // regions. A distant name match is a reason to ask, not to auto-check in.
+    private func regionalMatch(_ evidence: ArrivalEvidence, in conn: BookConnection) throws -> RegionalMatch {
+        guard let city = evidence.city else { return .none }
+        let keys: [String]
+        if city.province.isEmpty {
+            let prefix = city.country.lowercased() + "|"
+            let suffix = "|" + city.title.trailSearchKey
+            keys = try conn.read("""
+                SELECT DISTINCT city FROM notes WHERE visited=1 AND city IS NOT NULL
+                    AND city<>? AND substr(city,1,3)=? AND substr(city,-length(?))=? LIMIT 2
+                """, [.text(city.id), .text(prefix), .text(suffix), .text(suffix)]) { try string($0, 0) }
+        } else {
+            keys = [TrailCity(city.name, country: city.country).id]
+        }
+        guard let key = keys.first else { return .none }
+        guard keys.count == 1 else { return .ambiguous }
+        let locations: [GeoPoint] = try conn.read("""
+            SELECT COALESCE(s.payload,n.payload), n.spot FROM notes n
+            LEFT JOIN spots s ON s.id=n.spot
+            WHERE n.visited=1 AND n.city=? ORDER BY n.stamp DESC LIMIT 1
+            """, [.text(key)]) { row in
+                if sqlite3_column_type(row, 1) != SQLITE_NULL {
+                    return try decode(SavedSpot.self, row).point
+                }
+                guard let p = try decode(TravelNote.self, row).point else { throw BookError.corrupt }
+                return p
+            }
+        guard let point = locations.first else { return .none }
+        return evidence.point.meters(to: point) + evidence.accuracy <= 25_000 ? .nearby : .ambiguous
+    }
+
+    // Called after saving a visit, within the same transaction. A card that
+    // was open in another scene must not be confirmable a second time.
+    func settleVisit(city: TrailCity, at now: Date, in conn: BookConnection) throws {
+        try settle(city: city.id, at: now, in: conn)
+        let others = try conn.read("SELECT payload FROM arrivals WHERE city IS NOT NULL", []) {
+            try decode(ArrivalEvidence.self, $0)
+        }
+        for prior in others {
+            guard let candidate = prior.city, candidate.country == city.country,
+                  candidate.title.trailSearchKey == city.title.trailSearchKey,
+                  candidate.province.isEmpty != city.province.isEmpty,
+                  try regionalMatch(prior, in: conn) == .nearby else { continue }
+            try closeArrival(prior.id, at: now, conn)
+        }
+    }
+
     func previous(_ id: String, _ conn: BookConnection) throws -> ArrivalEvidence? {
         try conn.read("SELECT payload FROM arrivals WHERE id=?", [.text(id)]) { try decode(ArrivalEvidence.self, $0) }.first
     }
@@ -67,7 +118,12 @@ extension FootprintStore {
                 let lit = try !conn.read("SELECT 1 FROM notes WHERE visited=1 AND city=? LIMIT 1",
                                          [.text(city.id)], row: { _ in true }).isEmpty
                 let muted = try decided("ignore-" + city.id, conn).map { now.timeIntervalSince($0) < 86_400 } ?? false
-                if lit || muted {
+                let match = lit || muted ? .none : try regionalMatch(evidence, in: conn)
+                if match == .ambiguous && (outcome == .light || outcome == .ask) {
+                    evidence.uncertain = true
+                    outcome = .ask
+                }
+                if lit || muted || match == .nearby {
                     // A refined departure may replace an earlier, wrong city.
                     // Never leave the old card available for confirmation.
                     if evidence.source == .visit && evidence.departure != nil {
