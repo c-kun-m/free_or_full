@@ -27,6 +27,10 @@ final class FootprintMediaTests: XCTestCase {
         return url
     }
 
+    private enum FixtureFailure: Error {
+        case start, encoderStopped(frame: Int), timeout(frame: Int), append(frame: Int), finish
+    }
+
     private func movie(_ root: URL, fullHD: Bool = false) async throws -> URL {
         let file = root.appending(path: "source.mov")
         let writer = try AVAssetWriter(outputURL: file, fileType: .mov)
@@ -35,7 +39,11 @@ final class FootprintMediaTests: XCTestCase {
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
         let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: nil)
         writer.add(input)
-        guard writer.startWriting() else { throw writer.error ?? TrailError.media }
+        guard writer.startWriting() else { throw writer.error ?? FixtureFailure.start }
+        defer { if writer.status == .writing { writer.cancelWriting() } }
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(45))
+        var longestWait = 0.0
         writer.startSession(atSourceTime: .zero)
         // A deterministic moving test pattern, generated before timing any import.
         var pattern = [UInt32]()
@@ -65,15 +73,25 @@ final class FootprintMediaTests: XCTestCase {
                 base.update(repeating: UInt32(0xff006060 + frame * 0x000f0f0f), count: row * height)
             }
             CVPixelBufferUnlockBaseAddress(buffer, [])
-            for _ in 0..<100 where !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(5)) }
-            guard input.isReadyForMoreMediaData,
-                  adaptor.append(buffer, withPresentationTime: CMTime(value: Int64(frame), timescale: fullHD ? 24 : 8)) else {
-                throw writer.error ?? TrailError.media
+            // The encoder can be busy while another simulator boots. Bound
+            // actual time rather than the number of scheduler wakeups.
+            let started = ProcessInfo.processInfo.systemUptime
+            let until = min(deadline, clock.now.advanced(by: .seconds(8)))
+            while !input.isReadyForMoreMediaData {
+                guard writer.status == .writing else { throw writer.error ?? FixtureFailure.encoderStopped(frame: frame) }
+                guard clock.now < until else { throw FixtureFailure.timeout(frame: frame) }
+                try await Task.sleep(for: .milliseconds(8))
+            }
+            longestWait = max(longestWait, ProcessInfo.processInfo.systemUptime - started)
+            let time = CMTime(value: Int64(frame), timescale: fullHD ? 24 : 8)
+            guard adaptor.append(buffer, withPresentationTime: time) else {
+                throw writer.error ?? FixtureFailure.append(frame: frame)
             }
         }
         input.markAsFinished()
         await withCheckedContinuation { c in writer.finishWriting { c.resume() } }
-        guard writer.status == .completed else { throw writer.error ?? TrailError.media }
+        guard writer.status == .completed else { throw writer.error ?? FixtureFailure.finish }
+        if fullHD { print(String(format: "TRAIL_FIXTURE maximum-encoder-wait=%.3f ms", longestWait * 1_000)) }
         return file
     }
 

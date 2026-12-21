@@ -4,7 +4,7 @@ import AVFoundation
 import Foundation
 
 @main enum TripFixture {
-    enum Issue: Error { case invalidPath, encoding }
+    enum Issue: Error { case invalidPath, encoding, timeout(frame: Int), append(frame: Int) }
     static func main() async throws {
         guard CommandLine.arguments.count == 2 else { throw Issue.invalidPath }
         let url = URL(fileURLWithPath: CommandLine.arguments[1])
@@ -17,6 +17,9 @@ import Foundation
         let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: nil)
         writer.add(input)
         guard writer.startWriting() else { throw writer.error ?? Issue.encoding }
+        defer { if writer.status == .writing { writer.cancelWriting() } }
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(45))
         writer.startSession(atSourceTime: .zero)
         for frame in 0..<60 {
             var result: CVPixelBuffer?
@@ -33,9 +36,14 @@ import Foundation
                 }
             }
             CVPixelBufferUnlockBaseAddress(buffer, [])
-            for _ in 0..<200 where !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(10)) }
+            let until = min(deadline, clock.now.advanced(by: .seconds(8)))
+            while !input.isReadyForMoreMediaData {
+                guard writer.status == .writing else { throw writer.error ?? Issue.encoding }
+                guard clock.now < until else { throw Issue.timeout(frame: frame) }
+                try await Task.sleep(for: .milliseconds(8))
+            }
             guard adaptor.append(buffer, withPresentationTime: CMTime(value: Int64(frame), timescale: 15)) else {
-                throw writer.error ?? Issue.encoding
+                throw writer.error ?? Issue.append(frame: frame)
             }
         }
         input.markAsFinished()
