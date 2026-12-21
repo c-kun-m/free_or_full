@@ -82,22 +82,28 @@ def run(archive, binary, features=False, compact=False):
         UI['simctl']('install', device, str(app))
         executable(device, digest)
         tests = prepare_runner(temp, ('ReleaseFlowUITests.swift', 'LocalFlowUITests.swift'))
+        fixture = tests / 'ReleaseFixture.json'
+        fixture.write_text('{}', encoding='utf8')
+        subprocess.run(['xcodegen', 'generate'], cwd=temp, check=True)
+        common = ['-project', 'PhoneAssistant.xcodeproj', '-scheme', 'PhoneAssistant',
+                  '-destination', 'platform=iOS Simulator,id=' + device, '-derivedDataPath', str(temp / 'build'),
+                  '-parallel-testing-enabled', 'NO', '-enableCodeCoverage', 'NO',
+                  '-only-testing:PhoneAssistantUITests/ReleaseFlowUITests', 'CODE_SIGNING_ALLOWED=NO']
+        # No one-use code exists while the hosted runner compiles from cold.
+        subprocess.run(['xcodebuild', 'build-for-testing', *common], cwd=temp, timeout=900, check=True)
         counts = None
         with contextlib.ExitStack() as stack:
             if features:
                 models = SimulatorModels(simulate_cold_start=True)
                 stack.enter_context(local_bridge(models.respond))
             pairing = stack.enter_context(LOOP['companion'](binary, temp, features=features))
-            (tests / 'ReleaseFixture.json').write_text(json.dumps(dict(pairing, features=features)))
-            subprocess.run(['xcodegen', 'generate'], cwd=temp, check=True)
-            result = subprocess.run([
-                'xcodebuild', 'test', '-project', 'PhoneAssistant.xcodeproj', '-scheme', 'PhoneAssistant',
-                '-destination', 'platform=iOS Simulator,id=' + device, '-derivedDataPath', str(temp / 'build'),
-                '-parallel-testing-enabled', 'NO', '-enableCodeCoverage', 'NO',
-                '-only-testing:PhoneAssistantUITests/ReleaseFlowUITests',
-                'CODE_SIGNING_ALLOWED=NO'
-            ], cwd=temp, timeout=900, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace')
-            stages = check_run(result.stdout, result.returncode, features)
+            try:
+                fixture.write_text(json.dumps(dict(pairing, features=features)), encoding='utf8')
+                result = subprocess.run(['xcodebuild', 'test', *common], cwd=temp, timeout=900,
+                                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace')
+                stages = check_run(result.stdout, result.returncode, features)
+            finally:
+                fixture.write_text('{}', encoding='utf8')
         if features:
             counts = models.verified_counts()
         executable(device, digest)

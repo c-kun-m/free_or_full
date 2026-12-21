@@ -94,14 +94,20 @@ final class ReleaseFlowUITests: XCTestCase {
         XCTAssertTrue(code.waitForExistence(timeout: 6))
         code.tap()
         code.typeText(pairing.code)
-        let connect = app.buttons["pairComputer"]
+        let controls = app.buttons.matching(identifier: "pairComputer")
+        XCTAssertEqual(controls.count, 1)
+        let connect = controls.firstMatch
         if !connect.isHittable { app.swipeUp() }
         XCTAssertTrue(connect.isEnabled)
         connect.tap()
         print("Release check submit")
-        XCTAssertTrue(connect.waitForNonExistence(timeout: 12))
+        // During dismissal SwiftUI can briefly expose both the button and
+        // its progress label under the same identifier. Observe the paired
+        // screen first, then require that every submit control has gone.
         let welcome = pairing.features ? "请先在「设置」里选择对话模型。" : "有什么可以帮你？"
-        XCTAssertTrue(app.staticTexts[welcome].waitForExistence(timeout: 12))
+        XCTAssertTrue(app.staticTexts[welcome].firstMatch.waitForExistence(timeout: 20))
+        XCTAssertTrue(controls.firstMatch.waitForNonExistence(timeout: 12))
+        XCTAssertEqual(controls.count, 0)
         XCTAssertFalse(app.buttons["askAboutImage"].exists)
         // Never accept or dismiss a save-password prompt on behalf of the
         // user. The one-time code should not create such a prompt at all.

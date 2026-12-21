@@ -259,6 +259,44 @@ class PreviewTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 PHOTO_LOAD['parse'](invalid)
 
+    def test_release_runner_builds_before_issuing_a_code_and_clears_it_on_failure(self):
+        run = RELEASE['run']
+        ns = run.__globals__
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            bundle_path = root / 'package.zip'
+            with zipfile.ZipFile(bundle_path, 'w') as bundle:
+                bundle.writestr('PhoneAssistant.app/PhoneAssistant', b'app')
+            fixture = root / 'ReleaseFixture.json'
+            events = []
+
+            @contextlib.contextmanager
+            def companion(*args, **kwargs):
+                self.assertEqual(events, ['generate', 'build-for-testing'])
+                self.assertEqual(fixture.read_text(), '{}')
+                events.append('issue')
+                try:
+                    yield dict(code='fake')
+                finally:
+                    self.assertEqual(fixture.read_text(), '{}')
+
+            def execute(cmd, **kwargs):
+                if cmd[0] == 'xcodegen' or cmd[0] == 'xcodebuild':
+                    events.append(cmd[1])
+                    if cmd[1] == 'test':
+                        self.assertEqual(json.loads(fixture.read_text()), {'code': 'fake', 'features': False})
+                        return subprocess.CompletedProcess(cmd, 1, 'Release check launch')
+                    self.assertEqual(fixture.read_text(), '{}')
+
+            with patch.dict(ns, executable=lambda *args: None, prepare_runner=lambda *args: root), \
+                    patch.dict(ns['UI'], disposable_iphone=lambda *args, **kw: contextlib.nullcontext('sim'),
+                               simctl=lambda *args: None), patch.dict(ns['LOOP'], companion=companion), \
+                    patch.object(runpy, 'run_path', return_value={'check_sim': lambda *args: None}), \
+                    patch.object(subprocess, 'run', execute):
+                with self.assertRaisesRegex(ValueError, 'Release UI check failed'):
+                    run(bundle_path, root / 'synthetic')
+            self.assertEqual(events, ['generate', 'build-for-testing', 'issue', 'test'])
+
     def test_packaged_app_requires_both_restarts_and_successful_runner_exit(self):
         stages = RELEASE['STEPS']
         lines = ['Release check ' + s for s in stages]
