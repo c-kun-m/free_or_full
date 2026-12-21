@@ -2,6 +2,8 @@ package goals
 
 import (
 	"context"
+	"strings"
+	"sync"
 	"time"
 )
 
@@ -46,4 +48,60 @@ func (s *Store) RecentResults(ctx context.Context, owner string, at time.Time) (
 		out = append(out, notice)
 	}
 	return out, rows.Err()
+}
+
+// Only wake the live device after the producing transaction has committed.
+// The hint is not a queue or the authority to run another tool. Reconnects
+// recover by re-reading the same bounded, owner-scoped preview endpoint.
+func completedResearch(g Goal, now int64) bool {
+	if g.Origin != "" || g.State != "done" || len(g.Steps) == 0 || g.Completed != len(g.Steps) || g.Expires <= now {
+		return false
+	}
+	switch g.Method {
+	case Outline, Library, Web, Codex:
+		step := g.Steps[len(g.Steps)-1]
+		return step.State == "done" && step.Finished > 0 && step.Finished <= now && step.Finished >= now-int64((7*24*time.Hour)/time.Millisecond) && strings.TrimSpace(step.Result) != ""
+	}
+	return false
+}
+
+type resultWatchers struct {
+	mu      sync.Mutex
+	byOwner map[string]map[chan struct{}]struct{}
+}
+
+// SubscribeResults is opt-in for this connection only. One initial wakeup
+// closes the gap between reading a snapshot and installing the watcher.
+func (s *Store) SubscribeResults(owner string) (<-chan struct{}, func()) {
+	w := &s.results
+	ch := make(chan struct{}, 1)
+	ch <- struct{}{}
+	w.mu.Lock()
+	if w.byOwner == nil {
+		w.byOwner = make(map[string]map[chan struct{}]struct{})
+	}
+	if w.byOwner[owner] == nil {
+		w.byOwner[owner] = make(map[chan struct{}]struct{})
+	}
+	w.byOwner[owner][ch] = struct{}{}
+	w.mu.Unlock()
+	return ch, func() {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		delete(w.byOwner[owner], ch)
+		if len(w.byOwner[owner]) == 0 {
+			delete(w.byOwner, owner)
+		}
+	}
+}
+
+func (w *resultWatchers) signal(owner string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for ch := range w.byOwner[owner] {
+		select {
+		case ch <- struct{}{}:
+		default: // The recipient already knows to refresh.
+		}
+	}
 }

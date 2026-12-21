@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ContentView: View {
     @EnvironmentObject private var model: AssistantModel
+    @EnvironmentObject private var footprints: FootprintHub
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var voice = VoiceController()
     @StateObject private var day = DayModel()
@@ -296,6 +297,9 @@ struct ContentView: View {
 
     var body: some View {
         spoken
+        .onChange(of: footprints.prefs.researchBinding, initial: true) { _, binding in
+            model.observeResearch(for: binding)
+        }
         .onChange(of: model.connectionGeneration) { _, _ in
             delegated = nil
             researchResult = nil

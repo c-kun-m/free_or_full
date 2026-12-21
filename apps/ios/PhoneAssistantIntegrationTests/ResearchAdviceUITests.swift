@@ -32,13 +32,24 @@ final class ResearchAdviceUITests: XCTestCase {
         app.buttons["完成"].firstMatch.tap()
         let prepared = app.buttons["fixtureReady"]
         XCTAssertTrue(prepared.waitForExistence(timeout: 12))
+        #if !RESULT_WHILE_OPEN
         prepared.tap()
+        #endif
         app.navigationBars["足迹地图"].buttons.firstMatch.tap()
         let chat = app.tabBars.buttons["聊天"]
         XCTAssertTrue(chat.waitForExistence(timeout: 6))
         chat.tap()
         let action = app.buttons["openAdvice"]
+        #if RESULT_WHILE_OPEN
+        XCTAssertFalse(action.waitForExistence(timeout: 4))
+        XCTAssertTrue(prepared.waitForExistence(timeout: 6))
+        prepared.tap()
+        XCTAssertTrue(action.waitForExistence(timeout: 42))
+        XCTAssertFalse(app.staticTexts["fixtureFailed"].exists)
+        print("RESEARCH_UI received an opt-in event and refreshed while remaining on chat")
+        #else
         XCTAssertTrue(action.waitForExistence(timeout: 8))
+        #endif
         let title = app.staticTexts.matching(NSPredicate(format: "label CONTAINS '周末郊游带什么'")).firstMatch
         XCTAssertTrue(title.waitForExistence(timeout: 5))
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS '历史任务整理说明'")).firstMatch.exists)

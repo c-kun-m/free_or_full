@@ -17,6 +17,9 @@ final class AssistantModel: ObservableObject {
     @Published private(set) var supportsBook = false
     @Published private(set) var supportsRevocation = false
     @Published private(set) var supportsResearchNotices = false
+    @Published private(set) var researchRevision: UInt64 = 0
+    private var supportsResearchEvents = false
+    private var researchSubscription = ResearchSubscription()
     @Published private(set) var supportsFocusedMemory = false
     @Published private(set) var deviceID: String?
     @Published private(set) var bookBinding: String?
@@ -223,6 +226,8 @@ final class AssistantModel: ObservableObject {
         supportsBook = false
         supportsRevocation = false
         supportsResearchNotices = false
+        supportsResearchEvents = false
+        researchSubscription.disconnected()
         supportsFocusedMemory = false
         bookBinding = nil
         stopInFlight = nil
@@ -294,6 +299,8 @@ final class AssistantModel: ObservableObject {
         supportsBook = false
         supportsRevocation = false
         supportsResearchNotices = false
+        supportsResearchEvents = false
+        researchSubscription.disconnected()
         supportsFocusedMemory = false
         deviceID = nil
         bookBinding = nil
@@ -369,6 +376,7 @@ final class AssistantModel: ObservableObject {
         supportsBook = info.assistant.expense_sync == true
         supportsRevocation = info.assistant.device_revoke == true
         supportsResearchNotices = info.assistant.research_notices == true
+        supportsResearchEvents = supportsResearchNotices && supportsStopSignal && info.assistant.research_events == true
         deviceID = info.assistant.device_id
         hasMemory = info.assistant.memory == true
         supportsFocusedMemory = hasMemory && info.assistant.focused_memory == true
@@ -418,6 +426,8 @@ final class AssistantModel: ObservableObject {
                     guard self.epoch == expected, !Task.isCancelled else { stream.cancel(with: .goingAway, reason: nil); return }
                     self.socket = stream
                     self.socketAcceptsStop = interrupt
+                    self.researchSubscription.disconnected()
+                    self.updateResearchSubscription()
                     delay = 1
                     while !Task.isCancelled {
                         let frame = try await stream.receive()
@@ -429,6 +439,12 @@ final class AssistantModel: ObservableObject {
                         }
                         let event = try JSONDecoder().decode(EventMessage.self, from: data)
                         guard self.epoch == expected else { return }
+                        if event.type == "research.refresh" {
+                            if self.researchSubscription.accepts(event, binding: self.bookBinding) {
+                                self.researchRevision &+= 1
+                            }
+                            continue
+                        }
                         if event.event_seq <= self.cursor { continue }
                         if let id = event.payload.chat_id,
                            event.payload.needsRefresh(cachedVersion: self.chats.first { $0.id == id }?.version) {
@@ -450,6 +466,7 @@ final class AssistantModel: ObservableObject {
                     self.socket?.cancel(with: .goingAway, reason: nil)
                     self.socket = nil
                     self.socketAcceptsStop = false
+                    self.researchSubscription.disconnected()
                     self.silence()
                     self.releaseMemoryConsent()
                     self.isConnected = false
@@ -476,6 +493,7 @@ final class AssistantModel: ObservableObject {
         eventLoop?.cancel(); eventLoop = nil
         socket?.cancel(with: .goingAway, reason: nil); socket = nil
         socketAcceptsStop = false
+        researchSubscription.disconnected()
         isConnected = false
         connection = "连接已暂停"
     }
@@ -644,6 +662,20 @@ final class AssistantModel: ObservableObject {
         pendingUncertain = false
         sendingRequest = nil
     }
+    func observeResearch(for binding: String?) {
+        researchSubscription.consent = binding
+        updateResearchSubscription()
+    }
+
+    private func updateResearchSubscription() {
+        guard isConnected, let socket, socketAcceptsStop,
+              let frame = researchSubscription.update(binding: bookBinding, supported: supportsResearchEvents)
+        else { return }
+        // A lost hint is harmless. The ordinary foreground/reconnect check
+        // reads existing previews and no notification can execute a goal.
+        socket.send(.string(frame)) { _ in }
+    }
+
     private func signalInterrupt(_ id: String) {
         // Never wait for a socket write or treat it as confirmation. HTTPS
         // still handles a late POST, a lost event stream and durable receipt.

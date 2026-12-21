@@ -6,6 +6,7 @@ private struct AdviceContext: Equatable {
     let generation: Int
     let binding: String?
     let resultAvailable: Bool
+    let researchRevision: UInt64
     let location: LocationSample?
     let arrival: ArrivalEvidence?
     let authorized: Bool
@@ -29,14 +30,26 @@ struct AdvisorTrigger: View {
             model.bookBinding != nil && p.researchBinding == model.bookBinding
         return AdviceContext(active: foreground && phase == .active && hub.active && model.didRestore,
             preferences: p, generation: model.connectionGeneration, binding: model.bookBinding,
-            resultAvailable: licensed, location: p.nearbyAdvice ? hub.fix : nil,
+            resultAvailable: licensed, researchRevision: licensed ? model.researchRevision : 0,
+            location: p.nearbyAdvice ? hub.fix : nil,
             arrival: p.mode == .manual ? nil : hub.snapshot.pending.first, authorized: hub.authorized && !hub.reduced,
             revision: day.changed)
     }
 
     var body: some View {
         Color.clear
-            .task(id: context) { await evaluate(context) }
+            .task(id: context) {
+                let key = context
+                await evaluate(key)
+                // One coalesced refresh after a live hint that arrived during
+                // the minimum read interval, never an ongoing poll.
+                guard current(key), key.resultAvailable, let binding = key.binding, let since = key.preferences.activeAt else { return }
+                let session = ResearchNoticeReader.Session(binding: binding, generation: key.generation, enabledAt: since)
+                guard let due = reader.deferredCheck(for: session, revision: key.researchRevision) else { return }
+                do { try await Task.sleep(until: due, clock: .continuous) } catch { return }
+                guard current(key) else { return }
+                await evaluate(key)
+            }
     }
 
     private func current(_ key: AdviceContext) -> Bool {
@@ -71,7 +84,9 @@ struct AdvisorTrigger: View {
                 guard current(key) else { return }
                 input.binding = binding
                 let identity = ResearchNoticeReader.Session(binding: binding, generation: key.generation, enabledAt: enabled)
-                input.notices = await reader.read(session: identity) { try await GoalService(api: api).notices() }
+                input.notices = await reader.read(session: identity, revision: key.researchRevision) {
+                    try await GoalService(api: api).notices()
+                }
             }
             guard current(key), let delivery = try await hub.store.takeAdvice(input),
                   current(key), delivery.expires > Date() else { return }

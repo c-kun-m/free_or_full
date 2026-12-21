@@ -116,3 +116,87 @@ func TestRecentResultsLimitAndFilter(t *testing.T) {
 		t.Fatal(err, rows)
 	}
 }
+
+func TestLiveResultSignalsAreScopedCoalescedAndSentAfterCommit(t *testing.T) {
+	s, _, now := goalDB(t)
+	one, leave := s.SubscribeResults("a")
+	two, closeTwo := s.SubscribeResults("a")
+	other, closeOther := s.SubscribeResults("b")
+	defer closeOther()
+	defer closeTwo()
+	defer leave()
+	wake := func(ch <-chan struct{}, want bool) {
+		t.Helper()
+		select {
+		case <-ch:
+			if !want {
+				t.Fatal("unexpected result wakeup")
+			}
+		default:
+			if want {
+				t.Fatal("missing result wakeup")
+			}
+		}
+	}
+	for _, ch := range []<-chan struct{}{one, two, other} {
+		wake(ch, true)
+		wake(ch, false)
+	}
+	item, err := s.Create("a", Input{Request: "pending", Title: "Later", Method: Outline, Days: 2}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.Mutate("a", item.ID, now, func(g *Goal) error { g.State = "done"; return Conflict }); err != Conflict {
+		t.Fatal(err)
+	}
+	wake(one, false)
+	created := noticeGoal(t, s, "a", "first", 1, now)
+	wake(one, true)
+	items, err := s.RecentResults(t.Context(), "a", now)
+	if err != nil || len(items) != 1 || items[0].ID != created.ID {
+		t.Fatal("wake before visibility", err)
+	}
+	for i := 0; i < 10; i++ {
+		noticeGoal(t, s, "a", fmt.Sprint("next", i), 1, now)
+	}
+	wake(one, true)
+	wake(one, false)
+	wake(two, true)
+	wake(two, false)
+	wake(other, false)
+	leave()
+	leave()
+	noticeGoal(t, s, "a", "newer", 1, now)
+	wake(one, false)
+	wake(two, true)
+	wake(other, false)
+	closeTwo()
+	closeOther()
+	if len(s.results.byOwner) != 0 {
+		t.Fatal("retained an unsubscribed device")
+	}
+}
+
+func TestReadyResultSignalExcludesManualPrivateAndUnfinishedSteps(t *testing.T) {
+	value := Goal{State: "done", Method: Web, Expires: 200, Steps: []Step{{State: "done", Result: "ok", Finished: 90}}, Completed: 1}
+	if !completedResearch(value, 100) {
+		t.Fatal("positive control")
+	}
+	for _, mutate := range []func(*Goal){
+		func(g *Goal) { g.Origin = "generated" },
+		func(g *Goal) { g.Method = Manual },
+		func(g *Goal) { g.State = "held" },
+		func(g *Goal) { g.Expires = 100 },
+		func(g *Goal) { g.Completed = 0 },
+		func(g *Goal) { g.Steps[0].State = "held" },
+		func(g *Goal) { g.Steps[0].Result = " " },
+		func(g *Goal) { g.Steps[0].Finished = 101 },
+	} {
+		bad := value
+		bad.Steps = []Step{value.Steps[0]}
+		mutate(&bad)
+		if completedResearch(bad, 100) {
+			t.Fatal("not a completed commissioned research result")
+		}
+	}
+}

@@ -31,6 +31,7 @@ import (
 type API struct {
 	devices        sync.Map
 	stopBackground func(string)
+	watchResults   func(string) (<-chan struct{}, func())
 	db             *storage.Store
 	rt             *harness.Runtime
 	mux            *http.ServeMux
@@ -64,6 +65,7 @@ func New(ctx context.Context, db *storage.Store, rt *harness.Runtime) (*API, str
 		info := map[string]any{"configured": true, "framework": "native", "demo": rt.Demo(), "chat_models": rt.ChatModels(), "memory": true, "stop_by_request": true, "expense_sync": true, "device_revoke": true, "device_id": owner}
 		info["stop_signal"] = true
 		info["research_notices"] = a.stopBackground != nil
+		info["research_events"] = a.watchResults != nil
 		info["focused_memory"] = true
 		if !rt.Demo() && slices.Contains(rt.ChatModels(), modelid.Flash) {
 			info["recommended_model"] = modelid.Flash
@@ -340,15 +342,26 @@ func (a *API) events(w http.ResponseWriter, r *http.Request, owner string) error
 	defer conn.CloseNow()
 	parent := a.guard(owner).ctx
 	var ctx context.Context
+	var controls chan bool
 	if values := r.URL.Query()["interrupt"]; len(values) == 1 && values[0] == "1" {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithCancel(parent)
 		defer cancel()
 		conn.SetReadLimit(105) // "stop " followed by at most 100 ASCII bytes.
-		go a.listenForInterrupts(ctx, cancel, conn, owner)
+		if a.watchResults != nil {
+			controls = make(chan bool, 1)
+		}
+		go a.listenForControls(ctx, cancel, conn, owner, controls)
 	} else {
 		ctx = conn.CloseRead(parent)
 	}
+	var changed <-chan struct{}
+	var unsubscribe func()
+	defer func() {
+		if unsubscribe != nil {
+			unsubscribe()
+		}
+	}()
 	for {
 		if ctx.Err() != nil {
 			return nil
@@ -378,22 +391,55 @@ func (a *API) events(w http.ResponseWriter, r *http.Request, owner string) error
 		case <-ctx.Done():
 			return nil
 		case <-signal:
+		case enabled := <-controls:
+			if enabled && changed == nil {
+				changed, unsubscribe = a.watchResults(owner)
+			} else if !enabled && unsubscribe != nil {
+				unsubscribe()
+				changed, unsubscribe = nil, nil
+			}
+		case <-changed:
+			// A content-free invalidation has no durable sequence number.
+			// Never advance or persist the chat/task replay cursor for it.
+			sendCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			err := conn.Write(sendCtx, websocket.MessageText, []byte(`{"event_seq":0,"type":"research.refresh","payload":{}}`))
+			cancel()
+			if err != nil {
+				return nil
+			}
 		}
 	}
 }
 
-// This is a one-way hint on an already authenticated event subscription.
+// The result subscription and stop hint share one authenticated reader.
+// The stop hint is one-way.
 // Never send a reply on this channel. Only the normal HTTPS request has the
 // authority to record an early stop or return a durable receipt. WSS hints
 // have a separate per-device quota so they cannot exhaust the HTTP stop path.
-func (a *API) listenForInterrupts(ctx context.Context, cancel context.CancelFunc, conn *websocket.Conn, owner string) {
+func (a *API) listenForControls(ctx context.Context, cancel context.CancelFunc, conn *websocket.Conn, owner string, controls chan bool) {
 	defer cancel()
 	for {
 		kind, payload, err := conn.Read(ctx)
-		if err != nil || ctx.Err() != nil || kind != websocket.MessageText || !a.takeLimit("signal:"+owner, 120, "") {
+		if err != nil || ctx.Err() != nil || kind != websocket.MessageText {
 			return
 		}
-		request, ok := strings.CutPrefix(string(payload), "stop ")
+		frame := string(payload)
+		if controls != nil && (frame == "research on" || frame == "research off") {
+			if !a.takeLimit("watch:"+owner, 30, "") {
+				return
+			}
+			// Coalesce toggles without blocking a later stop hint.
+			select {
+			case <-controls:
+			default:
+			}
+			controls <- frame == "research on"
+			continue
+		}
+		if !a.takeLimit("signal:"+owner, 120, "") {
+			return
+		}
+		request, ok := strings.CutPrefix(frame, "stop ")
 		if !ok || a.rt.SignalChatStop(owner, request) != nil {
 			return
 		}

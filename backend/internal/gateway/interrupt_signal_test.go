@@ -44,6 +44,14 @@ func (m stopWatcher) Generate(ctx context.Context, _ harness.Input, emit func(st
 }
 
 func TestInterruptSignalWhileDatabaseBusy(t *testing.T) {
+	checkBusyInterrupt(t, false)
+}
+
+func TestInterruptSignalWhileChangingResultSubscriptionUnderLoad(t *testing.T) {
+	checkBusyInterrupt(t, true)
+}
+
+func checkBusyInterrupt(t *testing.T, withResults bool) {
 	db, err := storage.Open(filepath.Join(t.TempDir(), "hold.sqlite"))
 	if err != nil {
 		t.Fatal(err)
@@ -53,6 +61,11 @@ func TestInterruptSignalWhileDatabaseBusy(t *testing.T) {
 	rt := harness.NewLive(db, watcher, []string{"trial"})
 	t.Cleanup(rt.Close)
 	api, code := New(t.Context(), db, rt)
+	if withResults {
+		// Let the writer wait on the same database while the control reader
+		// handles repeated opt-in changes. No synthetic completion is sent.
+		api.watchResults = func(string) (<-chan struct{}, func()) { return make(chan struct{}), func() {} }
+	}
 	server := httptest.NewTLSServer(api)
 	t.Cleanup(server.Close)
 	c := &client{t: t, api: api}
@@ -85,6 +98,15 @@ func TestInterruptSignalWhileDatabaseBusy(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
+	if withResults {
+		for range 10 {
+			for _, control := range []string{"research on", "research off"} {
+				if err := socket.Write(ctx, websocket.MessageText, []byte(control)); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
 	if err := socket.Write(ctx, websocket.MessageText, []byte("stop busy")); err != nil {
 		t.Fatal(err)
 	}

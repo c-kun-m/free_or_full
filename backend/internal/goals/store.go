@@ -11,7 +11,10 @@ import (
 	"phoneassistant/internal/storage"
 )
 
-type Store struct{ db *sql.DB }
+type Store struct {
+	db      *sql.DB
+	results resultWatchers
+}
 
 func Open(db *sql.DB) (*Store, error) {
 	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS goals(
@@ -193,7 +196,7 @@ func (s *Store) Mutate(owner, id string, at time.Time, change func(*Goal) error)
 	if err != nil {
 		return Goal{}, err
 	}
-	title, expires := g.Title, g.Expires
+	title, expires, previous := g.Title, g.Expires, g.State
 	if err = change(&g); err != nil {
 		return Goal{}, err
 	}
@@ -217,7 +220,13 @@ func (s *Store) Mutate(owner, id string, at time.Time, change func(*Goal) error)
 	if n, err := result.RowsAffected(); err != nil || n != 1 {
 		return Goal{}, Conflict
 	}
-	return g, tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return Goal{}, err
+	}
+	if previous != "done" && completedResearch(g, at.UnixMilli()) {
+		s.results.signal(owner)
+	}
+	return g, nil
 }
 
 func (s *Store) Delete(owner, id string, version int) error {

@@ -40,6 +40,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--binary', type=Path, required=True)
     parser.add_argument('--compact', action='store_true')
+    parser.add_argument('--while-open', action='store_true',
+                        help='Finish research after the user is already idle on the chat screen.')
     parser.add_argument('--withdraw', action='store_true', help='Remove the latest result before opening the offer.')
     parser.add_argument('--result', type=Path, help='Optional unused .xcresult path.')
     args = parser.parse_args()
@@ -67,8 +69,10 @@ def main():
                        '-derivedDataPath', str(temp / 'build'), '-parallel-testing-enabled', 'NO',
                        '-enableCodeCoverage', 'NO', '-only-testing:PhoneAssistantUITests/ResearchAdviceUITests',
                        'CODE_SIGNING_ALLOWED=NO']
-                if args.withdraw:
-                    cmd.append('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) WITHDRAW_RESULT')
+                flags = [key for key, enabled in [('WITHDRAW_RESULT', args.withdraw),
+                                                  ('RESULT_WHILE_OPEN', args.while_open)] if enabled]
+                if flags:
+                    cmd.append('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) ' + ' '.join(flags))
                 if args.result:
                     cmd.extend(['-resultBundlePath', str(args.result.resolve())])
                 subprocess.run(cmd, cwd=temp, check=True, timeout=720)

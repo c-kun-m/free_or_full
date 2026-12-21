@@ -31,16 +31,37 @@ struct ResearchProbeApp: App {
                     .task(id: hub.prefs.researchAdvice) {
                         guard hub.prefs.researchAdvice, !submitted else { return }
                         submitted = true
+                        #if RESULT_WHILE_OPEN
+                        // The UI test switches back to chat, waits for the empty
+                        // feed and triggers completion without opening another tab.
+                        seeded = true
+                        #else
                         stage = "生成授权后的研究成果"
                         do {
                             result = try await complete("周末郊游带什么", priority: 1)
                             seeded = true
                         } catch { failed = true }
+                        #endif
                     }
                     .overlay {
                         if seeded {
-                            Button("测试数据已就绪") { seeded = false }
-                                .accessibilityIdentifier("fixtureReady").buttonStyle(.borderedProminent)
+                            Button("测试数据已就绪") {
+                                seeded = false
+                                #if RESULT_WHILE_OPEN
+                                let initial = model.researchRevision
+                                stage = "接收已订阅的结果变化"
+                                Task {
+                                    do {
+                                        guard initial > 0 else { throw BookError.invalid }
+                                        result = try await complete("周末郊游带什么", priority: 1)
+                                        for _ in 0..<100 where initial == model.researchRevision {
+                                            try await Task.sleep(for: .milliseconds(40))
+                                        }
+                                        guard model.researchRevision > initial else { throw BookError.invalid }
+                                    } catch { failed = true }
+                                }
+                                #endif
+                            }.accessibilityIdentifier("fixtureReady").buttonStyle(.borderedProminent)
                         }
                         #if WITHDRAW_RESULT
                         if !seeded, let result, !withdrawn {

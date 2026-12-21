@@ -24,6 +24,7 @@ func goalError(err error) error {
 }
 
 func (a *API) registerGoals(d *scheduler.Scheduler) {
+	a.watchResults = d.Goals.SubscribeResults
 	a.route("GET /v2/tools", func(w http.ResponseWriter, r *http.Request, owner string) error {
 		send(w, 200, d.ToolSpecs())
 		return nil
