@@ -64,7 +64,26 @@ extension XCTestCase {
         // The picker exposes thumbnails as images. The collection cells
         // still visible to XCTest belong to the underlying SwiftUI Form.
         let item = app.images.matching(identifier: "PXGGridLayout-Info").firstMatch
-        XCTAssertTrue(item.waitForExistence(timeout: 12))
+        if !item.waitForExistence(timeout: 30) {
+            // Hosted simulators can leave a cold Photos service displaying
+            // only its loading sheet. Reopen that sheet at most once. Never
+            // tap a guessed position, dismiss permission alerts or retry send.
+            let loading = app.navigationBars["PUPickerUnavailableView"]
+            let cancel = loading.buttons["Cancel"]
+            let spinner = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Loading")).firstMatch
+            if loading.exists, spinner.exists, cancel.isHittable {
+                cancel.tap()
+                XCTAssertTrue(loading.waitForNonExistence(timeout: 8))
+                XCTAssertTrue(picker.waitForExistence(timeout: 8))
+                XCTAssertFalse(send.isEnabled)
+                picker.tap()
+                guard item.waitForExistence(timeout: 35) else {
+                    return XCTFail("Photos remained unavailable after reopening the loading sheet")
+                }
+            } else if !item.exists {
+                return XCTFail("Photo grid did not appear and picker was not loading")
+            }
+        }
         let box = item.frame
         XCTAssertTrue(app.frame.contains(box) && box.width > 60 && box.height > 60)
         // The system hosts the grid in a separate view service. XCTest

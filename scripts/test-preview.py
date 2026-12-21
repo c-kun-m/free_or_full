@@ -96,6 +96,44 @@ class PreviewTests(unittest.TestCase):
         self.assertEqual(select(devices), (ios, phone('b')['deviceTypeIdentifier']))
         self.assertEqual(select(devices, True), (ios, 'com.apple.CoreSimulator.SimDeviceType.iPhone-SE-3rd-generation'))
 
+    def test_only_new_photo_devices_receive_the_chart_and_launch_photos(self):
+        ui = RELEASE['UI']['disposable_iphone']
+        namespace = ui.__wrapped__.__globals__
+        ios = 'com.apple.CoreSimulator.SimRuntime.iOS-26-2'
+        original, fresh = 'A' * 36, 'B' * 36
+        for mode in ('photo', 'no-photo', 'existing'):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as folder:
+                devices = [phone(original)]
+                calls = []
+
+                def simulator(*args):
+                    calls.append(args)
+                    if args[0] == 'list':
+                        return json.dumps({'devices': {ios: devices}})
+                    if args[0] == 'create':
+                        if mode == 'existing':
+                            return original
+                        devices.append(dict(phone(fresh), name=args[1]))
+                        return fresh
+                    self.assertEqual(args[1], fresh)
+
+                with patch.dict(namespace, simctl=simulator), patch('subprocess.run') as run:
+                    if mode == 'existing':
+                        with self.assertRaises(ValueError), ui(photo_folder=Path(folder)):
+                            self.fail('An existing simulator must not be used')
+                        run.assert_not_called()
+                    else:
+                        with ui(photo_folder=Path(folder) if mode == 'photo' else None) as device:
+                            self.assertEqual(device, fresh)
+                        self.assertEqual(calls[-1], ('delete', fresh))
+                photos = [c for c in calls if c[0] in ('addmedia', 'launch')]
+                if mode == 'photo':
+                    self.assertEqual(photos, [
+                        ('addmedia', fresh, str(Path(folder) / 'panel-b.png')),
+                        ('launch', fresh, 'com.apple.mobileslideshow', '-AppleLanguages', '(en)')])
+                else:
+                    self.assertFalse(photos)
+
     def test_large_photos_require_both_orientations_and_complete_footprint_samples(self):
         rows = [dict(mp=mp, iteration=i, fileBytes=mp*1000, jpegBytes=2000,
                      width=1440 if mp==12 else 1080, height=1080 if mp==12 else 1440,

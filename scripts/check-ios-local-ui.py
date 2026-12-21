@@ -39,7 +39,7 @@ def select_device_type(devices, compact=False):
 
 
 @contextlib.contextmanager
-def disposable_iphone(compact=False):
+def disposable_iphone(compact=False, *, photo_folder=None):
     devices = json.loads(simctl('list', 'devices', 'available', '-j'))['devices']
     runtime, kind = select_device_type(devices, compact)
     name = 'PhoneAssistant-UI-' + uuid.uuid4().hex
@@ -52,6 +52,14 @@ def disposable_iphone(compact=False):
                    json.loads(simctl('list', 'devices', '-j'))['devices'].get(runtime, [])):
             raise RuntimeError('Cannot verify the newly created simulator')
         subprocess.run(['xcrun','simctl','bootstatus',target,'-b'],check=True,timeout=180)
+        if photo_folder is not None:
+            # On a cold hosted simulator the picker may still be on the
+            # Photos loading screen when the first XCTest opens the sheet.
+            # Let Photos initialize while the UI test host is being built.
+            # Only touch this newly created device, before issuing pairing codes.
+            chart = loop['copy_chart']('panel-b.png', photo_folder)
+            simctl('addmedia', target, str(chart))
+            simctl('launch', target, 'com.apple.mobileslideshow', '-AppleLanguages', '(en)')
         yield target
     finally:
         if any(p['name'] == name and p['udid'] == target for p in
@@ -72,12 +80,8 @@ def main():
     inputs = IOS / 'PhoneAssistantIntegrationTests'
     models = SimulatorModels(simulate_cold_start=True)
     with (tempfile.TemporaryDirectory(prefix='photo-test-') as work, local_bridge(models.respond),
-          disposable_iphone(args.compact) as device):
+          disposable_iphone(args.compact, photo_folder=Path(work)) as device):
         temp = Path(work)
-        # Only this new, empty simulator receives the synthetic asset. Never
-        # boot the user's designated device or change their Photos permissions.
-        chart = loop['copy_chart']('panel-b.png',temp)
-        simctl('addmedia', device, str(chart))
         for group in ('PhoneAssistant','PhoneAssistantTests','PhoneAssistantUITests'):
             (temp / group).mkdir()
             for src in (IOS / group).glob('*.swift'):

@@ -73,7 +73,8 @@ def run(archive, binary, features=False, compact=False):
     pack['check_sim'](raw, stamp)
     with zipfile.ZipFile(archive) as z:
         digest = hashlib.sha256(z.read("PhoneAssistant.app/PhoneAssistant")).hexdigest()
-    with tempfile.TemporaryDirectory(prefix='release-check-') as work, UI['disposable_iphone'](compact) as device:
+    with tempfile.TemporaryDirectory(prefix='release-check-') as work, \
+            UI['disposable_iphone'](compact, photo_folder=Path(work) if features else None) as device:
         temp = Path(work)
         subprocess.run(['ditto', '-x', '-k', archive, temp], check=True)
         app = temp / 'PhoneAssistant.app'
@@ -84,8 +85,6 @@ def run(archive, binary, features=False, compact=False):
         counts = None
         with contextlib.ExitStack() as stack:
             if features:
-                chart = LOOP['copy_chart']('panel-b.png', temp)
-                UI['simctl']('addmedia', device, str(chart))
                 models = SimulatorModels(simulate_cold_start=True)
                 stack.enter_context(local_bridge(models.respond))
             pairing = stack.enter_context(LOOP['companion'](binary, temp, features=features))
