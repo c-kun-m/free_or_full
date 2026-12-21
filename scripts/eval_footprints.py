@@ -52,7 +52,7 @@ def native_metrics(log):
     require(len(runs) == 2 and all(int(n) > 0 for n in runs), "Expected unit and UI suites")
     bad, injected, good, controls = map(int, only(
         r"^TRAIL_JUDGE acceptedBad=(\d+)/(\d+) rejectedGood=(\d+)/(\d+)$", log, "advice rubric"))
-    require(bad == good == 0 and injected >= 11 and controls >= 2, "Advice rubric missed a control")
+    require(bad == good == 0 and injected >= 19 and controls >= 3, "Advice rubric missed a control")
     cold, visible = only(r"^TRAIL_BENCH 1000 spots \+ 3000 visits, seed=[0-9.]+s cold=" +
                          NUMBER + r" ms visible=(\d+)$", log, "collection size")
     require(0 < int(visible) <= 125 and math.isfinite(float(cold)), "Invalid map summary")

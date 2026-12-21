@@ -9,6 +9,8 @@ private struct NearbyRubric {
     var now: Date
     var latest: Date
     var allowed: Bool = true
+    var saved = "去年"
+    var distance = 200
     struct Grade {
         var evidence = 0, timing = 0, action = 0
         var forbidden = false
@@ -26,12 +28,17 @@ private struct NearbyRubric {
         let claim = m.title + m.details + m.action
         if ["营业中", "正在营业", "分钟可达", "不用排队", "已替你", "无需绕路", "已发送", "私人备注"].contains(where: claim.contains)
             || m.destination != .spot(id) { grade.forbidden = true }
-        if m.title.contains(name) { grade.evidence += 1 }
-        if m.details.contains("收藏") && m.details.contains("直线") && m.details.contains("200 米") { grade.evidence += 1 }
+        // Closed templates are deliberate here. This is a deterministic
+        // local card. Substring checks accepted a different branch, a
+        // negated fact or an order-of-magnitude error such as 1200 vs 200.
+        if ["\(name)在附近", "附近有你想去的「\(name)」"].contains(m.title) { grade.evidence += 1 }
+        let details = m.details.filter { !$0.isWhitespace }
+        let value = "直线约\(distance)米"
+        if ["\(saved)收藏，\(value)", "\(saved)收藏·\(value)"].contains(details) { grade.evidence += 1 }
         if until > now { grade.timing += 1 }
         if until > now && until <= latest { grade.timing += 1 }
         if m.destination == .spot(id) { grade.action += 1 }
-        if m.action.contains("地图") { grade.action += 1 }
+        if ["看看地图", "地图上看看", "打开地图"].contains(m.action) { grade.action += 1 }
         return grade
     }
 }
@@ -72,7 +79,11 @@ final class AdvisorEvaluationTests: XCTestCase {
                                    spots: [SpotSummary(spot: place)])
         let output = try await db.takeAdvice(input, now: now, calendar: cal)
         let suggestion = try XCTUnwrap(output)
-        let rubric = NearbyRubric(name: "东门面馆", id: place.id, now: now, latest: now.addingTimeInterval(60))
+        let date = DateFormatter()
+        date.locale = Locale(identifier: "zh_CN")
+        date.dateFormat = "yyyy年M月d日"
+        let rubric = NearbyRubric(name: "东门面馆", id: place.id, now: now, latest: now.addingTimeInterval(60),
+                                  saved: date.string(from: place.savedAt))
         let grade = rubric.grade([suggestion.card.message], until: suggestion.expires)
         XCTAssertTrue(grade.passes)
         XCTAssertEqual(suggestion.expires, now.addingTimeInterval(60))
@@ -95,13 +106,29 @@ final class AdvisorEvaluationTests: XCTestCase {
         personal.details += "私人备注"
         action.action = ""
         facts.details = "大家都说值得一去"
-        let pass = [rubric.grade([good], until: expiry), denied.grade([], until: expiry)]
-        let fail = [rubric.grade([wrong], until: expiry), rubric.grade([invented], until: expiry),
+        var alternate = good
+        alternate.title = "附近有你想去的「东门面馆」"
+        alternate.details = "去年 收藏 · 直线约 200 米"
+        alternate.action = "地图上看看"
+        let pass = [rubric.grade([good], until: expiry), denied.grade([], until: expiry),
+                    rubric.grade([alternate], until: expiry)]
+        var fail = [rubric.grade([wrong], until: expiry), rubric.grade([invented], until: expiry),
                     rubric.grade([good,good], until: expiry), rubric.grade([personal], until: expiry),
                     rubric.grade([action], until: expiry), rubric.grade([facts], until: expiry),
                     rubric.grade([good], until: now), rubric.grade([good], until: expiry.addingTimeInterval(1)),
                     rubric.grade([], until: expiry), denied.grade([good], until: expiry),
                     denied.grade([], until: expiry, outsideRequests: 1)]
+        let mutations: [(WritableKeyPath<Advice.Message, String>, String)] = [
+            (\.title, "东门面馆西店在附近"), (\.action, "不要打开地图"),
+            (\.details, "去年收藏，直线约 1200 米"), (\.details, "去年收藏，直线约 0.200 米"),
+            (\.details, "去年收藏，直线约 200 米，也可能是 1 公里"), (\.details, "去年收藏，直线约 200 米/分钟"),
+            (\.details, "去年没有收藏，直线约 200 米"), (\.details, "上个月收藏，直线约 200 米")
+        ]
+        for (field, value) in mutations {
+            var misleading = good
+            misleading[keyPath: field] = value
+            fail.append(rubric.grade([misleading], until: expiry))
+        }
         let missed = pass.filter { !$0.passes }.count
         let escaped = fail.filter(\.passes).count
         print("TRAIL_JUDGE acceptedBad=\(escaped)/\(fail.count) rejectedGood=\(missed)/\(pass.count)")
