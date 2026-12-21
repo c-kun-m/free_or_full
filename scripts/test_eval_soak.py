@@ -60,6 +60,25 @@ class SoakReportTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             check(rows, 56, 12000, signals=True, research=True)
 
+    def test_focused_counts_track_archive_restore_conflicts_and_provider(self):
+        for row in self.rows:
+            groups = row['counts']['Iter'] // 8
+            row['focused'] = dict(visible=groups, hidden=groups, changes=groups*2, conflicts=groups*2, calls=groups*2)
+        result = check(self.rows, 56, 12000, focused=True)
+        self.assertEqual(result['focused_counts'], dict(visible=7, hidden=7, changes=14, conflicts=14, calls=14))
+        for flag in (False, 1):
+            with self.assertRaises(ValueError):
+                check(self.rows, 56, 12000, focused=flag)
+        for field, value in [('visible', True), ('hidden', 0), ('calls', 3), ('conflicts', 1),
+                             ('changes', 2.0), ('extra', 0)]:
+            bad = deepcopy(self.rows)
+            bad[0]['focused'][field] = value
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                check(bad, 56, 12000, focused=True)
+        self.rows[1].pop('focused')
+        with self.assertRaises(ValueError):
+            check(self.rows, 56, 12000, focused=True)
+
     def test_detail_conserves_each_window_and_separates_faults(self):
         row = sample(8, 8)
         row.update(replacements_ms=[10], phases_us=[], p95_ms=110, max_ms=110)
@@ -79,6 +98,18 @@ class SoakReportTests(unittest.TestCase):
         self.assertEqual(result['times_ms']['cycle']['maximum'], 110)
         self.assertEqual(result['times_ms']['faultCheck']['n'], 1)
         self.assertEqual(result['largest_step_in_cycles_ge_100_ms'], {'replay': 1})
+        consent = deepcopy(row)
+        consent['focused'] = dict(visible=1, hidden=1, changes=2, conflicts=2, calls=2)
+        consent['phases_us'][0][1]['focus'] = 1000
+        with self.assertRaises(ValueError):
+            check([consent], 8, 12000, 8, phases=True, focused=True)
+        consent['phases_us'][5][1]['focus'] = 1000
+        consent.update(max_ms=111, p95_ms=111)
+        proof = check([consent], 8, 12000, 8, phases=True, focused=True)
+        self.assertEqual(proof['breakdown']['times_ms']['focus']['n'], 2)
+        consent['phases_us'][1][1]['focus'] = 1000
+        with self.assertRaises(ValueError):
+            check([consent], 8, 12000, 8, phases=True, focused=True)
         live = json.loads(json.dumps(row))
         live.update(signals_sent=4, research=dict(starts=2, completions=1, withdrawals=1))
         with self.assertRaises(ValueError):

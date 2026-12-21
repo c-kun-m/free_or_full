@@ -32,7 +32,7 @@ const soakRanker = "ollama/soak-ranker"
 
 // Only the upstream is controlled. The SQLite WAL, Go HTTP router, token,
 // TLS, event fan-out, image decoder, scheduler and retrieval are real.
-type soakModel struct{}
+type soakModel struct{ focus *soakFocusProbe }
 
 func (soakModel) VisionModels() []string { return []string{soakChat} }
 func (soakModel) EmbeddingModel() string { return soakRanker }
@@ -52,8 +52,11 @@ func (soakModel) EmbedLocal(ctx context.Context, texts []string, valid func() bo
 	}
 	return out, nil
 }
-func (soakModel) Generate(ctx context.Context, in harness.Input, emit func(string) error) (harness.Response, error) {
+func (m soakModel) Generate(ctx context.Context, in harness.Input, emit func(string) error) (harness.Response, error) {
 	if in.Model != soakChat || len(in.History) != 0 {
+		return harness.Response{}, harness.ErrInvalid
+	}
+	if m.focus != nil && strings.HasSuffix(in.Prompt, focusQuestion) && !m.focus.check(in) {
 		return harness.Response{}, harness.ErrInvalid
 	}
 	if in.Prompt == "hold" {
@@ -89,6 +92,7 @@ type soakClient struct {
 	afterImageText func(int)
 	interrupts     bool
 	research       *soakResearch
+	focus          *soakFocus
 	sent           int
 	now            func() float64
 }
@@ -204,6 +208,11 @@ func (c *soakClient) cycle(index int, phases map[string]int64) float64 {
 		cmd.UseMemory = true
 		cmd.EmbeddingModel = soakRanker
 	}
+	if c.focus != nil && (slot == 0 || slot == 5) {
+		cmd.Prompt = focusQuestion
+		cmd.UseMemory = true
+		cmd.FocusedMemory = true
+	}
 	c.stats.Iter++
 	interrupt := func() {
 		if c.interrupts {
@@ -294,11 +303,15 @@ func (c *soakClient) cycle(index int, phases map[string]int64) float64 {
 		var final, again storage.Record
 		c.request(ctx, "GET", "/v1/chats/"+rec.ID, nil, 200, &final)
 		mark("read")
+		if cmd.FocusedMemory {
+			c.rotateFocus(ctx, slot, cmd, final)
+			mark("focus")
+		}
 		c.request(ctx, "POST", path, body, 202, &again)
 		mark("retry")
 		c.stats.Retries++
 		if final.Version != version || final.ID != rec.ID || final.Status != e.Payload.Status ||
-			again.ID != rec.ID || again.Version != version || again.Status != final.Status || again.Output != final.Output {
+			again.ID != rec.ID || again.Version != version || again.Status != final.Status || again.RecallRoute != final.RecallRoute || again.Output != final.Output {
 			c.t.Fatal("non-idempotent result")
 		}
 		if cmd.Prompt == "hold" {
@@ -340,6 +353,9 @@ func TestGatewaySoak(t *testing.T) {
 	}
 	defer db.DB.Close()
 	provider := soakModel{}
+	if os.Getenv("PA_SOAK_FOCUSED") == "1" {
+		provider.focus = &soakFocusProbe{}
+	}
 	rt := harness.NewLive(db, provider, []string{soakChat})
 	defer rt.Close()
 	jobs, err := scheduler.NewLocal(db.DB, provider, []string{soakChat})
@@ -393,6 +409,9 @@ func TestGatewaySoak(t *testing.T) {
 	var pair struct{ Token string }
 	c.request(ctx, "POST", "/v1/pairings/claim", map[string]string{"name": "synthetic", "code": code}, 201, &pair)
 	c.token = pair.Token
+	if provider.focus != nil {
+		c.seedFocus(ctx, provider.focus)
+	}
 	for _, note := range []string{"最早去南门", "备用去西门", "有红茶", "可以散步", "可以停车", "午后休息"} {
 		c.request(ctx, "POST", "/v2/memories", map[string]string{"text": "茶园 " + note}, 200, nil)
 	}
@@ -465,6 +484,12 @@ func TestGatewaySoak(t *testing.T) {
 			}
 			if c.interrupts {
 				sample["signals_sent"] = c.sent
+			}
+			if f := c.focus; f != nil {
+				if f.probe.calls.Load() != int64(f.hits+f.empty) || f.item.Archived {
+					t.Fatal("extra focused model call or missing restore")
+				}
+				sample["focused"] = f.counts()
 			}
 			if r := c.research; r != nil {
 				sample["research"] = map[string]int{"starts": r.starts, "completions": r.completions, "withdrawals": r.withdrawals}
