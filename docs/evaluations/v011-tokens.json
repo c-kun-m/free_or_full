@@ -1,0 +1,195 @@
+{
+  "schema": 1,
+  "tokenizerSha256": "89085f12ef79460ac5f66d1119325ddfc694b4ab209d80bbd81d35f081dc9614",
+  "tokenizers": "0.22.1",
+  "receiptSha256": {
+    "local-regression": "6d0b8bd615edc241c815226ca12b37f162612ae90fd5330d98bffa1feec07050",
+    "local-shared": "6c5f558064f75bb92157d5aff2e7c10b945781d263f2fa8864c3bb385576c23b",
+    "local-fresh": "a1c915d043fe236ca1c379d1b566a27c13de9d1d8cb358675b151c4593094e2d",
+    "ollama-regression": "c23a49a9322c23b3d9cc12cf0fefd90726fde3ab88a8a559e203088138f93c2a",
+    "ollama-shared": "eb4c2c6c39807b14fb3d354389cd50d614a4047954521c79f1656a610686c2c7",
+    "ollama-fresh": "a1d26792458c186ac019abf29722432fc7e1f97132a9b2864c2dc83649a5a417"
+  },
+  "results": {
+    "local-regression": {
+      "questions": 128,
+      "questionOnly": 1278,
+      "totals": {
+        "baseline": {
+          "currentUserText": 8472,
+          "added": 7194,
+          "p95Added": 72,
+          "shorter": 0,
+          "longer": 0,
+          "unchanged": 128
+        },
+        "focused": {
+          "currentUserText": 6387,
+          "added": 5109,
+          "p95Added": 62,
+          "shorter": 90,
+          "longer": 8,
+          "unchanged": 30
+        },
+        "indexed": {
+          "currentUserText": 5631,
+          "added": 4353,
+          "p95Added": 47,
+          "shorter": 120,
+          "longer": 8,
+          "unchanged": 0
+        }
+      }
+    },
+    "local-shared": {
+      "questions": 128,
+      "questionOnly": 1278,
+      "totals": {
+        "baseline": {
+          "currentUserText": 9168,
+          "added": 7890,
+          "p95Added": 72,
+          "shorter": 0,
+          "longer": 0,
+          "unchanged": 128
+        },
+        "focused": {
+          "currentUserText": 6788,
+          "added": 5510,
+          "p95Added": 64,
+          "shorter": 99,
+          "longer": 4,
+          "unchanged": 25
+        },
+        "indexed": {
+          "currentUserText": 5512,
+          "added": 4234,
+          "p95Added": 47,
+          "shorter": 127,
+          "longer": 1,
+          "unchanged": 0
+        }
+      }
+    },
+    "local-fresh": {
+      "questions": 84,
+      "questionOnly": 853,
+      "totals": {
+        "baseline": {
+          "currentUserText": 4819,
+          "added": 3966,
+          "p95Added": 74,
+          "shorter": 0,
+          "longer": 0,
+          "unchanged": 84
+        },
+        "focused": {
+          "currentUserText": 3896,
+          "added": 3043,
+          "p95Added": 68,
+          "shorter": 43,
+          "longer": 14,
+          "unchanged": 27
+        },
+        "indexed": {
+          "currentUserText": 3333,
+          "added": 2480,
+          "p95Added": 47,
+          "shorter": 64,
+          "longer": 20,
+          "unchanged": 0
+        }
+      }
+    },
+    "ollama-regression": {
+      "questions": 128,
+      "questionOnly": 1278,
+      "totals": {
+        "baseline": {
+          "currentUserText": 8472,
+          "added": 7194,
+          "p95Added": 72,
+          "shorter": 0,
+          "longer": 0,
+          "unchanged": 128
+        },
+        "focused": {
+          "currentUserText": 6387,
+          "added": 5109,
+          "p95Added": 62,
+          "shorter": 90,
+          "longer": 8,
+          "unchanged": 30
+        },
+        "indexed": {
+          "currentUserText": 5793,
+          "added": 4515,
+          "p95Added": 48,
+          "shorter": 120,
+          "longer": 8,
+          "unchanged": 0
+        }
+      }
+    },
+    "ollama-shared": {
+      "questions": 128,
+      "questionOnly": 1278,
+      "totals": {
+        "baseline": {
+          "currentUserText": 9168,
+          "added": 7890,
+          "p95Added": 72,
+          "shorter": 0,
+          "longer": 0,
+          "unchanged": 128
+        },
+        "focused": {
+          "currentUserText": 6788,
+          "added": 5510,
+          "p95Added": 64,
+          "shorter": 99,
+          "longer": 4,
+          "unchanged": 25
+        },
+        "indexed": {
+          "currentUserText": 6238,
+          "added": 4960,
+          "p95Added": 50,
+          "shorter": 127,
+          "longer": 1,
+          "unchanged": 0
+        }
+      }
+    },
+    "ollama-fresh": {
+      "questions": 84,
+      "questionOnly": 853,
+      "totals": {
+        "baseline": {
+          "currentUserText": 4819,
+          "added": 3966,
+          "p95Added": 74,
+          "shorter": 0,
+          "longer": 0,
+          "unchanged": 84
+        },
+        "focused": {
+          "currentUserText": 3896,
+          "added": 3043,
+          "p95Added": 68,
+          "shorter": 43,
+          "longer": 14,
+          "unchanged": 27
+        },
+        "indexed": {
+          "currentUserText": 3194,
+          "added": 2341,
+          "p95Added": 47,
+          "shorter": 65,
+          "longer": 19,
+          "unchanged": 0
+        }
+      }
+    }
+  }
+}

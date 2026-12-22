@@ -15,7 +15,7 @@
 | 真的能按意思找吗 | 可以。关键词与向量各自查完整可用集合。以前只在关键词筛出的少量候选里重排，漏掉的资料无法靠重排找回 |
 | 需要在手机上跑大模型吗 | 手机只负责交互、授权和显示。依赖配对电脑在线。电脑 CPU 上实测双模型，手机上未装检索模型 |
 | 要等多久 | Windows 的 84 条共享记忆上，自动检索到回答模型入口的 P95 从 4.4 增至 90.3 毫秒。单独查原文约 5 毫秒 P95。手机网络和生成时间另计 |
-| 是否省钱 | 检索没有新增付费生成或向量请求。84 题新增提示从 6,995 降至 4,406 个字符，约少 37%。实际 token、计费和回答质量没有用付费 API 验证 |
+| 是否省钱 | 检索没有新增付费生成或向量请求。84 题记忆附加输入按 DeepSeek 离线估算从 3,966 降至 2,480 token，少 37.5%。实际计费和回答质量没有用付费 API 验证 |
 | 电脑开销如何 | 四个模型与分词文件合计约 683 MB。Windows 单进程对照中，预热和重复推理后约占 1 GiB 工作集，启动峰值更高。关闭检索选项并重启可释放这部分常驻资源 |
 | 是否可以直接替换旧方式 | 先保留逐条授权。改写、缺证据和双条件表现不同，真实个人数据和移动网络仍需验证 |
 
@@ -96,6 +96,20 @@
 
 这个可选组合在旧题无答案误取上未通过预设条件。本次 Ollama 仅使用离线[向量接口](https://docs.ollama.com/api/embed)，没有使用其生成聊天，也没有使用 BGE-M3 的全部检索能力。两组同时改变了编码器、量化、推理方式和是否重排，不能据此宣称一种编码器普遍优于另一种。
 
+### 省掉的输入实际值多少钱
+
+用 [DeepSeek 官方离线分词工具](https://api-docs.deepseek.com/zh-cn/quick_start/token_usage/)计算每一问「组装后的完整用户文字」与「单独原问题」的 token 差，再按题集求和。前缀包含检索提示、JSON 与原文，逐题核对长度与 Harness 记录。这样保留了拼接边界对分词的影响。[六组结果和文件摘要](evaluations/v011-tokens.json)可独立校验。
+
+| 数据集 | 普通附加 | 精简附加 | 索引重排附加 | 相对普通减少 | 索引重排较短 / 较长 |
+|---|---:|---:|---:|---:|---:|
+| 旧题 128 问 | 7,194 | 5,109 | 4,353 | 39.5% | 120 / 8 |
+| 共享 128 问 | 7,890 | 5,510 | 4,234 | 46.3% | 127 / 1 |
+| 新题 84 问 | 3,966 | 3,043 | 2,480 | 37.5% | 64 / 20 |
+
+84 道新题的原问题合计约 853 token。连问题一起算，当前用户消息的文字从 4,819 降到 3,333 token，少 30.8%。还有 20 道变长，包含无结果时新增的「不要猜测」提示。这里未计算系统消息、历史、角色标记、生成和缓存。最终以 API 的 `usage` 为准。
+
+按 2026 年 12 月 23 日查阅的 [DeepSeek Flash 价格](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)，假设同样的短问分布、输入全部未命中缓存，空闲和高峰分别每百万输入 token 1 元和 2 元。每千次少约 17,690 个输入 token，估算仅省 **0.018–0.035 元**。这不足以单独说明常驻电脑模型的经济性，主要价值在于少发私人资料和改善来源。只在电脑查原文、不发聊天，可以完全省去这一问的云端生成请求。
+
 ### 看三道具体题
 
 1. **Q16，换说法。** 问「我上次抱石穿的那双脚上装备多大？」普通检索找到了镁粉、安全绳和湿衣。新版只交付「我在石桥攀岩馆租用的鞋是三十八码。」
@@ -144,6 +158,8 @@ python -B scripts/eval_rag.py --rag-dir .local/rag --suite fresh --output .local
 python -B scripts/eval_rag.py --rag-dir .local/rag --suite parts_check --output .local/recheck-parts
 python -B scripts/eval_rag_scale.py --rag-dir .local/rag --output .local/recheck-size
 ```
+
+要重算 token，另从[官方说明](https://api-docs.deepseek.com/zh-cn/quick_start/token_usage/)下载[这次使用的分词包](https://cdn.deepseek.com/api-docs/deepseek_v4_tokenizer.zip)并放到 `.local/deepseek_v4_tokenizer.zip`。用 `.local/rag/py/Scripts/python.exe -B scripts/eval_rag_tokens.py --tokenizer .local/deepseek_v4_tokenizer.zip --check docs/evaluations/v011-tokens.json` 复核，Mac 解释器为 `.local/rag/py/bin/python`。脚本只读取校验过的 JSON，不解压执行第三方代码。若新版归档发生变化，需要先复核摘要和差异。分词包只用于评估，使用 App 不需要它。
 
 评估器对题目集、模型版本、索引字节、重复或越界来源、顺序、重排输入、调用次数、字符数、执行结果和异常数值做核对。修复过一个 nDCG@1 的问题，双来源题只看首位时理想排名也只能有一个位置。已重算对照，修复未改变实际检索结果。测试替身只确认回答端收到的内容，评估生成质量仍需要带依据的回答评分和人工复核。
 
