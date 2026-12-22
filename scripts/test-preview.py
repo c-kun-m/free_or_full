@@ -62,6 +62,54 @@ def bundle(extra=None, arch=b'\xcf\xfa\xed\xfe\x0c\x00\x00\x01', platform='iPhon
 
 
 class PreviewTests(unittest.TestCase):
+    def test_verified_release_does_not_accept_simulated_index_batches(self):
+        with self.assertRaisesRegex(ValueError, 'only with'):
+            RELEASE['run'](None, None, features=False, rag_dir=HERE)
+        model = LOCAL_UI['RecoveryModels'](offline_index=True)
+        self.assertEqual(model.expected_index_calls, (0, 0))
+        def run(source):
+            prompt = 'context\n' + json.dumps(source, ensure_ascii=False) + '\nquestion\n茶园最早去哪个门'
+            request = dict(stream=True, model='pa-eye:1', messages=[dict(role='user', content=prompt)])
+            return tuple(model.respond('/api/chat', request))
+        for bad in ([], ['茶园 备用去西门'], ['茶园 最早去南门', '茶园 备用去西门']):
+            with self.assertRaises(ValueError):
+                run(bad)
+        self.assertEqual(run(['茶园 最早去南门'])[0]['message']['content'], '最早从南门入园')
+        model.images, model.interrupt_images, model.rankings, model.answers = 2, 1, 2, 1
+        model.invalid_batches, model.lexical_answers, model.selected_answers = 1, 1, 1
+        self.assertEqual(model.verified_counts()['indexAnswers'], 1)
+        model.index_queries = 1
+        with self.assertRaisesRegex(ValueError, 'index request'):
+            model.verified_counts()
+
+    def test_lexical_fallback_then_fresh_embedding_has_separate_receipts(self):
+        model = LOCAL_UI['RecoveryModels']()
+        docs = ['茶园 ' + s for s in ('最早去南门', '备用去西门', '有红茶', '可以散步', '可以停车', '午后休息')]
+        embed = dict(model='pa-rank:1', truncate=False, input=['Query: 茶园'] + docs)
+
+        def ask(texts):
+            message = dict(role='user', content='context\n' + json.dumps(texts, ensure_ascii=False)
+                           + '\nquestion\n茶园\nend')
+            reply, = model.respond('/api/chat', dict(model='pa-eye:1', stream=True, messages=[message]))
+            return reply['message']['content']
+
+        short, = model.respond('/api/embed', embed)
+        self.assertEqual(len(short['embeddings']), 6)
+        for bad in (docs[:2], [docs[0]]*4, docs[:3] + ['private note']):
+            with self.assertRaises(ValueError):
+                ask(bad)
+        self.assertEqual(ask(docs[2:]), '已核对四条关键词记录')
+        with self.assertRaises(ValueError):
+            ask(docs[2:])
+        full, = model.respond('/api/embed', embed)
+        self.assertEqual(len(full['embeddings']), 7)
+        self.assertEqual(ask(docs[:2]), '南门或西门')
+        self.assertEqual((model.invalid_batches, model.lexical_answers, model.rankings, model.answers),
+                         (1, 1, 2, 1))
+        self.assertNotIn('茶园', json.dumps(model.counts(), ensure_ascii=False))
+        with self.assertRaises(ValueError):
+            model.verified_counts()
+
     def test_photo_pairing_issued_after_build_for_one_method_at_a_time(self):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)
@@ -313,7 +361,8 @@ class PreviewTests(unittest.TestCase):
                 if cmd[0] == 'xcodegen' or cmd[0] == 'xcodebuild':
                     events.append(cmd[1])
                     if cmd[1] == 'test':
-                        self.assertEqual(json.loads(fixture.read_text()), {'code': 'fake', 'features': False})
+                        self.assertEqual(json.loads(fixture.read_text()),
+                                         {'code': 'fake', 'features': False, 'offlineIndex': False})
                         return subprocess.CompletedProcess(cmd, 1, 'Release check launch')
                     self.assertEqual(fixture.read_text(), '{}')
 

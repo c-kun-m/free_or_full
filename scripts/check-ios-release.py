@@ -13,7 +13,7 @@ import subprocess
 import tempfile
 import zipfile
 
-from local_model_fixture import SimulatorModels, local_bridge
+from local_model_fixture import local_bridge
 from simulator_inputs import app_stamp, is_app_input
 
 HERE = Path(__file__).resolve().parent
@@ -67,7 +67,9 @@ def prepare_runner(temp, cases):
     return tests
 
 
-def run(archive, binary, features=False, compact=False):
+def run(archive, binary, features=False, compact=False, rag_dir=None):
+    if rag_dir and not features:
+        raise ValueError('Use --rag-dir only with --local-features')
     # Verify the app before installation, and again after the runner exits.
     pack = runpy.run_path(str(HERE / 'package-preview.py'))
     raw = archive.read_bytes()
@@ -96,20 +98,24 @@ def run(archive, binary, features=False, compact=False):
         counts = None
         with contextlib.ExitStack() as stack:
             if features:
-                models = SimulatorModels(simulate_cold_start=True)
+                models = UI['RecoveryModels'](offline_index=bool(rag_dir))
                 stack.enter_context(local_bridge(models.respond))
-            pairing = stack.enter_context(LOOP['companion'](binary, temp, features=features))
+            pairing = stack.enter_context(LOOP['companion'](binary, temp, features=features, rag_dir=rag_dir))
             try:
-                fixture.write_text(json.dumps(dict(pairing, features=features)), encoding='utf8')
+                fixture.write_text(json.dumps(dict(pairing, features=features, offlineIndex=bool(rag_dir))), encoding='utf8')
                 result = subprocess.run(['xcodebuild', 'test', *common], cwd=temp, timeout=900,
                                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace')
                 stages = check_run(result.stdout, result.returncode, features)
             finally:
                 fixture.write_text('{}', encoding='utf8')
+                if features:
+                    print('Synthetic retrieval counters', json.dumps(models.counts()), flush=True)
         if features:
-            counts = models.verified_counts()
+            counts = dict(models.verified_counts(), invalidEmbeddings=models.invalid_batches,
+                          lexicalAnswers=models.lexical_answers)
         executable(device, digest)
     return dict(schema=1, platform="iOS Simulator", stages=stages, simulatedModels=counts,
+                verifiedOfflineIndex=bool(rag_dir),
                 archiveSha256=hashlib.sha256(raw).hexdigest(), executableSha256=digest,
                 companionSha256=hashlib.sha256(binary.read_bytes()).hexdigest(),
                 sourceStamp=stamp.decode("ascii"), compact=compact)
@@ -130,10 +136,14 @@ def main():
     parser.add_argument('--compact', action='store_true', help='Use a fresh iPhone SE (3rd generation).')
     parser.add_argument('--local-features', action='store_true',
                         help='Use isolated simulated models and Photos on a new simulator. Needs a free port 11434.')
+    parser.add_argument('--rag-dir', type=Path, help='Use an installed, verified CPU index instead of simulated vectors')
     args = parser.parse_args()
+    if args.rag_dir and not args.local_features:
+        parser.error('Use --rag-dir only with --local-features')
     if args.report and (args.report.exists() or args.report.suffix != '.json'):
         parser.error('Select an unused JSON path')
-    report = run(args.archive.resolve(strict=True), args.binary.resolve(strict=True), args.local_features, args.compact)
+    report = run(args.archive.resolve(strict=True), args.binary.resolve(strict=True), args.local_features, args.compact,
+                 args.rag_dir.resolve(strict=True) if args.rag_dir else None)
     if args.report:
         with args.report.open('x', encoding='utf-8') as stream:
             json.dump(report, stream, indent=2)

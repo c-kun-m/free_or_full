@@ -10,6 +10,7 @@ import shutil
 import sqlite3
 import subprocess
 import tempfile
+import time
 import uuid
 
 from local_model_fixture import SimulatorModels, local_bridge
@@ -17,6 +18,79 @@ from simulator_inputs import stage_swift
 
 loop = runpy.run_path(str(Path(__file__).with_name('check-ios-loopback.py')))
 IOS = loop['IOS']
+
+
+class RecoveryModels(SimulatorModels):
+    """Force one invalid embedding batch, then require a new authorized, successful lookup."""
+
+    expected_rankings = 2
+
+    def __init__(self, *, offline_index=False):
+        super().__init__(simulate_cold_start=True)
+        self.offline_index = offline_index
+        if offline_index:
+            self.expected_index_calls = (0, 0)
+        self.invalid_batches = self.lexical_answers = self.rank_checks = 0
+        self.rank_started = None
+        self.rank_durations_ms = []
+
+    def respond(self, path, body):
+        if path == '/api/show' and body.get('model') == 'pa-rank:1':
+            self.rank_checks += 1
+            self.rank_started = time.monotonic()
+        if path == '/api/embed' and len(body.get('input', [])) == 7:
+            # Verify the same strict, seven-element request in both cases.
+            reply, = super().respond(path, body)
+            if not self.invalid_batches:
+                self.invalid_batches += 1
+                yield {**reply, 'embeddings': reply['embeddings'][:-1]}
+                return
+            yield reply
+            return
+        if path == '/api/chat':
+            if self.rank_started is not None:
+                self.rank_durations_ms.append(round((time.monotonic() - self.rank_started)*1000))
+                self.rank_started = None
+            if self.invalid_batches and not self.lexical_answers:
+                entries = body['messages']
+                user = entries[-1]
+                prompt = user['content']
+                if (body.get('stream') is not True or body.get('model') != 'pa-eye:1' or
+                        len(entries) not in (1, 2) or len(entries) == 2 and entries[0].get('role') != 'system' or
+                        any('images' in item for item in entries) or user.get('role') != 'user' or
+                        '\n茶园\n' not in prompt):
+                    raise ValueError('unexpected fallback context')
+                found = json.loads(prompt.splitlines()[1])
+                allowed = {'茶园 ' + s for s in ('最早去南门', '备用去西门', '有红茶', '可以散步', '可以停车', '午后休息')}
+                if (not isinstance(found, list) or len(found) != 4 or len(set(found)) != 4 or
+                        not set(found) <= allowed or prompt.count('茶园') != 5):
+                    raise ValueError('invalid lexical fallback')
+                self.lexical_answers += 1
+                yield {'message': {'role': 'assistant', 'content': '已核对四条关键词记录'}, 'done': True}
+                return
+            if self.offline_index:
+                message = body['messages'][-1]
+                if message['content'].endswith('\n茶园最早去哪个门'):
+                    if (body.get('stream') is not True or body.get('model') != 'pa-eye:1' or
+                            message.get('role') != 'user' or 'images' in message or
+                            json.loads(message['content'].splitlines()[1]) != ['茶园 最早去南门']):
+                        raise ValueError('wrong verified index evidence')
+                    self.index_answers += 1
+                    yield {'message': {'role': 'assistant', 'content': '最早从南门入园'}, 'done': True}
+                    return
+        yield from super().respond(path, body)
+
+    def verified_counts(self):
+        if (self.invalid_batches, self.lexical_answers) != (1, 1):
+            raise ValueError('missing fallback or duplicate generation')
+        return super().verified_counts()
+
+    def counts(self):
+        # Only counts and elapsed time. Never print test input, pairing or raw model bodies.
+        return dict(rankChecks=self.rank_checks, invalid=self.invalid_batches, lexical=self.lexical_answers,
+                    rankings=self.rankings, answers=self.answers, generationDelayMs=self.rank_durations_ms,
+                    builds=self.index_batches, queries=self.index_queries,
+                    indexed=self.index_answers, selected=self.selected_answers)
 
 
 def simctl(*args):
@@ -125,7 +199,7 @@ def main():
     except ValueError as exc:
         parser.error(str(exc))
     inputs = IOS / 'PhoneAssistantIntegrationTests'
-    models = SimulatorModels(simulate_cold_start=True)
+    models = RecoveryModels()
     with (tempfile.TemporaryDirectory(prefix='photo-test-') as work, local_bridge(models.respond),
           disposable_iphone(args.compact, photo_folder=Path(work)) as device):
         temp = Path(work)
@@ -138,9 +212,12 @@ def main():
         loop['isolated_bundle'](temp, 'localprobe')
         shutil.copy2(inputs / 'LocalProbeApp.swift', temp / 'PhoneAssistant/PhoneAssistantApp.swift')
         shutil.copy2(inputs / 'LocalFlowUITests.swift', temp / 'PhoneAssistantUITests')
-        run_photo_cases(temp, device, binary, results)
+        try:
+            run_photo_cases(temp, device, binary, results)
+        finally:
+            print('Synthetic retrieval counters', json.dumps(models.counts()), flush=True)
         models.verified_counts()
-        print('iOS local UI verified photos, reranking, automatic and selected excerpts, source review, clear and consent reset')
+        print('iOS local UI verified photos, fallback, recovery, automatic and selected excerpts, source review, clear and consent reset')
         # Each companion holds its SQLite directory exclusively until it stops.
         db = temp / 'consent/go-live.sqlite'
         with contextlib.closing(sqlite3.connect(db.as_uri() + '?mode=ro', uri=True)) as con:

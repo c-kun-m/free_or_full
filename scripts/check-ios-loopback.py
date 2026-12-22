@@ -96,18 +96,22 @@ def summarize_loopback(log):
 
 
 @contextlib.contextmanager
-def companion(binary, temp, *, library=False, name=None, features=False, inference=None, deepseek_consent=False):
+def companion(binary, temp, *, library=False, name=None, features=False, inference=None,
+              deepseek_consent=False, rag_dir=None):
     # No live key is inherited by any test server. The library instance
     # exposes the price sheet but tests select only the built-in extractor.
     name = name or ('library' if library else 'demo')
     flags = ['--demo']
+    if rag_dir and (not features or library or inference or deepseek_consent):
+        raise ValueError('Offline index requires its own simulated feature host')
     if deepseek_consent:
         if library or features or inference or name != 'consent':
             raise ValueError('Cloud consent needs its own isolated host')
         flags = ['--deepseek-vision']
     if features:
         flags = ['--ollama-local', 'pa-eye:1', '--ollama-vision', 'pa-eye:1',
-                 '--ollama-embedding', 'pa-rank:1', '--rag-ollama']
+                 '--ollama-embedding', 'pa-rank:1']
+        flags += ['--rag-dir', str(rag_dir.resolve(strict=True))] if rag_dir else ['--rag-ollama']
     if inference:
         vision, embedding = inference
         flags = ['--ollama-local', vision, '--ollama-vision', vision, '--ollama-embedding', embedding]
@@ -139,7 +143,7 @@ def companion(binary, temp, *, library=False, name=None, features=False, inferen
                                    '--data', str(temp / name)], cwd=temp, stdout=stream,
                                   env=environment, creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
         try:
-            for _ in range(200):
+            for _ in range(600 if rag_dir else 200):
                 if server.poll() is not None:
                     raise RuntimeError('Local demo exited before pairing')
                 banner = log.read_text(encoding='utf8',errors='replace')

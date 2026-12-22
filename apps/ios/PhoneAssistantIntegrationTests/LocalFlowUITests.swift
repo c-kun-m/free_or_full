@@ -96,7 +96,7 @@ extension XCTestCase {
     }
 
     @MainActor
-    func exercisePhotoAndMemory(_ app: XCUIApplication) {
+    func exercisePhotoAndMemory(_ app: XCUIApplication, offlineIndex: Bool = false) {
         let start = app.buttons["askAboutImage"]
         guard start.waitForExistence(timeout: 20) else {
             let failure = app.staticTexts["fixtureFailed"]
@@ -176,6 +176,27 @@ extension XCTestCase {
         let spending = NSPredicate(format:"label CONTAINS '还没有记录支出'")
         XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: spending, evaluatedWith: reply)], timeout: 6), .completed)
         XCTAssertTrue(context.label.contains("普通消息"), "A local question left recall enabled for the next prompt")
+        // The first ranking request gets a deliberately incomplete vector batch.
+        // Require the visible fallback, fresh consent and a successful second
+        // retrieval. No automatic retry or unverified success on fallback.
+        context.tap()
+        XCTAssertTrue(rank.waitForExistence(timeout: 5))
+        rank.tap()
+        XCTAssertTrue(allow.waitForExistence(timeout: 5))
+        allow.tap()
+        XCTAssertTrue(context.label.contains("本地模型"))
+        enter("茶园", in: field)
+        app.buttons["sendMessage"].tap()
+        XCTAssertTrue(app.staticTexts["已核对四条关键词记录"].waitForExistence(timeout: 9))
+        XCTAssertTrue(app.staticTexts["重排不可用，已按关键词检索"].waitForExistence(timeout: 5))
+        XCTAssertTrue(context.label.contains("普通消息"))
+        app.buttons["聊天记录"].tap()
+        let fresh = app.buttons["新建聊天"]
+        XCTAssertTrue(fresh.waitForExistence(timeout: 6))
+        fresh.tap()
+        XCTAssertTrue(app.staticTexts["有什么可以帮你？"].waitForExistence(timeout: 6))
+        XCTAssertFalse(app.staticTexts["已核对四条关键词记录"].exists)
+        XCTAssertTrue(context.label.contains("普通消息"))
         context.tap()
         XCTAssertTrue(rank.waitForExistence(timeout: 5))
         rank.tap()
@@ -201,7 +222,7 @@ extension XCTestCase {
         XCTAssertLessThanOrEqual(answer.frame.maxY, context.frame.minY)
         capture(app, "hybrid answer")
 
-        exerciseMemoryIndex(app, context: context, field: field)
+        exerciseMemoryIndex(app, context: context, field: field, offlineIndex: offlineIndex)
         enter("合成图片打断", in: field)
         start.tap()
         pickSyntheticPhoto(app)
@@ -218,7 +239,9 @@ extension XCTestCase {
     }
 
     @MainActor
-    private func exerciseMemoryIndex(_ app: XCUIApplication, context: XCUIElement, field: XCUIElement) {
+    private func exerciseMemoryIndex(_ app: XCUIApplication, context: XCUIElement, field: XCUIElement,
+                                     offlineIndex: Bool) {
+        let early = offlineIndex ? "茶园最早去哪个门" : "清晨从哪里进"
         let menu = app.buttons["聊天记录"]
         XCTAssertTrue(menu.waitForExistence(timeout: 5))
         menu.tap()
@@ -251,7 +274,7 @@ extension XCTestCase {
         tapRow("openIndexLookup")
         let query = app.descendants(matching: .any)["localIndexQuery"].firstMatch
         XCTAssertTrue(query.waitForExistence(timeout: 6))
-        enter("清晨从哪里进", in: query)
+        enter(early, in: query)
         tapRow("runIndexLookup")
         let candidate = app.staticTexts["indexCandidate0"]
         XCTAssertTrue(candidate.waitForExistence(timeout: 6))
@@ -263,9 +286,12 @@ extension XCTestCase {
         tapRow("allowIndexedOnce")
         XCTAssertTrue(app.buttons["closeMemoryIndex"].waitForNonExistence(timeout: 5))
         XCTAssertTrue(context.label.contains("索引"))
-        enter("清晨从哪里进", in: field)
+        enter(early, in: field)
         app.buttons["sendMessage"].tap()
         XCTAssertTrue(app.staticTexts["最早从南门入园"].waitForExistence(timeout: 9))
+        if offlineIndex {
+            XCTAssertTrue(app.staticTexts["混合检索 · 已用电脑本地模型重排"].waitForExistence(timeout: 5))
+        }
         XCTAssertTrue(context.label.contains("普通消息"))
         let inspect = app.buttons["reviewMemorySources"]
         XCTAssertTrue(inspect.waitForExistence(timeout: 5))
@@ -285,11 +311,12 @@ extension XCTestCase {
         open()
         tapRow("openIndexLookup")
         tapRow("runIndexLookup")
-        let west = app.staticTexts["indexCandidate1"]
+        let index = offlineIndex ? 0 : 1
+        let west = app.staticTexts["indexCandidate\(index)"]
         XCTAssertTrue(west.waitForExistence(timeout: 6))
         XCTAssertEqual(west.label, "茶园 备用去西门")
-        tapRow("pickIndexCandidate1")
-        capture(app, "choose second memory")
+        tapRow("pickIndexCandidate\(index)")
+        capture(app, "choose west gate memory")
         tapRow("usePickedExcerpts")
         let consent = app.alerts.firstMatch.buttons["仅授权当前问题"]
         XCTAssertTrue(consent.waitForExistence(timeout: 5))

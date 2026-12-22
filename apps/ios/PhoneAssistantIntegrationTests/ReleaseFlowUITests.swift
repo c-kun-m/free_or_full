@@ -6,13 +6,13 @@ import XCTest
 final class ReleaseFlowUITests: XCTestCase {
     private struct Pairing: Decodable {
         let address, fingerprint, code: String
-        let features: Bool
+        let features, offlineIndex: Bool
     }
 
     // Use the same controls and editor as the person installing the archive.
     // This path is only run with an isolated local model fixture.
     @MainActor
-    private func checkFeatures(_ app: XCUIApplication) {
+    private func checkFeatures(_ app: XCUIApplication, offlineIndex: Bool) {
         app.tabBars.buttons["设置"].tap()
         let menu = app.buttons["chatModel"]
         XCTAssertTrue(menu.waitForExistence(timeout: 8))
@@ -47,7 +47,7 @@ final class ReleaseFlowUITests: XCTestCase {
         let field = app.descendants(matching: .any)["messageInput"].firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         enter("合成图片描述", in: field)
-        exercisePhotoAndMemory(app)
+        exercisePhotoAndMemory(app, offlineIndex: offlineIndex)
         print("Release check exercised")
         app.terminate()
         app.launch()
@@ -117,7 +117,7 @@ final class ReleaseFlowUITests: XCTestCase {
         }
         print("Release check paired")
         if pairing.features {
-            checkFeatures(app)
+            checkFeatures(app, offlineIndex: pairing.offlineIndex)
             return
         }
         func submit(_ message: String) {

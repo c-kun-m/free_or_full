@@ -105,6 +105,9 @@ def local_bridge(respond):
 
 
 class SimulatorModels:
+    expected_rankings = 1
+    expected_index_calls = (1, 3)
+
     def __init__(self, *, simulate_cold_start=False):
         self.images = self.rankings = self.answers = 0
         self.index_batches = self.index_queries = self.index_answers = 0
@@ -186,9 +189,10 @@ class SimulatorModels:
         yield {'message': {'role': 'assistant', 'content': text}, 'done': True}
 
     def verified_counts(self):
-        if (self.images, self.interrupt_images, self.rankings, self.answers) != (2, 1, 1, 1):
+        if (self.images, self.interrupt_images, self.rankings, self.answers) != (2, 1, self.expected_rankings, 1):
             raise ValueError('unexpected simulator model request counts')
-        if (self.index_batches, self.index_queries, self.index_answers, self.selected_answers) != (1, 3, 1, 1):
+        if (self.index_batches, self.index_queries) != self.expected_index_calls or (
+                self.index_answers, self.selected_answers) != (1, 1):
             raise ValueError('unexpected simulator index request counts')
         return {'imageUploads': self.images, 'embeddingBatches': self.rankings, 'memoryAnswers': self.answers,
                 'indexBatches': self.index_batches, 'indexQueries': self.index_queries, 'indexAnswers': self.index_answers,
