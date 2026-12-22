@@ -9,7 +9,7 @@ from eval_rag import COHORTS, FRESH, ORDERS, expected_chars, finite, metric_refs
 from eval_rag_tokens import MODEL, TOKENIZERS
 from evalkit.runtime import BACKEND, ROOT
 from verify_rag import DEFAULT, load, require, verify
-from verify_rag_release import decisions, fingerprint
+from verify_rag_release import decisions, fingerprint, opportunity
 
 PAGE = ROOT / "docs" / "V011_REVIEW.html"
 MARKER = '<script type="application/json" id="measurements">'
@@ -83,12 +83,18 @@ def payload(folder=DEFAULT):
     report = verify(folder)
     platforms = load(folder.with_name("v011-platforms.json"))
     tokens = load(folder.with_name("v011-tokens.json"))
+    scale_run = load(folder / "after.json")
+    require(fingerprint(decisions(scale_run)) == platforms["matched"]["scale"], "different scale run")
+    menus = {r["id"]: r["preview"]["refs"] for r in scale_run["run"]["events"]
+             if r.get("name") == "84-0" and "preview" in r}
     sources = {}
     runs = {}
     for cohort in COHORTS:
         cases = references(cohort)
         prompts = questions(cohort)
         require(set(cases) == set(prompts), "missing question")
+        if cohort == "fresh":
+            require(menus.keys() == cases.keys(), "missing phone preview")
         raw = {}
         summary = {}
         paired = platforms["comparison"][cohort]
@@ -124,15 +130,22 @@ def payload(folder=DEFAULT):
             selected, length, scores = mac[name]
             methods["apple"] = dict(s=source_ids(selected), c=length)
             pairs = dict(ids=source_ids(original["pair_refs"]), win=original["logits"], mac=scores)
-            rows.append(dict(id=name, group=ref.group, q=prompts[name], want=source_ids(ref.required),
-                             methods=methods, pairs=pairs, ranks=[source_ids(orders[order][:4]) for order in ORDERS]))
+            item = dict(id=name, group=ref.group, q=prompts[name], want=source_ids(ref.required),
+                        methods=methods, pairs=pairs, ranks=[source_ids(orders[order][:4]) for order in ORDERS])
+            if cohort == "fresh":
+                item["menu"] = source_ids(menus[name])
+            rows.append(item)
         runs[cohort] = dict(rows=rows, stats=summary, paired={k: paired[k] for k in ("primary", "secondary", "counts")})
     profile = []
     for name, data in report["results"]["after"]["results"].items():
         base = report["results"]["before"]["results"][name]
+        observed = {r["id"]: r for r in scale_run["run"]["events"] if r.get("name") == name and "preview" in r}
+        coverage = opportunity(observed, references("fresh"))
+        require(coverage == platforms["comparison"]["scale"]["primary"][name]["coverage"],
+                "incorrect menu coverage")
         profile.append(dict(size=name, preview=data["preview"]["p95"], before=base["chat"]["p95"],
                             after=data["chat"]["p95"], build=data["index"]["build_ms"],
-                            db=data["index"]["sqlite_growth"]))
+                            db=data["index"]["sqlite_growth"], coverage=coverage))
     return dict(sources=list(sources), runs=runs, scale=profile,
                 revision=report["results"]["local-fresh"]["revision"],
                 platformRevision=platforms["revision"],

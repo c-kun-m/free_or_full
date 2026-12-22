@@ -88,6 +88,17 @@ class OfflineReview(unittest.TestCase):
             with self.assertRaises(ValueError):
                 token_summary(trial, "local-fresh", summary, 84)
 
+    def test_preview_records_are_actual_menus_on_the_same_corpus_only(self):
+        items = self.data["runs"]["fresh"]["rows"]
+        def menu(row):
+            return bool(row["want"]) and set(row["want"]) <= set(row["menu"])
+
+        self.assertEqual(sum(map(menu, items)), 59)
+        self.assertEqual(sum(menu(r) and len(r["want"]) == 2 for r in items), 12)
+        self.assertEqual(sum(not r["want"] and bool(r["menu"]) for r in items), 24)
+        self.assertTrue(all("menu" not in r for r in self.data["runs"]["shared"]["rows"]))
+        self.assertEqual(self.data["scale"][0]["coverage"]["previewAt"], [43, 57, 59, 59])
+
 
 if __name__ == "__main__":
     unittest.main()
