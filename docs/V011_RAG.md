@@ -2,7 +2,7 @@
 
 如果只想找一句以前记下的话，直接在「记忆」里查原文就够了。想让管家根据原文回答，再为这一条消息授权。**新功能默认关闭。** 升级、安装检索模型、建立索引，都不会自动同意把记忆交给聊天模型。
 
-[八小时计划](RAG_8H_PLAN.md) · [开发报告](V011_REPORT.md) · [逐题对照页](V011_REVIEW.html) · [原有 DeepSeek 设置](V09_DEEPSEEK.md)
+[八小时计划](RAG_8H_PLAN.md) · [开发报告](V011_REPORT.md) · [实现设计](V011_IMPLEMENTATION.md) · [逐题对照页](V011_REVIEW.html) · [原有 DeepSeek 设置](V09_DEEPSEEK.md)
 
 ## 先选一种用法
 
@@ -39,9 +39,11 @@ python3 -B scripts/setup_rag.py --check
 bash scripts/start-deepseek.sh --rag-dir "$PWD/.local/rag"
 ```
 
-在 Apple 芯片 Mac 体验包里，也可以启动一台 iPhone 模拟器，然后用 `python3 -B scripts/try-simulator.py --rag-dir .local/rag` 替代第三行。它会安装模拟器 App 并启动电脑服务。真机要从 Xcode 签名安装，模拟器压缩包不能装到真机。Mac 上已验证 App、电脑通信、升级与模拟器启动选项，本轮两套真实检索模型的比较在 Windows 完成。
+在 Apple 芯片 Mac 体验包里，也可以启动一台 iPhone 模拟器，然后用 `python3 -B scripts/try-simulator.py --rag-dir .local/rag` 替代第三行。它会安装模拟器 App 并启动电脑服务。真机要从 Xcode 签名安装，模拟器压缩包不能装到真机。Apple 芯片 Mac 上用真实 BGE 双模型验证了 App、电脑通信和两种屏幕的模拟器 Release 包。两种检索模型的整套对照在 Windows 完成。回答端使用测试替身。
 
-首次安装需要能访问 PyPI 和 Hugging Face 的 Python 3.11 或 3.12，推荐 64 位 Python 3.12。模型和分词文件共 683,100,996 字节，Windows 独立 Python 环境另约 226 MB，需额外预留临时空间。安装程序使用[固定版本和文件摘要](../backend/internal/localrag/manifest.json)，只允许二进制依赖包。`--check` 不下载安装。程序启动时再次校验，即使没有人提问，启用后也会在电脑常驻模型。可不传检索选项重启服务来释放内存。
+正常安装需访问 PyPI 和 Hugging Face。使用 64 位 Python，最低 3.11 且需要对应平台的二进制依赖。本轮验证了 Windows 3.12.6 和 Apple 芯片 Mac 3.13.2。模型和分词文件共 683,100,996 字节，Windows 独立 Python 环境另约 226 MB，需额外预留临时空间。安装程序使用[固定版本和文件摘要](../backend/internal/localrag/manifest.json)，只允许二进制依赖包。`--check` 不下载安装。程序启动时再次校验，即使没有人提问，启用后也会在电脑常驻模型。可不传检索选项重启服务来释放内存。
+
+如果另一台电脑已经装好，目标电脑访问 Hugging Face 又很慢，可以只复制 `small/model.onnx`、`small/tokenizer.json`、`rerank/model_int8.onnx`、`rerank/tokenizer.json` 到目标电脑专用安装目录中的对应位置。随后运行第一、二行，安装器会在目标机新建 Python 环境，逐文件校验并复用匹配的权重。此法仍需取得 Python 依赖。切勿复制 `py` 虚拟环境、个人数据目录、密钥、证书或整棵 `.local`。本次 Mac 联调采用了这个方法。
 
 **连接手机**。默认 `127.0.0.1:4319` 只供同机使用，适合同机模拟器。iPhone 要使用手机能访问的电脑私网地址。Windows 在启动命令加 `-Listen '电脑私网地址:4319'`，Mac 加 `--listen '电脑私网地址:4319'`。替换成实际地址，只对可信私网开放。手机按[配对步骤](V09_DEEPSEEK.md)核对地址、指纹和一次性配对码。0.11 的索引入口需要电脑和 App 都支持新版协议。
 

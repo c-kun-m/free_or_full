@@ -37,7 +37,8 @@ Apple 芯片 Mac 打开一台 iPhone 模拟器，在解压后的 Mac 包根目�
 | 文字与语音问答 | 手机确认后可用 | Flash 使用非思考模式。Pro 使用低强度思考模式。前台 API 请求按账户计费，不受后台额度保护 |
 | 看图提问 | 关闭 | Windows 启动加 `-Vision`，Mac 加 `--deepseek-vision`。选 Flash，每张图预览后单独确认。电脑解码并重编码 JPEG，去掉元数据，只提交本图和问题。图片中的可见文字依然会外发，问答文字会保存 |
 | 记忆召回 | 每题授权 | 在聊天页从「普通消息」选择本次使用记忆。关键词检索在电脑上运行。云端只收到最多四条合格摘录，排除私密、仅本地和其他设备的内容 |
-| 混合检索 | 关闭 | Windows 加 `-OllamaEmbedding '已安装的向量模型名'`，Mac 加 `--ollama-embedding 模型名`。手机单次确认。候选较多时在本机排序，预算 1.2 秒。超时退回关键词，发送前再次核查可分享范围 |
+| 0.11 索引混合检索 | 关闭 | 新入口可在电脑上独立查语义与关键词，先查原文，勾选后再发送。见[安装、授权与清除](V011_RAG.md) |
+| 旧版候选重排 | 关闭 | Windows 加 `-OllamaEmbedding '已安装的向量模型名'`，Mac 加 `--ollama-embedding 模型名`。手机单次确认。候选较多时在本机排序，预算 1.2 秒。超时退回关键词，发送前再次核查可分享范围 |
 | 后台 Dreaming | 付费关闭 | 默认提供内置摘录器。使用 Flash 须在电脑设置每日和每月两种金额上限，再由手机授权具体任务。Pro 未开放后台计费。详见[预算和有效期](BACKGROUND_BUDGET.md) |
 
 授权、余额和价格以服务商为准。参阅 [DeepSeek 模型与价格](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)、[推理参数](https://api-docs.deepseek.com/zh-cn/guides/thinking_mode/)和[图片处理](https://api-docs.deepseek.com/zh-cn/guides/vision/)。图片模型可能看错金额，核对支出请优先使用本机账本和原始票据。
