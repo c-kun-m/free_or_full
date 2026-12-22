@@ -1,0 +1,158 @@
+{
+  "schema": 1,
+  "release": "256c2c0b02f7204327010082b35cce58ad718fcf",
+  "tests": "e95020bf5a8c30b2437222e1e31c838d9ff6005b",
+  "archives": {
+    "PhoneAssistant-Simulator-v011.zip": {
+      "bytes": 5279675,
+      "sha256": "87f6d9ad6973a0bdce8c48f7cdac861d4c711ab76933e357ccc39c498487a394"
+    },
+    "PhoneAssistant-v011-Mac.zip": {
+      "bytes": 37634065,
+      "sha256": "775986d46c9b4c0d1c8474fce2b168b8acaa71a3f0fb9c0dab7415f0299678a1"
+    },
+    "PhoneAssistant-v011-Windows.zip": {
+      "bytes": 18354888,
+      "sha256": "dec9cab661b3f64a58a55a1effc9cf937ce29bc32f5af406dc426f52552169a6"
+    },
+    "PhoneAssistant-v011-Validation.zip": {
+      "bytes": 687056,
+      "sha256": "e2e4a01194e6ce0bce1cbfcc409c8bed2158994ead5a66bf2ac1b5cf1d439e0b"
+    }
+  },
+  "receipts": {
+    "reboot1": {
+      "schema": 1,
+      "platform": "iOS Simulator",
+      "stages": [
+        "launch",
+        "address",
+        "fingerprint",
+        "submit",
+        "paired",
+        "partial",
+        "restored",
+        "cancelled",
+        "terminal",
+        "answered"
+      ],
+      "simulatedModels": null,
+      "verifiedOfflineIndex": false,
+      "archiveSha256": "87f6d9ad6973a0bdce8c48f7cdac861d4c711ab76933e357ccc39c498487a394",
+      "executableSha256": "36a60a9aebc382bc66507a196dced5da681ff269a069f13d27c8c89e2928749f",
+      "companionSha256": "5cd1d21ab835956164754a825174136dbc0af67fd99370669002a5e4e268b17f",
+      "sourceStamp": "phone-assistant-ios-inputs-v1:cdb67853e03fbfc2510cfe084f1a9b48906b9da17103ebe2eea2950dfb4b6417",
+      "compact": false
+    },
+    "rebootse": {
+      "schema": 1,
+      "platform": "iOS Simulator",
+      "stages": [
+        "launch",
+        "address",
+        "fingerprint",
+        "submit",
+        "paired",
+        "partial",
+        "restored",
+        "cancelled",
+        "terminal",
+        "answered"
+      ],
+      "simulatedModels": null,
+      "verifiedOfflineIndex": false,
+      "archiveSha256": "87f6d9ad6973a0bdce8c48f7cdac861d4c711ab76933e357ccc39c498487a394",
+      "executableSha256": "36a60a9aebc382bc66507a196dced5da681ff269a069f13d27c8c89e2928749f",
+      "companionSha256": "5cd1d21ab835956164754a825174136dbc0af67fd99370669002a5e4e268b17f",
+      "sourceStamp": "phone-assistant-ios-inputs-v1:cdb67853e03fbfc2510cfe084f1a9b48906b9da17103ebe2eea2950dfb4b6417",
+      "compact": true
+    },
+    "reboot2": {
+      "schema": 1,
+      "platform": "iOS Simulator",
+      "stages": [
+        "launch",
+        "address",
+        "fingerprint",
+        "submit",
+        "paired",
+        "partial",
+        "restored",
+        "cancelled",
+        "terminal",
+        "answered"
+      ],
+      "simulatedModels": null,
+      "verifiedOfflineIndex": false,
+      "archiveSha256": "87f6d9ad6973a0bdce8c48f7cdac861d4c711ab76933e357ccc39c498487a394",
+      "executableSha256": "36a60a9aebc382bc66507a196dced5da681ff269a069f13d27c8c89e2928749f",
+      "companionSha256": "5cd1d21ab835956164754a825174136dbc0af67fd99370669002a5e4e268b17f",
+      "sourceStamp": "phone-assistant-ios-inputs-v1:cdb67853e03fbfc2510cfe084f1a9b48906b9da17103ebe2eea2950dfb4b6417",
+      "compact": false
+    },
+    "feature1": {
+      "schema": 1,
+      "platform": "iOS Simulator",
+      "stages": [
+        "launch",
+        "address",
+        "fingerprint",
+        "submit",
+        "paired",
+        "model",
+        "facts",
+        "exercised",
+        "reopened"
+      ],
+      "simulatedModels": {
+        "imageUploads": 2,
+        "embeddingBatches": 2,
+        "memoryAnswers": 1,
+        "indexBatches": 1,
+        "indexQueries": 3,
+        "indexAnswers": 1,
+        "selectedAnswers": 1,
+        "invalidEmbeddings": 1,
+        "lexicalAnswers": 1
+      },
+      "verifiedOfflineIndex": false,
+      "archiveSha256": "87f6d9ad6973a0bdce8c48f7cdac861d4c711ab76933e357ccc39c498487a394",
+      "executableSha256": "36a60a9aebc382bc66507a196dced5da681ff269a069f13d27c8c89e2928749f",
+      "companionSha256": "5cd1d21ab835956164754a825174136dbc0af67fd99370669002a5e4e268b17f",
+      "sourceStamp": "phone-assistant-ios-inputs-v1:cdb67853e03fbfc2510cfe084f1a9b48906b9da17103ebe2eea2950dfb4b6417",
+      "compact": false
+    },
+    "featurese": {
+      "schema": 1,
+      "platform": "iOS Simulator",
+      "stages": [
+        "launch",
+        "address",
+        "fingerprint",
+        "submit",
+        "paired",
+        "model",
+        "facts",
+        "exercised",
+        "reopened"
+      ],
+      "simulatedModels": {
+        "imageUploads": 2,
+        "embeddingBatches": 2,
+        "memoryAnswers": 1,
+        "indexBatches": 1,
+        "indexQueries": 3,
+        "indexAnswers": 1,
+        "selectedAnswers": 1,
+        "invalidEmbeddings": 1,
+        "lexicalAnswers": 1
+      },
+      "verifiedOfflineIndex": false,
+      "archiveSha256": "87f6d9ad6973a0bdce8c48f7cdac861d4c711ab76933e357ccc39c498487a394",
+      "executableSha256": "36a60a9aebc382bc66507a196dced5da681ff269a069f13d27c8c89e2928749f",
+      "companionSha256": "5cd1d21ab835956164754a825174136dbc0af67fd99370669002a5e4e268b17f",
+      "sourceStamp": "phone-assistant-ios-inputs-v1:cdb67853e03fbfc2510cfe084f1a9b48906b9da17103ebe2eea2950dfb4b6417",
+      "compact": true
+    }
+  }
+}
