@@ -40,7 +40,7 @@ class Fixture(SimulatorModels):
 
 
 @contextmanager
-def companion(binary, temp, flags, *, preview_only=False):
+def companion(binary, temp, flags, *, preview_only=False, timeout=75):
     data = temp / "live"
     env = {key: os.environ[key] for key in ("SYSTEMROOT", "WINDIR") if key in os.environ}
     env.update(HOME=str(temp), USERPROFILE=str(temp), TEMP=str(temp), TMP=str(temp), TMPDIR=str(temp),
@@ -51,7 +51,7 @@ def companion(binary, temp, flags, *, preview_only=False):
     args = [str(binary), "--listen", "127.0.0.1:0", "--data", str(data), *models, *flags]
     with subprocess.Popen(args, cwd=temp, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as host:
-        timer = threading.Timer(75, host.kill)
+        timer = threading.Timer(timeout, host.kill)
         timer.start()
         try:
             phone = Bridge(host, data)

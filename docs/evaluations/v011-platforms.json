@@ -1064,25 +1064,101 @@
           "buildMs": 97.042,
           "previewP95": 4.958,
           "chatP95": 90.406,
-          "chatMax": 147.194
+          "chatMax": 147.194,
+          "coverage": {
+            "answerable": 60,
+            "previewAt": [
+              43,
+              57,
+              59,
+              59
+            ],
+            "automatic": 48,
+            "previewOnly": 11,
+            "automaticOnly": 0,
+            "missedBoth": 1,
+            "multi": 12,
+            "previewMulti": 12,
+            "automaticMulti": 8,
+            "noAnswer": 24,
+            "noAnswerWithMenu": 24,
+            "noAnswerSent": 3
+          }
         },
         "1407-24": {
           "buildMs": 2236.274,
           "previewP95": 21.596,
           "chatP95": 107.458,
-          "chatMax": 118.161
+          "chatMax": 118.161,
+          "coverage": {
+            "answerable": 60,
+            "previewAt": [
+              42,
+              56,
+              58,
+              58
+            ],
+            "automatic": 48,
+            "previewOnly": 10,
+            "automaticOnly": 0,
+            "missedBoth": 2,
+            "multi": 12,
+            "previewMulti": 12,
+            "automaticMulti": 8,
+            "noAnswer": 24,
+            "noAnswerWithMenu": 24,
+            "noAnswerSent": 2
+          }
         },
         "4096-24": {
           "buildMs": 9222.19,
           "previewP95": 62.093,
           "chatP95": 166.868,
-          "chatMax": 217.161
+          "chatMax": 217.161,
+          "coverage": {
+            "answerable": 60,
+            "previewAt": [
+              42,
+              56,
+              58,
+              58
+            ],
+            "automatic": 48,
+            "previewOnly": 10,
+            "automaticOnly": 0,
+            "missedBoth": 2,
+            "multi": 12,
+            "previewMulti": 12,
+            "automaticMulti": 8,
+            "noAnswer": 24,
+            "noAnswerWithMenu": 24,
+            "noAnswerSent": 2
+          }
         },
         "4096-224": {
           "buildMs": 50500.311,
           "previewP95": 129.616,
           "chatP95": 349.638,
-          "chatMax": 658.494
+          "chatMax": 658.494,
+          "coverage": {
+            "answerable": 60,
+            "previewAt": [
+              44,
+              57,
+              59,
+              59
+            ],
+            "automatic": 48,
+            "previewOnly": 11,
+            "automaticOnly": 0,
+            "missedBoth": 1,
+            "multi": 12,
+            "previewMulti": 12,
+            "automaticMulti": 8,
+            "noAnswer": 24,
+            "noAnswerWithMenu": 24,
+            "noAnswerSent": 2
+          }
         }
       },
       "secondary": {
@@ -1090,25 +1166,101 @@
           "buildMs": 175.077,
           "previewP95": 6.781,
           "chatP95": 194.855,
-          "chatMax": 207.952
+          "chatMax": 207.952,
+          "coverage": {
+            "answerable": 60,
+            "previewAt": [
+              43,
+              57,
+              59,
+              59
+            ],
+            "automatic": 47,
+            "previewOnly": 12,
+            "automaticOnly": 0,
+            "missedBoth": 1,
+            "multi": 12,
+            "previewMulti": 12,
+            "automaticMulti": 8,
+            "noAnswer": 24,
+            "noAnswerWithMenu": 24,
+            "noAnswerSent": 3
+          }
         },
         "1407-24": {
           "buildMs": 3701.65,
           "previewP95": 19.795,
           "chatP95": 209.908,
-          "chatMax": 220.887
+          "chatMax": 220.887,
+          "coverage": {
+            "answerable": 60,
+            "previewAt": [
+              42,
+              56,
+              58,
+              58
+            ],
+            "automatic": 47,
+            "previewOnly": 11,
+            "automaticOnly": 0,
+            "missedBoth": 2,
+            "multi": 12,
+            "previewMulti": 12,
+            "automaticMulti": 8,
+            "noAnswer": 24,
+            "noAnswerWithMenu": 24,
+            "noAnswerSent": 3
+          }
         },
         "4096-24": {
           "buildMs": 12826.719,
           "previewP95": 47.113,
           "chatP95": 240.569,
-          "chatMax": 248.304
+          "chatMax": 248.304,
+          "coverage": {
+            "answerable": 60,
+            "previewAt": [
+              42,
+              56,
+              58,
+              58
+            ],
+            "automatic": 47,
+            "previewOnly": 11,
+            "automaticOnly": 0,
+            "missedBoth": 2,
+            "multi": 12,
+            "previewMulti": 12,
+            "automaticMulti": 8,
+            "noAnswer": 24,
+            "noAnswerWithMenu": 24,
+            "noAnswerSent": 2
+          }
         },
         "4096-224": {
           "buildMs": 88036.975,
           "previewP95": 159.769,
           "chatP95": 652.533,
-          "chatMax": 1179.127
+          "chatMax": 1179.127,
+          "coverage": {
+            "answerable": 60,
+            "previewAt": [
+              44,
+              57,
+              59,
+              59
+            ],
+            "automatic": 47,
+            "previewOnly": 12,
+            "automaticOnly": 0,
+            "missedBoth": 1,
+            "multi": 12,
+            "previewMulti": 12,
+            "automaticMulti": 8,
+            "noAnswer": 24,
+            "noAnswerWithMenu": 24,
+            "noAnswerSent": 2
+          }
         }
       }
     }

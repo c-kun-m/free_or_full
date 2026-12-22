@@ -31,6 +31,12 @@
 
 336 次查询中，预览结果顺序在两台电脑上完全一致，自动发送有 14 次发生变化，8 次改变来源集合，另外 6 次改变顺序。Mac 长干扰组单次最慢总计 1,179.127 毫秒，本次没有回退。这个数包含数据库与程序开销，无法直接推算 1.2 秒模型尝试预算还剩多少。大库、长片段和同时多请求时需注意电脑负载和回退提示。构建计时不含手机确认和接口限流。
 
+### 预览后手选能否只发出勾选内容
+
+用 [HTTPS 脚本](../scripts/eval_rag_selection.py)在 Mac 临时服务装入 84 条合成资料，按 64 和 20 两批建索引。通过同一配对以至少 2.1 秒的间隔逐题调用真实预览。84 道题的候选顺序逐一对上了单独的规模实验。**只在看到菜单之后**，由脚本按参考标签模拟手选。必须能找齐全部指定来源才会发送，按 App 展示顺序勾选。没找到或根本没有答案时跳过。
+
+59 道题可勾选，共选 71 段，其中包含全部 12 道双条件题。另 25 道不发送。测试检查了本地回答端收到的完整用户文字与其他消息、来源页返回的原文和顺序。59 次同请求重试没有产生额外回答，回答端共收到 59 个请求。只验证允许的内容能否正确传递，未要求测试替身生成问题的答案。报告中的预览覆盖率按真实候选判分，不能直接算成人的选择正确率。
+
 ## 受控内存对照
 
 在两次独立启动中固定图加载顺序、模型、CPU、问题和输入长度。对照进程故意保留同一批已验证的序列化权重，优化组释放重复引用。测量的是单个 Python 进程的驻留集，包含运行库。每次用 8 段向量、一组短文本重排和一组混合长度重排核对输出摘要。
@@ -111,13 +117,15 @@ python -B scripts/eval_rag_interrupt.py --rag-dir .local/rag --rounds 10 --outpu
 python -B scripts/eval_rag_interrupt.py --replay .local/check-interrupt
 python -B scripts/check-rag-flow.py --binary .local/assistant --rag-dir .local/rag --preview-only
 python -B scripts/check-rag-flow.py --binary .local/assistant --rag-dir .local/rag
+python -B scripts/eval_rag_selection.py --binary .local/assistant --rag-dir .local/rag --output .local/selection.json
+python -B scripts/eval_rag_selection.py --replay .local/selection.json --binary .local/assistant --check-frozen
 python -B scripts/check-rag-stop.py --binary .local/assistant --rounds 5
 python -B scripts/check-rag-stop.py --binary .local/assistant --rounds 5 --rag-dir .local/rag
 python -B scripts/eval_rag_load.py --rag-dir .local/rag --rounds 1200 --interval-ms 3000 --output .local/check-load
 python -B scripts/eval_rag_load.py --replay .local/check-load
 ```
 
-工作量较小的冒烟测试可以使用 `--rounds 16 --interval-ms 0`。只用新目录接收测试输出，不把历史记录覆盖掉。重放检查记录完整性和统计结果，无法取代在目标电脑上实际执行模型。
+长测的快速检查可使用 `--rounds 16 --interval-ms 0`。手选实测约三分钟，生产接口的每分钟 30 次预览限制仍然生效。重放手选时可去掉 `--binary` 和 `--check-frozen`，分别跳过可执行文件摘要与冻结候选顺序的匹配。只用新目录接收测试输出。重放检查记录完整性和统计结果，无法取代在目标电脑上实际执行模型。
 
 ### 复核跨平台差异
 

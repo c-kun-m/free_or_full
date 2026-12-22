@@ -2,6 +2,7 @@ import copy
 import unittest
 
 import verify_rag_release as release
+from eval_rag import Case
 
 
 class ReleaseDecisions(unittest.TestCase):
@@ -58,3 +59,18 @@ class ReleaseDecisions(unittest.TestCase):
         preview["refs"].reverse()
         with self.assertRaisesRegex(ValueError, "preview"):
             release.check(first, second, "changed")
+
+    def test_preview_is_a_menu_not_an_automatic_delivery_or_refusal(self):
+        def entry(menu, sent):
+            return dict(preview=dict(refs=menu), refs=sent)
+
+        cases = {k: Case("s", ("a", "b", "c"), needs, "test") for k, needs in
+                 (("menu", (0, 1)), ("auto", (1,)), ("miss", (0,)), ("none", ()), ("both", (2,)))}
+        rows = dict(menu=entry([1, 2, 0], [0]), auto=entry([], [1]), miss=entry([2], []),
+                    none=entry([0], []), both=entry([2], [2]))
+        self.assertEqual(release.opportunity(rows, cases), dict(
+            answerable=4, previewAt=[1, 1, 2, 2], automatic=2, previewOnly=1, automaticOnly=1, missedBoth=1,
+            multi=1, previewMulti=1, automaticMulti=0, noAnswer=1, noAnswerWithMenu=1, noAnswerSent=0))
+        del rows["menu"]
+        with self.assertRaises(ValueError):
+            release.opportunity(rows, cases)

@@ -5,7 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from eval_rag import COHORTS, meets_plan
+from eval_rag import COHORTS, meets_plan, references
 import verify_rag as main_review
 from verify_rag import canonical, load, measured, require
 import verify_rag_parts as parts
@@ -76,11 +76,43 @@ def cross_platform(left, right):
     return dict(counts=counts, changes=changes)
 
 
+def opportunity(rows, cases):
+    """Coverage of the actual preview menu versus the downstream automatic decision."""
+    require(rows.keys() == cases.keys(), "missing paired previews")
+    counts = dict(answerable=0, previewAt=[0] * 4, automatic=0, previewOnly=0, automaticOnly=0, missedBoth=0,
+                  multi=0, previewMulti=0, automaticMulti=0, noAnswer=0, noAnswerWithMenu=0, noAnswerSent=0)
+    for key, case in cases.items():
+        wanted = set(case.required)
+        menu, sent = rows[key]["preview"]["refs"], rows[key]["refs"]
+        if not wanted:
+            counts["noAnswer"] += 1
+            counts["noAnswerWithMenu"] += bool(menu)
+            counts["noAnswerSent"] += bool(sent)
+            continue
+        counts["answerable"] += 1
+        for j in range(4):
+            counts["previewAt"][j] += wanted <= set(menu[:j+1])
+        visible, automatic = wanted <= set(menu), wanted <= set(sent)
+        counts["automatic"] += automatic
+        counts["previewOnly"] += visible and not automatic
+        counts["automaticOnly"] += automatic and not visible
+        counts["missedBoth"] += not automatic and not visible
+        if len(wanted) > 1:
+            counts["multi"] += 1
+            counts["previewMulti"] += visible
+            counts["automaticMulti"] += automatic
+    return counts
+
+
 def profile(name, record):
     table = main_review.evaluate(name, record)
     if name == "after":
+        cases = references("fresh")
+        trials = record["run"]["events"]
         return {key: dict(buildMs=value["index"]["build_ms"], previewP95=value["preview"]["p95"],
-                          chatP95=value["chat"]["p95"], chatMax=value["chat"]["maximum"])
+                          chatP95=value["chat"]["p95"], chatMax=value["chat"]["maximum"],
+                          coverage=opportunity({r["id"]: r for r in trials if "preview" in r and r["name"] == key},
+                                               cases))
                 for key, value in table["results"].items()}
     row = table["totals"]["indexed"]
     return {k: row[k] for k in ("positive", "negative", "hit", "first", "wrong", "strict", "extra", "p50", "p95")}
