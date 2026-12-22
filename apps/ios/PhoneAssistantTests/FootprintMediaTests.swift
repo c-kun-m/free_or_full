@@ -44,6 +44,7 @@ final class FootprintMediaTests: XCTestCase {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: .seconds(45))
         var longestWait = 0.0
+        var slowestFrame = 0
         writer.startSession(atSourceTime: .zero)
         // A deterministic moving test pattern, generated before timing any import.
         var pattern = [UInt32]()
@@ -73,16 +74,21 @@ final class FootprintMediaTests: XCTestCase {
                 base.update(repeating: UInt32(0xff006060 + frame * 0x000f0f0f), count: row * height)
             }
             CVPixelBufferUnlockBaseAddress(buffer, [])
-            // The encoder can be busy while another simulator boots. Bound
-            // actual time rather than the number of scheduler wakeups.
+            // The simulator can stall on the first full encoder queue. Give
+            // every frame the remaining fixture budget, never a fresh timeout.
+            // Import timings start only after the complete movie is available.
             let started = ProcessInfo.processInfo.systemUptime
-            let until = min(deadline, clock.now.advanced(by: .seconds(8)))
             while !input.isReadyForMoreMediaData {
                 guard writer.status == .writing else { throw writer.error ?? FixtureFailure.encoderStopped(frame: frame) }
-                guard clock.now < until else { throw FixtureFailure.timeout(frame: frame) }
+                guard clock.now < deadline else { throw FixtureFailure.timeout(frame: frame) }
                 try await Task.sleep(for: .milliseconds(8))
             }
-            longestWait = max(longestWait, ProcessInfo.processInfo.systemUptime - started)
+            guard clock.now < deadline else { throw FixtureFailure.timeout(frame: frame) }
+            let wait = ProcessInfo.processInfo.systemUptime - started
+            if wait > longestWait {
+                longestWait = wait
+                slowestFrame = frame
+            }
             let time = CMTime(value: Int64(frame), timescale: fullHD ? 24 : 8)
             guard adaptor.append(buffer, withPresentationTime: time) else {
                 throw writer.error ?? FixtureFailure.append(frame: frame)
@@ -91,13 +97,22 @@ final class FootprintMediaTests: XCTestCase {
         input.markAsFinished()
         await withCheckedContinuation { c in writer.finishWriting { c.resume() } }
         guard writer.status == .completed else { throw writer.error ?? FixtureFailure.finish }
-        if fullHD { print(String(format: "TRAIL_FIXTURE maximum-encoder-wait=%.3f ms", longestWait * 1_000)) }
+        if fullHD {
+            print(String(format: "TRAIL_FIXTURE maximum-encoder-wait=%.3f ms frame=%d", longestWait * 1_000, slowestFrame))
+        }
         return file
     }
 
     func testFullHDImportAndCommitRoundTrips() async throws {
         let root = try workspace()
         let url = try await movie(root, fullHD: true)
+        let video = AVURLAsset(url: url)
+        let tracks = try await video.loadTracks(withMediaType: .video)
+        let track = try XCTUnwrap(tracks.first)
+        let size = try await track.load(.naturalSize)
+        let fps = try await track.load(.nominalFrameRate)
+        XCTAssertEqual(size, CGSize(width: 1920, height: 1080))
+        XCTAssertEqual(fps, 24, accuracy: 0.1)
         let db = FootprintStore(root: root)
         let spot = try await db.saveSpot(place())
         var staging = [Double](), commit = [Double]()
