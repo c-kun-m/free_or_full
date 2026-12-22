@@ -31,16 +31,20 @@ class RecoveryModels(SimulatorModels):
         if offline_index:
             self.expected_index_calls = (0, 0)
         self.invalid_batches = self.lexical_answers = self.rank_checks = 0
+        self.last_rank_check = None
         self.rank_started = None
         self.rank_durations_ms = []
 
     def respond(self, path, body):
         if path == '/api/show' and body.get('model') == 'pa-rank:1':
             self.rank_checks += 1
-            self.rank_started = time.monotonic()
+            self.last_rank_check = time.monotonic()
         if path == '/api/embed' and len(body.get('input', [])) == 7:
             # Verify the same strict, seven-element request in both cases.
             reply, = super().respond(path, body)
+            # Previews also check the model. Never include time spent by
+            # the person choosing an excerpt in the reranking diagnostic.
+            self.rank_started, self.last_rank_check = self.last_rank_check, None
             if not self.invalid_batches:
                 self.invalid_batches += 1
                 yield {**reply, 'embeddings': reply['embeddings'][:-1]}
@@ -88,7 +92,7 @@ class RecoveryModels(SimulatorModels):
     def counts(self):
         # Only counts and elapsed time. Never print test input, pairing or raw model bodies.
         return dict(rankChecks=self.rank_checks, invalid=self.invalid_batches, lexical=self.lexical_answers,
-                    rankings=self.rankings, answers=self.answers, generationDelayMs=self.rank_durations_ms,
+                    rankings=self.rankings, answers=self.answers, rankCheckToChatMs=self.rank_durations_ms,
                     builds=self.index_batches, queries=self.index_queries,
                     indexed=self.index_answers, selected=self.selected_answers)
 
