@@ -53,6 +53,38 @@ def load_models(manifest):
     return models
 
 
+def score_pairs(model, inputs):
+    """Avoid padding every short pair to one long outlier.
+
+    Split at most once. Keep small and uniform batches untouched, and
+    restore the exact original candidate order after evaluating both parts.
+    This is one local job under the caller's existing cancellation budget.
+    """
+    mask = inputs["attention_mask"]
+    rows, width = mask.shape
+    groups = None
+    if rows > 1 and width >= 96:
+        sizes = mask.sum(axis=1)
+        order = np.argsort(sizes, kind="stable")
+        # Saving whole tokens is a conservative proxy for the transformer
+        # work avoided. Require a material reduction to offset a second run.
+        saved, cut = max(((width-int(sizes[order[i-1]]))*i, i) for i in range(1, rows))
+        if saved >= max(128, rows*width//3):
+            groups = (order[:cut], order[cut:])
+    if groups is None:
+        return model.run(None, inputs)[0].reshape(-1).tolist()
+    scores = [None] * rows
+    for ids in groups:
+        end = int(sizes[ids[-1]])
+        subset = {key: value[ids, :end] for key, value in inputs.items()}
+        result = model.run(None, subset)[0].reshape(-1).tolist()
+        if len(result) != len(ids):
+            raise ValueError("invalid score count")
+        for i, value in zip(ids, result):
+            scores[int(i)] = value
+    return scores
+
+
 def infer(models, job):
     texts, mode = job["texts"], job["mode"]
     if mode == "embed" and 1 <= len(texts) <= 16:
@@ -75,7 +107,7 @@ def infer(models, job):
         if result.shape != (len(texts), 512):
             raise ValueError("invalid model output")
         return {"vectors": result.tolist()}
-    return {"scores": models[key].run(None, inputs)[0].reshape(-1).tolist()}
+    return {"scores": score_pairs(models[key], inputs)}
 
 
 def main():
