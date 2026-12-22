@@ -28,6 +28,10 @@ ALLOWED = {'.swift', '.go', '.ts', '.mjs', '.json', '.yaml', '.yml', '.ps1', '.s
            '.mod', '.sum', '.md', '.png', '.jpg'}
 SIM = 'PhoneAssistant-Simulator.zip'
 CHARTS = {
+    'docs/v011/build.png': 'a3287131d3a7da744c925c6adef343e5a03133effac49b62e84888a316830313',
+    'docs/v011/select.png': 'a5ed8436a73d692dc75b7b3405f22fa3b08cc2eb7efa98c415a9ee9093dd7398',
+    'docs/v011/confirm.png': '1cc40a905917621bd0912db44fbfb3c1d7a28b8516ef95e3dd98ee42b7d5cfbd',
+    'docs/v011/source.png': '09b79f6fffa3e809fe9625c0d0fc060a79da539b3db8d76950dc7de0218245b2',
     'backend/internal/harness/testdata/eval/panel-a.png': 'fbd7d455c7bb9d0f745fd50277b8857e900b70a4d9f65b5ab5db664022c32a30',
     'backend/internal/harness/testdata/eval/panel-b.png': '68614a7509e86580922981b42744402e72d8ca11c90aa153db3f860a9f4439fb',
     'backend/internal/harness/testdata/eval/panel-a.jpg': '0f02f096f826196fb4b4f3e7fded500b919a8671bf926bf4a5a954b32e3ebbd6',
