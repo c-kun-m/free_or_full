@@ -210,5 +210,8 @@ func Select(r Request, candidates []Hit, dense, paired bool) []Hit {
 			break
 		}
 	}
+	if paired && multiple {
+		return completeDetails(r, candidates, out)
+	}
 	return out
 }
