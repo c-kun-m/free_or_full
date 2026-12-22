@@ -25,6 +25,16 @@
 
 ## 交付范围
 
+本次提供 Windows、Mac 体验包，另附 iOS 模拟器归档和原始验证记录。两个电脑包都带对应的可执行程序、源码和说明，Mac 包包含同一份模拟器归档。检索权重按[安装与手机操作](V011_RAG.md)单独准备。模拟器包无法直接安装到 iPhone。1,716 次检索的同机对照、三次一小时压力测试、真实中断与重试详见[运行验证](V011_RUNTIME.md)。
+
+| 文件名 | 用途 |
+|---|---|
+| `PhoneAssistant-v011-Windows.zip` | Windows 64 位电脑服务与启动脚本 |
+| `PhoneAssistant-v011-Mac.zip` | Apple 芯片和 Intel 电脑服务，附模拟器包。实际运行测试用 Apple 芯片 |
+| `PhoneAssistant-Simulator-v011.zip` | 单独的 iOS 模拟器 App |
+| `PhoneAssistant-v011-Validation.zip` | 复核测试用的结构化记录和使用说明，不含用户数据和权重 |
+| `SHA256SUMS.txt` | 核对以上四个归档的文件摘要 |
+
 [八小时预算](RAG_8H_PLAN.md)先于实现提交，包含固定题和验收条件。下表按交付物说明实际完成内容。计划中的 480 分钟是预算，下载、模型实验和多平台编译有重叠。
 
 | 交付物 | 具体成果 | 关键提交 |
