@@ -280,6 +280,36 @@ func TestVectorBuildAtomicityAndSpaceChange(t *testing.T) {
 	}
 }
 
+func TestCorpusTracksAuthorizationSeparatelyFromBuildProgress(t *testing.T) {
+	f := fixtureIndex(t)
+	for n := range BuildLimit + 1 {
+		f.add("a", fmt.Sprintf("素材 %d", n), nil)
+	}
+	first := f.status()
+	a := f.build()
+	b := f.build()
+	if len(first.Corpus) != 64 || first.Corpus != a.Corpus || a.Corpus != b.Corpus ||
+		first.Snapshot == a.Snapshot || a.Snapshot == b.Snapshot || !b.Ready {
+		t.Fatal(first, a, b)
+	}
+	if _, err := f.index.Build(t.Context(), "a", b.Corpus); !errors.Is(err, Conflict) {
+		t.Fatal("source fingerprint cannot be used as a build grant", err)
+	}
+	f.add("b", "另一个设备", nil)
+	if f.status().Corpus != b.Corpus {
+		t.Fatal("unrelated owner changed corpus")
+	}
+	f.add("a", "新增的内容", nil)
+	changed := f.status()
+	if changed.Corpus == b.Corpus || changed.Snapshot == b.Snapshot {
+		t.Fatal("new source did not invalidate build continuation")
+	}
+	f.model.name = "another"
+	if f.status().Corpus == changed.Corpus {
+		t.Fatal("model change did not invalidate build continuation")
+	}
+}
+
 func TestInvalidatedBuildCannotResurrectIndex(t *testing.T) {
 	for _, what := range []string{"clear", "revoke", "edit", "cancel", "delete-before", "delete-after", "archive"} {
 		t.Run(what, func(t *testing.T) {

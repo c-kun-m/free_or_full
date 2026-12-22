@@ -1,0 +1,172 @@
+import Foundation
+
+struct IndexTarget: Equatable, Hashable, Identifiable, Sendable {
+    let model: String
+    let generation: Int
+    let selection: Int
+    let epoch: Int
+    var id: Self { self }
+}
+
+struct IndexGrant: Equatable, Sendable {
+    let target: IndexTarget
+    let snapshot: String
+}
+
+struct RecallSource: Codable, Equatable, Sendable {
+    let id: String
+    let version: Int
+    let part: Int
+}
+
+struct MemoryIndexStatus: Decodable, Equatable, Sendable {
+    let vector_model: String?
+    let reranker: String?
+    let enabled: Bool
+    let snapshot: String
+    let corpus: String
+    let eligible: Int
+    let passages: Int
+    let indexed: Int
+    let stored: Int
+    let ready: Bool
+    let overflow: Bool
+    let capacity: Int
+    let build_limit: Int
+
+    static let maxBatches = 4
+
+    static func validToken(_ value: String) -> Bool {
+        value.utf8.count == 64 && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+    }
+
+    private var validModels: Bool {
+        guard enabled else { return vector_model == nil && reranker == nil }
+        if vector_model == "local/bge-small-zh-v1.5" { return reranker == "local/bge-reranker-v2-m3-int8" }
+        guard let name = vector_model, reranker == nil, name.hasPrefix("ollama/") else { return false }
+        let tag = String(name.dropFirst(7)).lowercased()
+        return tag.range(of: #"^[a-z0-9][a-z0-9._:/-]{0,99}\z"#, options: .regularExpression) != nil &&
+            !tag.contains("cloud") && !tag.contains("..") && !tag.hasPrefix("sk-")
+    }
+
+    var valid: Bool {
+        guard Self.validToken(snapshot), Self.validToken(corpus), snapshot != corpus, validModels,
+              (1...4096).contains(capacity), (1...64).contains(build_limit),
+              (0...capacity).contains(stored), (0...stored).contains(indexed),
+              (0...(capacity + 1)).contains(eligible), passages >= eligible,
+              (passages == 0) == (eligible == 0), indexed <= passages,
+              overflow == (passages > capacity), (enabled && !overflow) || indexed == 0 else { return false }
+        return ready == (enabled && !overflow && passages > 0 && indexed == passages)
+    }
+
+    var canBuild: Bool { valid && enabled && !overflow && passages > 0 }
+
+    func grant(for target: IndexTarget) -> IndexGrant? {
+        guard valid && ready else { return nil }
+        return IndexGrant(target: target, snapshot: snapshot)
+    }
+
+    // A build response is also the consent token for its successor. Never
+    // continue after a model, source, size or unexpected progress change.
+    func canContinue(after previous: Self) -> Bool {
+        canBuild && previous.canBuild && !ready && !previous.ready &&
+            corpus == previous.corpus && vector_model == previous.vector_model && reranker == previous.reranker &&
+            capacity == previous.capacity && build_limit == previous.build_limit &&
+            eligible == previous.eligible && passages == previous.passages &&
+            snapshot != previous.snapshot && indexed == previous.indexed + build_limit
+    }
+}
+
+enum IndexAction: Equatable, Sendable {
+    case refresh
+    case build(MemoryIndexStatus)
+    case clear(MemoryIndexStatus)
+
+    private struct Authorization: Encodable, Sendable { let snapshot: String }
+
+    @MainActor
+    func perform(using api: any CompanionTransport, allowed: () -> Bool,
+                 progress: (MemoryIndexStatus) -> Void) async throws {
+        let endpoint = "v2/memory-index"
+        let invalid = ClientError.message("电脑返回的索引状态不完整，请刷新后再试。")
+        func check() throws {
+            try Task.checkCancellation()
+            guard allowed() else { throw CancellationError() }
+        }
+        try check()
+        switch self {
+        case .refresh:
+            let next = try await api.get(endpoint, as: MemoryIndexStatus.self)
+            try check()
+            guard next.valid else { throw invalid }
+            progress(next)
+        case .clear(let status):
+            guard status.valid, status.stored > 0 else { throw invalid }
+            let next = try await api.post(endpoint + "/clear", body: Authorization(snapshot: status.snapshot),
+                                          as: MemoryIndexStatus.self)
+            try check()
+            guard next.valid, next.stored == 0, next.snapshot != status.snapshot else { throw invalid }
+            progress(next)
+        case .build(var current):
+            guard current.canBuild else { throw invalid }
+            for _ in 0..<MemoryIndexStatus.maxBatches {
+                try check()
+                let next = try await api.post(endpoint + "/build", body: Authorization(snapshot: current.snapshot),
+                                              as: MemoryIndexStatus.self)
+                try check()
+                guard next.valid else { throw invalid }
+                progress(next)
+                guard next.corpus == current.corpus, next.vector_model == current.vector_model,
+                      next.reranker == current.reranker else {
+                    throw ClientError.message("记忆或检索模型已变化，已停止后续批次。请刷新后重新确认。")
+                }
+                if next.ready { return }
+                guard next.canContinue(after: current) else {
+                    throw ClientError.message("索引进度发生变化，已暂停。请刷新后核对。")
+                }
+                current = next
+            }
+        }
+    }
+}
+
+extension ChatTurnRecord {
+    var indexReferences: [RecallSource]? {
+        guard status == "succeeded", has_image != true, UUID(uuidString: id) != nil,
+              let token = memory_index, MemoryIndexStatus.validToken(token),
+              ["indexed_reranked", "indexed_hybrid", "indexed_fallback"].contains(recall_route ?? ""),
+              let refs = recall_sources, (1...4).contains(refs.count),
+              refs.allSatisfy({ UUID(uuidString: $0.id) != nil && $0.version > 0 && (0..<4096).contains($0.part) }),
+              Set(refs.map { $0.id.lowercased() }).count == refs.count else { return nil }
+        return refs
+    }
+
+    func loadIndexSources(using api: any CompanionTransport) async throws -> [String] {
+        let invalid = ClientError.message("无法核对原始片段，请刷新聊天记录。")
+        guard let refs = indexReferences else { throw invalid }
+        try Task.checkCancellation()
+        let texts = try await api.get("v2/memory-index/sources/" + id, as: [String].self)
+        try Task.checkCancellation()
+        guard texts.count == refs.count, texts.allSatisfy({
+            (1...240).contains($0.unicodeScalars.count) && !$0.allSatisfy(\.isWhitespace)
+        }) else { throw invalid }
+        return texts
+    }
+
+    var recallDescription: String? {
+        switch recall_route {
+        case "focused": return "已按关键词精简记忆"
+        case "focused_empty": return "精简检索未找到明确匹配的记忆"
+        case "reranked": return "已用本地模型重排记忆"
+        case "fallback": return "重排不可用，已按关键词检索"
+        case "indexed_reranked": return "混合检索 · 已用电脑本地模型重排"
+        case "indexed_hybrid": return "混合检索 · 关键词与语义"
+        case "indexed_fallback": return "语义检索不可用，本次只查了关键词"
+        case "indexed_reranked_empty", "indexed_hybrid_empty": return "混合检索未找到足够相关的记忆"
+        case "indexed_fallback_empty": return "语义检索不可用，关键词也未找到明确匹配"
+        case "indexed_empty": return "本次没有可检索的记忆"
+        case nil: return nil
+        default: return "本次仅需关键词检索"
+        }
+    }
+}

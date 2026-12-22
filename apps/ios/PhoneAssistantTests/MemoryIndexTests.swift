@@ -1,0 +1,141 @@
+import XCTest
+@testable import PhoneAssistant
+
+private actor IndexTransport: CompanionTransport {
+    private var replies: [Data]
+    private var expected: [String] = []
+    private var requests: [String] = []
+    init(_ replies: [String]) { self.replies = replies.map { Data($0.utf8) } }
+
+    func trace() -> [String] { requests }
+    func authorizations() -> [String] { expected }
+    private func read<T: Decodable>(_ path: String, _ type: T.Type) throws -> T {
+        requests.append(path)
+        guard !replies.isEmpty else { throw ClientError.message("unexpected request") }
+        return try JSONDecoder().decode(type, from: replies.removeFirst())
+    }
+    func get<T: Decodable & Sendable>(_ path: String, as: T.Type) async throws -> T {
+        try read(path, T.self)
+    }
+    func post<T: Decodable & Sendable, B: Encodable & Sendable>(_ path: String, body: B, as: T.Type) async throws -> T {
+        let data = try JSONEncoder().encode(body)
+        let auth = try JSONDecoder().decode([String: String].self, from: data)
+        guard auth.count == 1, let snapshot = auth["snapshot"] else { throw ClientError.message("unexpected payload") }
+        expected.append(snapshot)
+        return try read(path, T.self)
+    }
+    func put<T: Decodable & Sendable, B: Encodable & Sendable>(_ path: String, body: B, as: T.Type) async throws -> T {
+        throw ClientError.message("unexpected PUT")
+    }
+    func events(after: Int, interrupt: Bool) async -> URLSessionWebSocketTask {
+        URLSession.shared.webSocketTask(with: URL(string: "wss://localhost")!)
+    }
+    func close() {}
+}
+
+@MainActor
+final class MemoryIndexTests: XCTestCase {
+    private func token(_ value: String) -> String { String(repeating: value, count: 64) }
+
+    private func status(_ key: String, count: Int = 0, total: Int = 285, corpus: String = "a") -> String {
+        let ready = total > 0 && count == total
+        return """
+        {"vector_model":"local/bge-small-zh-v1.5","reranker":"local/bge-reranker-v2-m3-int8",
+        "enabled":true,"snapshot":"\(token(key))","corpus":"\(token(corpus))","eligible":\(total),"passages":\(total),
+        "indexed":\(count),"stored":\(count),"ready":\(ready),"overflow":false,"capacity":4096,"build_limit":64}
+        """
+    }
+    private func decode(_ json: String) throws -> MemoryIndexStatus {
+        try JSONDecoder().decode(MemoryIndexStatus.self, from: Data(json.utf8))
+    }
+
+    func testReadyRequiresFullCoverageAndRecognizedModel() throws {
+        let target = IndexTarget(model: "ollama/answer", generation: 0, selection: 1, epoch: 1)
+        let partial = try decode(status("1", count: 64))
+        XCTAssertTrue(partial.canBuild)
+        XCTAssertNil(partial.grant(for: target))
+        let empty = try decode(status("2", total: 0))
+        XCTAssertTrue(empty.valid)
+        XCTAssertFalse(empty.canBuild)
+        let good = status("3", count: 285)
+        XCTAssertEqual(try decode(good).grant(for: target)?.snapshot, token("3"))
+        let local = good.replacingOccurrences(
+            of: #""local/bge-small-zh-v1.5","reranker":"local/bge-reranker-v2-m3-int8""#, with: #""ollama/bge-m3:latest""#)
+        XCTAssertEqual(try decode(local).vector_model, "ollama/bge-m3:latest")
+        XCTAssertTrue(try decode(local).valid)
+        let off = local.replacingOccurrences(of: #""vector_model":"ollama/bge-m3:latest","#, with: "")
+            .replacingOccurrences(of: #""indexed":285"#, with: #""indexed":0"#)
+            .replacingOccurrences(of: "true", with: "false")
+        XCTAssertTrue(try decode(off).valid)
+        XCTAssertFalse(try decode(off).canBuild)
+        for (from, to) in [(token("3"), "x"), (token("a"), token("3")), ("latest", "cloud"),
+                           ("ollama/", "https://"), (#""indexed":285"#, #""indexed":284"#),
+                           ("4096", "8096"), (#""build_limit":64"#, #""build_limit":65"#)] {
+            let bad = try decode(local.replacingOccurrences(of: from, with: to))
+            XCTAssertFalse(bad.valid, from)
+            XCTAssertNil(bad.grant(for: target))
+        }
+    }
+
+    func testBuildUsesOnlyFreshTokensAndStopsAtBatchLimit() async throws {
+        let api = IndexTransport([status("0"), status("1", count: 64), status("2", count: 128),
+                                  status("3", count: 192), status("4", count: 256), status("5", count: 285), status("6")])
+        var states: [MemoryIndexStatus] = []
+        func perform(_ action: IndexAction) async throws {
+            try await action.perform(using: api, allowed: { true }) { states.append($0) }
+        }
+        try await perform(.refresh)
+        try await perform(.build(try XCTUnwrap(states.last)))
+        XCTAssertEqual(states.map(\.indexed), [0, 64, 128, 192, 256])
+        try await perform(.build(try XCTUnwrap(states.last)))
+        XCTAssertEqual(states.last?.ready, true)
+        try await perform(.clear(try XCTUnwrap(states.last)))
+        XCTAssertEqual(states.last?.stored, 0)
+        let seen = await api.authorizations()
+        XCTAssertEqual(seen, (0...5).map { token(String($0)) })
+        let trace = await api.trace()
+        XCTAssertEqual(trace, ["v2/memory-index"] + Array(repeating: "v2/memory-index/build", count: 5) + ["v2/memory-index/clear"])
+    }
+
+    func testStopsOnNewCorpusOrPermissionLossOrNoProgress() async throws {
+        let start = try decode(status("0"))
+        for (raw, revoke) in [(status("1", count: 64, corpus: "b"), false), (status("0"), false),
+                              (status("1", count: 65), false), (status("1", count: 64), true)] {
+            let api = IndexTransport([raw, status("2", count: 128)])
+            var allowed = true
+            do {
+                try await IndexAction.build(start).perform(using: api, allowed: { allowed }) { _ in allowed = !revoke }
+                XCTFail("unexpected continuation")
+            } catch {
+                XCTAssertEqual(error is CancellationError, revoke)
+            }
+            let calls = await api.trace()
+            XCTAssertEqual(calls, ["v2/memory-index/build"])
+        }
+    }
+
+    func testSourcesRequireCompletedTurnAndUnambiguousCoordinates() async throws {
+        let id = UUID().uuidString
+        let ref = RecallSource(id: UUID().uuidString, version: 1, part: 2)
+        var turn = ChatTurnRecord(id: id, request_id: "req", conversation_id: "test", prompt: "question",
+                                  output: "answer", status: "succeeded", error: nil, task_ids: [], created_at: "", version: 2,
+                                  recall_route: "indexed_reranked", memory_index: token("3"), recall_sources: [ref])
+        let api = IndexTransport([#"["原文"]"#, #"["材料一","材料二"]"#, "[\"" + String(repeating: "长", count: 241) + "\"]"])
+        let excerpts = try await turn.loadIndexSources(using: api)
+        XCTAssertEqual(excerpts, ["原文"])
+        for _ in 0..<2 {
+            do { _ = try await turn.loadIndexSources(using: api); XCTFail("invalid response") } catch {}
+        }
+        turn.recall_sources = [ref, ref]
+        XCTAssertNil(turn.indexReferences)
+        turn.recall_sources = [ref]
+        turn.recall_route = "indexed_fallback_empty"
+        XCTAssertNil(turn.indexReferences)
+        XCTAssertTrue(turn.recallDescription?.contains("关键词") == true)
+        do { _ = try await turn.loadIndexSources(using: api); XCTFail("invalid request") } catch {}
+        let paths = await api.trace()
+        XCTAssertEqual(paths, Array(repeating: "v2/memory-index/sources/" + id, count: 3))
+        let serialized = String(decoding: try JSONEncoder().encode(turn), as: UTF8.self)
+        XCTAssertFalse(serialized.contains("原文"))
+    }
+}

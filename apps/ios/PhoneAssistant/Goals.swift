@@ -34,7 +34,10 @@ struct StewardGoal: Decodable, Identifiable, Sendable {
         return ["proposed": "lightbulb", "held": "exclamationmark.circle", "running": "arrow.triangle.2.circlepath",
                 "done": "checkmark.circle.fill", "paused": "pause.circle", "cancelled": "xmark.circle"][state] ?? "scope"
     }
+    static let hybridLibrary = "library_hybrid"
+    static let hybridNotice = "电脑上的离线模型会处理步骤问题和指定目录内的公开资料。每步消耗一次资料库检索额度。索引未完成或模型不可用时会改用关键词。"
     static let methods = ["checklist":"手动清单", "outline":"生成研究提纲", "library":"本地资料库",
+                          hybridLibrary:"本地资料库 · 混合检索",
                           "web":"联网研究", "codex":"Codex 只读研究"]
     var methodName: String { Self.methods[method] ?? method }
     var reasonText: String? {
@@ -133,7 +136,8 @@ extension AnalysisPolicy {
         guard (model_limits[route.model] ?? 0) > 0 else {
             return "请在「设置」为研究提纲和对应模型分配次数。"
         }
-        if method == "library" && ((library_daily ?? 0) == 0 || Self.isCloud(route.model)) {
+        let local = route.model == "builtin/extractive" || route.model.hasPrefix("ollama/")
+        if ["library", StewardGoal.hybridLibrary].contains(method) && ((library_daily ?? 0) == 0 || !local) {
             return "请为本地资料库分配检索次数，并选择本地模型。"
         }
         return nil
@@ -153,6 +157,7 @@ extension AnalysisPolicy {
         message += "\n分析模型为 \(researchModel == "builtin/extractive" ? "本地文本摘录" : researchModel)，消耗研究额度。"
         if Self.isCloud(researchModel) { message += "\n目标、完成条件和步骤内容将发送给所选的云端模型，可能产生 API 费用。" }
         if goal.method == "library" { message += "\n每个步骤可以检索一次电脑指定的本地资料。" }
+        if goal.method == StewardGoal.hybridLibrary { message += "\n" + StewardGoal.hybridNotice }
         return message
     }
 }

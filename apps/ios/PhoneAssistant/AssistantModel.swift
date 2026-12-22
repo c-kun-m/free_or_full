@@ -21,6 +21,9 @@ final class AssistantModel: ObservableObject {
     private var supportsResearchEvents = false
     private var researchSubscription = ResearchSubscription()
     @Published private(set) var supportsFocusedMemory = false
+    @Published private(set) var supportsMemoryIndex = false
+    @Published private(set) var supportsLibraryIndex = false
+    @Published private(set) var indexedModels: [String] = []
     @Published private(set) var deviceID: String?
     @Published private(set) var bookBinding: String?
     @Published private(set) var didRestore = false
@@ -47,13 +50,18 @@ final class AssistantModel: ObservableObject {
         guard supportsFocusedMemory, hasMemory, isConnected, isPaired, agentConfigured, !isPairing else { return nil }
         return chatModel
     }
-    enum ContextChoice: Equatable { case regular, recall, focused(String), hybrid(String), temporary }
+    var indexTarget: IndexTarget? {
+        guard supportsMemoryIndex, isConnected, isPaired, agentConfigured, !isPairing,
+              let chatModel, indexedModels.contains(chatModel) else { return nil }
+        return IndexTarget(model: chatModel, generation: connectionGeneration, selection: selectionGeneration, epoch: epoch)
+    }
+    enum ContextChoice: Equatable { case regular, recall, focused(String), hybrid(String), indexed(IndexGrant), temporary }
     @Published var nextContext: ContextChoice = .regular
     // An abandoned question cannot grant a different question access to
     // memories. A request to skip context is more restrictive and survives.
     func releaseMemoryConsent() {
         switch nextContext {
-        case .hybrid, .focused, .recall: nextContext = .regular
+        case .hybrid, .focused, .recall, .indexed: nextContext = .regular
         case .regular, .temporary: break
         }
     }
@@ -229,6 +237,9 @@ final class AssistantModel: ObservableObject {
         supportsResearchEvents = false
         researchSubscription.disconnected()
         supportsFocusedMemory = false
+        supportsMemoryIndex = false
+        supportsLibraryIndex = false
+        indexedModels = []
         bookBinding = nil
         stopInFlight = nil
         chatModels = nil
@@ -302,6 +313,9 @@ final class AssistantModel: ObservableObject {
         supportsResearchEvents = false
         researchSubscription.disconnected()
         supportsFocusedMemory = false
+        supportsMemoryIndex = false
+        supportsLibraryIndex = false
+        indexedModels = []
         deviceID = nil
         bookBinding = nil
         stopInFlight = nil
@@ -379,6 +393,12 @@ final class AssistantModel: ObservableObject {
         supportsResearchEvents = supportsResearchNotices && supportsStopSignal && info.assistant.research_events == true
         deviceID = info.assistant.device_id
         hasMemory = info.assistant.memory == true
+        supportsMemoryIndex = !isDemo && hasMemory && info.assistant.memory_index == true
+        supportsLibraryIndex = !isDemo && info.assistant.library_index == true
+        indexedModels = (chatModels ?? []).filter { id in
+            supportsMemoryIndex && info.assistant.indexed_models?.contains(id) == true &&
+                (id.hasPrefix("ollama/") || id == Self.flash || id == Self.pro)
+        }
         supportsFocusedMemory = hasMemory && info.assistant.focused_memory == true
         if case .focused(let chosen) = nextContext, !supportsFocusedMemory || chosen != chatModel {
             nextContext = .regular
@@ -405,6 +425,10 @@ final class AssistantModel: ObservableObject {
             agentConfigured = info.assistant.configured
         }
         isConnected = true
+        if case .indexed(let grant) = nextContext, grant.target != indexTarget {
+            nextContext = .regular
+            error = "混合检索配置已变化，请重新选择本次是否使用索引。"
+        }
         connection = "已连接"
         connectionIssue = nil
         if pendingStop { await stopPending() }
@@ -511,6 +535,15 @@ final class AssistantModel: ObservableObject {
     }
     func send(narrate: Bool = false) async {
         guard canSend else { return }
+        var index: String?
+        if case .indexed(let grant) = nextContext {
+            guard grant.target == indexTarget, MemoryIndexStatus.validToken(grant.snapshot) else {
+                error = "本次索引授权已失效。问题尚未发送，请重新确认。"
+                nextContext = .regular
+                return
+            }
+            index = grant.snapshot
+        }
         var focused = false
         if case .focused(let chosen) = nextContext {
             guard chosen == focusedTarget else {
@@ -533,9 +566,9 @@ final class AssistantModel: ObservableObject {
         silence()
         pendingStop = false
         pending = ChatCommand(request_id: UUID().uuidString, prompt: original, conversation_id: conversation, model_id: chatModel,
-            use_memory: hasMemory && (nextContext == .recall || ranker != nil || focused) ? true : nil,
+            use_memory: hasMemory && (nextContext == .recall || ranker != nil || focused || index != nil) ? true : nil,
             temporary: hasMemory && nextContext == .temporary ? true : nil, embedding_model: ranker,
-            focused_memory: focused ? true : nil)
+            focused_memory: focused ? true : nil, memory_index: index)
         pendingError = nil
         pendingUncertain = false
         draft = ""
@@ -585,6 +618,14 @@ final class AssistantModel: ObservableObject {
     private func transmit(jpeg: Data?, cloudConsent: Bool = false) async {
         guard !sending, !isPairing, !pendingStop, pendingError == nil, let api, let command = pending else { return }
         guard (command.image_only == true) == (jpeg != nil) else { return }
+        if let index = command.memory_index {
+            guard let target = indexTarget, command.model_id == target.model, command.use_memory == true,
+                  command.temporary != true, command.embedding_model == nil, command.focused_memory != true,
+                  jpeg == nil, MemoryIndexStatus.validToken(index) else {
+                error = "当前电脑或模型不支持之前确认的索引检索。待发送请求已保留，请检查连接或撤销。"
+                return
+            }
+        }
         if command.focused_memory == true {
             guard let target = focusedTarget, command.model_id == target, command.use_memory == true,
                   command.temporary != true, command.embedding_model == nil, jpeg == nil else {
@@ -613,6 +654,9 @@ final class AssistantModel: ObservableObject {
             }
             guard expected == connectionGeneration, pending?.request_id == command.request_id else { return }
             guard turn.request_id == command.request_id else { throw ClientError.message("电脑回执与当前消息不符。") }
+            if let index = command.memory_index, turn.memory_index != index || turn.model_id != command.model_id {
+                throw ClientError.message("电脑回执中的索引或对话模型不匹配，请检查聊天记录。")
+            }
             let shouldStop = pendingStop
             clearPending()
             if selectionGeneration == selected { conversation = turn.conversation_id }

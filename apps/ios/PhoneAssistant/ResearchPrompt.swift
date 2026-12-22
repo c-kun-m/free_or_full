@@ -11,6 +11,7 @@ struct ResearchPrompt: Identifiable, Equatable {
             ("codex", #"^(?:请|帮我|请帮我)?\s*(?:问一下|问问|问|让|调用|交给|使用|用)\s*(?:电脑上?的?)?\s*(?:codex|code\s*x|扣得克斯)(?![a-z0-9_])\s*(?:研究一下|研究|分析一下|分析|看看|回答一下|回答)?\s*"#),
             ("codex", #"^codex\s*[:：，,]\s*"#),
             ("web", #"^(?:请|帮我|请帮我)?\s*(?:联网搜一下|联网搜索|联网查一下|联网查找|联网查|联网搜|上网搜一下|上网搜索)\s*"#),
+            (StewardGoal.hybridLibrary, #"^(?:请|帮我|请帮我)?\s*混合(?:检索|查询|查|搜)(?:本地|电脑)?资料库\s*"#),
             ("library", #"^(?:请|帮我|请帮我)?\s*(?:查电脑资料库|搜本地资料库|查本地资料库|查资料库|搜资料库)\s*"#)
         ]
         for (method, pattern) in patterns {
@@ -70,6 +71,7 @@ struct QuickResearch: View {
     }
     private var plan: GoalInput { uncertain ?? prompt.plan(question: question) }
     private var label: String { StewardGoal.methods[prompt.method] ?? "研究" }
+    private var supported: Bool { prompt.method != StewardGoal.hybridLibrary || model.supportsLibraryIndex }
 
     var body: some View {
         NavigationStack {
@@ -111,7 +113,9 @@ struct QuickResearch: View {
             }
             Section {
                 if let policy {
-                    if let problem = policy.researchProblem(forMethod: prompt.method) {
+                    if !supported {
+                        Text("电脑未启用资料库混合检索。").foregroundStyle(.orange)
+                    } else if let problem = policy.researchProblem(forMethod: prompt.method) {
                         Text(problem).foregroundStyle(.orange)
                     } else {
                         switch prompt.method {
@@ -121,6 +125,9 @@ struct QuickResearch: View {
                         case "web":
                             LabeledContent("搜索服务", value: policy.web_provider ?? "")
                             Text("使用一次研究额度和一次联网额度。搜索服务可能转发查询，请勿填写私密内容。")
+                        case StewardGoal.hybridLibrary:
+                            LabeledContent("本地分析", value: policy.researchModel)
+                            Text("使用一次研究额度。" + StewardGoal.hybridNotice)
                         default:
                             LabeledContent("本地分析", value: policy.researchModel)
                             Text("仅检索电脑上已指定的本地资料库，使用一次研究额度和一次资料库额度。")
@@ -132,7 +139,7 @@ struct QuickResearch: View {
                     Button("重新读取授权") { Task { await refresh() } }
                 }
                 Button(uncertain == nil ? "核对并运行一次" : "核对上次请求") { confirm = true }
-                    .disabled(!plan.valid || policy == nil || policy?.researchProblem(forMethod: prompt.method) != nil || !model.isConnected)
+                    .disabled(!supported || !plan.valid || policy == nil || policy?.researchProblem(forMethod: prompt.method) != nil || !model.isConnected)
                     .accessibilityIdentifier("approveResearch")
             } footer: {
                 Text("不会自动发送聊天记录、个人记忆或账本。确认后先创建一个有效期 1 天的目标，未授权定时运行。")
@@ -147,7 +154,7 @@ struct QuickResearch: View {
         catch { if !Task.isCancelled { issue = error.localizedDescription } }
     }
     private func submit(_ request: GoalInput, permission: AnalysisPolicy) async {
-        guard !sending, saved == nil, request.valid, phase == .active,
+        guard !sending, saved == nil, request.valid, phase == .active, supported, model.isConnected,
               permission.researchProblem(forMethod: request.method) == nil else { return }
         let generation = model.connectionGeneration
         sending = true
@@ -158,7 +165,7 @@ struct QuickResearch: View {
             guard model.connectionGeneration == generation else { return }
             if model.draft == prompt.original { model.draft = "" }
             issue = nil
-            if request.permitsImmediateRun(result), phase == .active, model.isConnected, !Task.isCancelled {
+            if request.permitsImmediateRun(result), phase == .active, supported, model.isConnected, !Task.isCancelled {
                 do {
                     let running = try await service.perform("run", goal: result, policy: permission)
                     guard model.connectionGeneration == generation else { return }

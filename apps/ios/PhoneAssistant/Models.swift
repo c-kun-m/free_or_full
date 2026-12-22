@@ -46,6 +46,7 @@ struct ChatCommand: Codable, Sendable {
     var image_only: Bool? = nil
     var embedding_model: String? = nil
     var focused_memory: Bool? = nil
+    var memory_index: String? = nil
 }
 struct ImageChatUpload: Encodable, Sendable {
     let request_id: String
@@ -89,6 +90,8 @@ struct ChatTurnRecord: Codable, Identifiable, Sendable {
     var recall_route: String? = nil
     var input_tokens: Int? = nil
     var output_tokens: Int? = nil
+    var memory_index: String? = nil
+    var recall_sources: [RecallSource]? = nil
     var isRunning: Bool { status == "running" }
     var statusLabel: String {
         switch status {
@@ -123,5 +126,8 @@ struct ServiceInfo: Decodable, Sendable {
         let research_notices: Bool?
         let research_events: Bool?
         let device_id: String?
+        var memory_index: Bool? = nil
+        var indexed_models: [String]? = nil
+        var library_index: Bool? = nil
     }
 }

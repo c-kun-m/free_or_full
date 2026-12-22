@@ -98,6 +98,7 @@ struct StewardView: View {
 }
 
 private struct GoalEditor: View {
+    @EnvironmentObject private var model: AssistantModel
     let service: GoalService
     let goal: StewardGoal?
     @Environment(\.dismiss) private var dismiss
@@ -114,6 +115,13 @@ private struct GoalEditor: View {
         _questions = State(initialValue: draft.questions.joined(separator: "\n"))
     }
 
+    private var availableMethods: [String] {
+        var methods = ["checklist", "outline", "library"]
+        if model.supportsLibraryIndex || input.method == StewardGoal.hybridLibrary {
+            methods.append(StewardGoal.hybridLibrary)
+        }
+        return methods + ["web", "codex"]
+    }
     private var plan: GoalInput {
         var p = input
         p.questions = questions.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
@@ -127,10 +135,14 @@ private struct GoalEditor: View {
                     TextField("例如，调研独立开发方向", text: $input.title, axis: .vertical).lineLimit(1...4)
                     TextField("完成条件（可选）", text: $input.criterion, axis: .vertical)
                     Picker("推进方式", selection: $input.method) {
-                        ForEach(["checklist", "outline", "library", "web", "codex"], id: \.self) { key in
+                        ForEach(availableMethods, id: \.self) { key in
                             Text(StewardGoal.methods[key] ?? key).tag(key)
                         }
                     }
+                }
+                if input.method == StewardGoal.hybridLibrary {
+                    Text(model.supportsLibraryIndex ? StewardGoal.hybridNotice : "电脑未启用资料库混合检索。")
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
                 if ["web", "codex"].contains(input.method) {
                     Section {
@@ -318,19 +330,22 @@ struct GoalDetail: View {
                             if method == "checklist" {
                                 Button("完成第 \(goal.completed + 1) 步") { act("check") }
                             } else if let policy {
-                                if let problem = policy.researchProblem(for: goal) {
+                                if method == StewardGoal.hybridLibrary && !model.supportsLibraryIndex {
+                                    Text("电脑未启用资料库混合检索。").foregroundStyle(.secondary)
+                                } else if let problem = policy.researchProblem(for: goal) {
                                     Text(problem).foregroundStyle(.secondary)
                                 } else {
                                     Button("现在推进") { operation = "run" }
-                                    if goal.automatic {
-                                        Button("撤回定时授权") { act("disarm") }
-                                    } else if policy.dream_enabled == true {
-                                        Button("允许 Dreaming 定时推进") { operation = "arm" }
-                                    } else {
-                                        Text("要自动执行，请先在设置中开启定时整理。").font(.footnote)
+                                    if !goal.automatic {
+                                        if policy.dream_enabled == true {
+                                            Button("允许 Dreaming 定时推进") { operation = "arm" }
+                                        } else {
+                                            Text("要自动执行，请先在设置中开启定时整理。").font(.footnote)
+                                        }
                                     }
                                 }
                             }
+                            if goal.automatic { Button("撤回定时授权") { act("disarm") } }
                             Button("暂停目标") { act("pause") }
                         default: EmptyView()
                         }
@@ -352,6 +367,10 @@ struct GoalDetail: View {
     }
     private func act(_ action: String) {
         guard !working else { return }
+        if method == StewardGoal.hybridLibrary && ["run", "arm"].contains(action) && !model.supportsLibraryIndex {
+            issue = "电脑未启用资料库混合检索。"
+            return
+        }
         working = true
         let displayed = goal
         let consent = policy

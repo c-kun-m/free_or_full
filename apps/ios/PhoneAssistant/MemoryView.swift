@@ -14,6 +14,7 @@ struct ChatContextMenu: View {
         let generation: Int
     }
     @State private var rankingConsent: RankingConsent?
+    @State private var index: IndexTarget?
 
     private var label: String {
         switch model.nextContext {
@@ -21,6 +22,7 @@ struct ChatContextMenu: View {
         case .recall: return "本次带上相关记忆"
         case .focused: return "本次精简检索记忆"
         case .hybrid: return "本次用本地模型筛选记忆"
+        case .indexed: return "本次用索引混合检索记忆"
         case .temporary: return "本次只保留聊天记录，不参与整理"
         }
     }
@@ -36,8 +38,14 @@ struct ChatContextMenu: View {
                     consent = MemoryConsent(model: target, focused: true, generation: model.connectionGeneration)
                 }.accessibilityIdentifier("chooseFocusedMemory")
             }
+            if let target = model.indexTarget {
+                Button("本次用索引混合检索（实验）") {
+                    model.releaseMemoryConsent()
+                    index = target
+                }.accessibilityIdentifier("chooseIndexedMemory")
+            }
             if let name = model.hybridTarget, let recipient = model.chatModel {
-                Button("本次使用混合检索（实验）") {
+                Button("本次重排关键词候选（实验）") {
                     rankingConsent = RankingConsent(model: recipient, ranker: name, generation: model.connectionGeneration)
                 }
                     .accessibilityIdentifier("chooseHybridMemory")
@@ -48,7 +56,10 @@ struct ChatContextMenu: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .accessibilityIdentifier("chatContext")
-        .alert("本次使用混合检索？", isPresented: Binding(
+        .sheet(item: $index) { target in
+            NavigationStack { MemoryIndexView(generation: target.generation, target: target) }
+        }
+        .alert("本次重排关键词候选？", isPresented: Binding(
             get: { rankingConsent != nil }, set: { if !$0 { rankingConsent = nil } }
         ), presenting: rankingConsent) { chosen in
             Button("允许一次") {
@@ -243,6 +254,13 @@ private struct MemoryLibrary: View {
                     MemorySearchLibrary(api: api, generation: generation)
                 } label: {
                     Label("全部记忆、冲突与归档", systemImage: "rectangle.stack.badge.magnifyingglass")
+                }
+                if model.supportsMemoryIndex {
+                    NavigationLink {
+                        MemoryIndexView(generation: generation, target: nil)
+                    } label: {
+                        Label("电脑上的记忆索引", systemImage: "text.magnifyingglass")
+                    }.accessibilityIdentifier("manageMemoryIndex")
                 }
                 if entries.isEmpty && sources.isEmpty && !busy && issue == nil {
                     Text("可以直接保存偏好，也可以把笔记、反馈和问题放入 Dreaming 队列。")

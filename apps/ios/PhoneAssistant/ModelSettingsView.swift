@@ -68,7 +68,7 @@ private struct ConnectedSettings: View {
     var body: some View {
         Form {
             chat
-            if !demo && (!model.visionModels.isEmpty || model.embeddingModel != nil) {
+            if !demo && (!model.visionModels.isEmpty || model.embeddingModel != nil || !model.indexedModels.isEmpty) {
                 modelExperiments
             }
             if let issue = settings.issue {
@@ -141,9 +141,14 @@ private struct ConnectedSettings: View {
                     Text("请选择标有「可看图」的对话模型。").font(.footnote)
                 }
             }
+            if !model.indexedModels.isEmpty {
+                Label("记忆索引 · 关键词与语义", systemImage: "text.magnifyingglass")
+                Text(model.indexTarget == nil ? "请选择支持索引检索的对话模型。" : "可在「记忆」管理电脑上的索引。在聊天页点「普通消息」允许下一条消息使用。")
+                    .font(.footnote)
+            }
             if let name = model.embeddingModel {
                 LabeledContent("记忆重排", value: name)
-                Text(model.hybridTarget == nil ? "请选择支持混合检索的模型。" : "电脑本地排序，在聊天页点「普通消息」单次授权。选择 DeepSeek 时，允许分享的摘录会发送到云端。")
+                Text(model.hybridTarget == nil ? "请选择支持记忆重排的模型。" : "只对关键词候选排序。在聊天页点「普通消息」单次授权。选择 DeepSeek 时，允许分享的摘录会发送到云端。")
                     .font(.footnote)
             }
         } header: {

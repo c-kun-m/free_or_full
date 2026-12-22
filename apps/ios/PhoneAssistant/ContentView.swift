@@ -77,13 +77,7 @@ struct ContentView: View {
                             if turn.has_image == true {
                                 Label("看图提问 · 仅保留文字", systemImage: "photo").font(.caption).foregroundStyle(.secondary)
                             }
-                            if let route = turn.recall_route {
-                                Text(route == "focused" ? "已按关键词精简记忆" :
-                                     route == "focused_empty" ? "精简检索未找到明确匹配的记忆" :
-                                     route == "reranked" ? "已用本地模型重排记忆" :
-                                     route == "fallback" ? "重排不可用，已按关键词检索" : "本次仅需关键词检索")
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
+                            RecallNotice(turn: turn)
                             HStack {
                                 Spacer(minLength: 30)
                                 Text(turn.prompt).padding(12)
@@ -404,9 +398,12 @@ struct ContentView: View {
                 todayPath = [.footprints(request)]
                 tab = 1
             }
-        } else if let request = ResearchPrompt.parse(text), !model.isConnected || model.chatModels != nil {
+        } else if let request = ResearchPrompt.parse(text),
+                  request.method == StewardGoal.hybridLibrary || !model.isConnected || model.chatModels != nil {
             model.nextContext = .regular
-            if model.isConnected && model.hasMemory && model.api != nil {
+            if request.method == StewardGoal.hybridLibrary && !model.supportsLibraryIndex {
+                day.show(DayReply("请先连接已开启资料库混合检索的电脑。问题保留在输入框，没有发给聊天模型。"))
+            } else if model.isConnected && model.hasMemory && model.api != nil {
                 day.show(nil)
                 delegated = request
             } else {

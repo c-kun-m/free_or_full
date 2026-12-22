@@ -29,7 +29,8 @@ final class GoalTests: XCTestCase {
     func testQuickResearchIsExplicitAndScopedToOneQuestion() throws {
         for (raw, method) in [("问一下 Codex，怎么分组", "codex"), ("请让电脑上的 Code X 研究一下 怎么分组", "codex"),
                               ("CODEX: 怎么分组", "codex"), ("帮我联网搜索：怎么分组", "web"),
-                              ("查本地资料库 怎么分组", "library")] {
+                              ("查本地资料库 怎么分组", "library"), ("混合查资料库，怎么分组", "library_hybrid"),
+                              ("请帮我混合检索电脑资料库 怎么分组", "library_hybrid")] {
             let instruction = try XCTUnwrap(ResearchPrompt.parse(raw))
             XCTAssertEqual(instruction.question, "怎么分组")
             XCTAssertEqual(instruction.method, method)
@@ -46,6 +47,23 @@ final class GoalTests: XCTestCase {
         let empty = try XCTUnwrap(ResearchPrompt.parse("问 Codex"))
         XCTAssertFalse(empty.plan(question: empty.question).valid)
         XCTAssertFalse(empty.plan(question: String(repeating: "问", count: 241)).valid)
+    }
+
+    func testHybridResearchUsesExistingLimitsAndOnlyLocalGeneration() {
+        var p = AnalysisPolicy(version: 1, enabled: true, paused: false, daily: 2, weekly: 10, per_run: 1,
+                               daily_seconds: 60, run_seconds: 20,
+                               routes: ["research": .init(limit: 1, model: "builtin/extractive")],
+                               model_limits: ["builtin/extractive": 1])
+        for method in ["library", "library_hybrid"] {
+            p.library_daily = 0
+            XCTAssertNotNil(p.researchProblem(forMethod: method))
+            p.library_daily = 1
+            for name in ["ollama/test", "builtin/extractive", "deepseek/deepseek-flash", "openai/test", "unknown"] {
+                p.routes["research"]?.model = name
+                p.model_limits[name] = 1
+                XCTAssertEqual(p.researchProblem(forMethod: method) == nil, name.hasPrefix("ollama/") || name == "builtin/extractive")
+            }
+        }
     }
 
     func testQuickResearchRejectsReplayedModifiedOrStartedSteps() throws {

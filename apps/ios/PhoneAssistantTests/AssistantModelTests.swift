@@ -13,6 +13,9 @@ private actor TestTransport: CompanionTransport {
     func focusedModels() {
         info = #"{"assistant":{"configured":true,"demo":false,"memory":true,"focused_memory":true,"chat_models":["deepseek/deepseek-flash","deepseek/deepseek-v4-pro"]}}"#
     }
+    func indexedModels() {
+        info = #"{"assistant":{"configured":true,"demo":false,"memory":true,"memory_index":true,"library_index":true,"chat_models":["deepseek/deepseek-flash","deepseek/deepseek-v4-pro","ollama/test","openai/test"],"indexed_models":["deepseek/deepseek-flash","ollama/test","openai/test","ollama/unknown"]}}"#
+    }
     private var images: [ImageChatUpload] = []
     func imageModels() {
         info = #"{"assistant":{"configured":true,"demo":false,"stop_by_request":true,"memory":true,"chat_models":["openai/test","ollama/local"],"vision_models":["openai/test","ollama/local","ollama/missing"]}}"#
@@ -84,7 +87,8 @@ private actor TestTransport: CompanionTransport {
         if let error = nextError { nextError = nil; throw error }
         let result = ChatTurnRecord(id: "turn-" + command.request_id, request_id: command.request_id,
             conversation_id: command.conversation_id ?? "conversation", prompt: command.prompt, output: "回答",
-            status: "succeeded", error: nil, task_ids: [], created_at: "2026-11-13T00:00:00Z", version: 2)
+            status: "succeeded", error: nil, task_ids: [], created_at: "2026-11-13T00:00:00Z", version: 2,
+            model_id: command.model_id, memory_index: command.memory_index)
         return try JSONDecoder().decode(T.self, from: JSONEncoder().encode(result))
     }
     func events(after: Int, interrupt: Bool) -> URLSessionWebSocketTask { URLSession.shared.webSocketTask(with: URL(string: "wss://localhost")!) }
@@ -255,6 +259,101 @@ final class AssistantModelTests: XCTestCase {
         let legacy = try JSONDecoder().decode(EventPayload.self, from: Data(#"{"task_id":"a"}"#.utf8))
         XCTAssertTrue(legacy.needsRefresh(cachedVersion: 3))
     }
+    func testIndexOnlyAvailableForAdvertisedRecipientsAndOneTurn() async throws {
+        let api = TestTransport()
+        await api.indexedModels()
+        let (model, _) = try await makeModel(api)
+        XCTAssertTrue(model.supportsMemoryIndex)
+        XCTAssertTrue(model.supportsLibraryIndex)
+        XCTAssertNil(model.indexTarget)
+        XCTAssertEqual(model.indexedModels, [AssistantModel.flash, "ollama/test"])
+        for name in [AssistantModel.pro, "openai/test"] {
+            model.chooseChatModel(name)
+            XCTAssertNil(model.indexTarget)
+        }
+        model.chooseChatModel(AssistantModel.flash)
+        let target = try XCTUnwrap(model.indexTarget)
+        let index = String(repeating: "a", count: 64)
+        model.nextContext = .indexed(IndexGrant(target: target, snapshot: index))
+        model.draft = "收藏的茶叶叫什么"
+        await model.send(narrate: true)
+        XCTAssertNil(model.pending)
+        XCTAssertEqual(model.nextContext, .regular)
+        model.draft = "普通追问"
+        await model.send()
+        let requests = await api.requests
+        XCTAssertEqual(requests.count, 2)
+        XCTAssertEqual(requests.first?.memory_index, index)
+        XCTAssertEqual(requests.first?.model_id, AssistantModel.flash)
+        XCTAssertEqual(requests.first?.use_memory, true)
+        XCTAssertNil(requests.first?.embedding_model)
+        XCTAssertNil(requests.first?.focused_memory)
+        XCTAssertNil(requests.first?.temporary)
+        XCTAssertNil(requests.last?.memory_index)
+        XCTAssertNil(requests.last?.use_memory)
+    }
+
+    func testIndexRejectsAbandonedQuestionSessionAndStaleGrant() async throws {
+        let api = TestTransport()
+        await api.indexedModels()
+        let (model, _) = try await makeModel(api)
+        model.chooseChatModel("ollama/test")
+        let target = try XCTUnwrap(model.indexTarget)
+        let choice = AssistantModel.ContextChoice.indexed(IndexGrant(target: target, snapshot: String(repeating: "c", count: 64)))
+        model.draft = "核对"
+        model.nextContext = choice
+        model.draft = " "
+        XCTAssertEqual(model.nextContext, .regular)
+        model.draft = "查询"
+        model.nextContext = .indexed(IndexGrant(target: target, snapshot: "bad"))
+        await model.send()
+        XCTAssertEqual(model.nextContext, .regular)
+        model.nextContext = choice
+        model.selectConversation(nil)
+        XCTAssertEqual(model.nextContext, .regular)
+        model.nextContext = choice
+        await model.send()
+        XCTAssertEqual(model.draft, "查询")
+        model.nextContext = choice
+        model.pause()
+        XCTAssertEqual(model.nextContext, .regular)
+        try await model.synchronize()
+        model.nextContext = choice
+        await model.send()
+        let requests = await api.requests
+        XCTAssertTrue(requests.isEmpty)
+    }
+
+    func testIndexedRetryPreservesConsentAcrossRestartAndWaitsForCapability() async throws {
+        let api = TestTransport()
+        await api.indexedModels()
+        let (model, file) = try await makeModel(api)
+        model.chooseChatModel(AssistantModel.flash)
+        let target = try XCTUnwrap(model.indexTarget)
+        let index = String(repeating: "f", count: 64)
+        await api.setError(.message("已断线"))
+        model.nextContext = .indexed(IndexGrant(target: target, snapshot: index))
+        model.draft = "上次的茶"
+        await model.send()
+        let original = try XCTUnwrap(model.pending)
+        model.pause()
+        await api.focusedModels()
+        let (restored, _) = try await makeModel(api, cache: file)
+        XCTAssertNil(restored.indexTarget)
+        XCTAssertFalse(restored.supportsLibraryIndex)
+        await restored.retryPending()
+        let blocked = await api.requests
+        XCTAssertEqual(blocked.count, 1)
+        XCTAssertEqual(restored.pending?.memory_index, index)
+        await api.indexedModels()
+        try await restored.synchronize()
+        await restored.retryPending()
+        let retried = await api.requests
+        XCTAssertEqual(retried.count, 2)
+        XCTAssertTrue(retried.allSatisfy { $0.request_id == original.request_id && $0.memory_index == index })
+        XCTAssertNil(restored.pending)
+    }
+
     func testFocusedModeNeverAssumesConsentOrRequiresAnEmbeddingModel() async throws {
         let api = TestTransport()
         await api.focusedModels()

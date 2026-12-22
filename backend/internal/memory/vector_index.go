@@ -42,7 +42,8 @@ func (i *VectorIndex) Build(ctx context.Context, owner, token string) (IndexStat
 	default:
 		return empty, ErrBuilding
 	}
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	// Leave the mobile transport (20s) room to return a useful timeout.
+	ctx, cancel := context.WithTimeout(ctx, 16*time.Second)
 	defer cancel()
 	s, err := i.checked(ctx, owner, token)
 	if err != nil {

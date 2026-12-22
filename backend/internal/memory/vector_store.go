@@ -71,6 +71,7 @@ type IndexStatus struct {
 	retrieval.Models
 	Enabled    bool   `json:"enabled"`
 	Snapshot   string `json:"snapshot"`
+	Corpus     string `json:"corpus"`
 	Eligible   int    `json:"eligible"`
 	Passages   int    `json:"passages"`
 	Indexed    int    `json:"indexed"`
@@ -142,13 +143,18 @@ func (i *VectorIndex) read(ctx context.Context, owner string) (*snapshot, error)
 	s.Ready = s.Enabled && !s.Overflow && s.Passages > 0 && s.Indexed == s.Passages
 	// Bind both one-turn retrieval and build/clear to the paired owner,
 	// selected models, eligible source versions and current index generation.
+	// A client may continue a short series of builds only if the sources
+	// and model names it showed the user have not changed. This stable
+	// fingerprint never authorizes a request by itself.
 	key := sha256.New()
-	fmt.Fprintf(key, "%q %q %q %q %q %d %d\n", owner, s.epoch, retrieval.Format, s.Vector, s.Reranker, s.Indexed, s.Stored)
+	fmt.Fprintf(key, "%q %q %q %q %d %d %t\n", owner, retrieval.Format, s.Vector, s.Reranker, s.Eligible, s.Passages, s.Overflow)
 	for _, p := range s.passages {
 		if p.Part == 0 {
 			fmt.Fprintf(key, "%q %d\n", p.Source, s.sources[p.Source].Version)
 		}
 	}
+	s.Corpus = hex.EncodeToString(key.Sum(nil))
+	fmt.Fprintf(key, "%q %d %d\n", s.epoch, s.Indexed, s.Stored)
 	s.Snapshot = hex.EncodeToString(key.Sum(nil))
 	return s, nil
 }
