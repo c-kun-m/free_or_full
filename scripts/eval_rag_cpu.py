@@ -35,11 +35,11 @@ def batch(infer, models, kind, digest):
     infer(models, jobs[0])
     times = dict(ms=[], cpu=[])
     for job in jobs:
-        start = time.monotonic()
+        start = time.perf_counter()
         cpu = time.process_time()
         out = infer(models, job)
         times["cpu"].append(round(1000 * (time.process_time() - cpu), 3))
-        times["ms"].append(round(1000 * (time.monotonic() - start), 3))
+        times["ms"].append(round(1000 * (time.perf_counter() - start), 3))
         if len(out["scores"]) != 8:
             raise ValueError("incomplete score batch")
         digest.update(json.dumps(out, sort_keys=True, allow_nan=False).encode())
