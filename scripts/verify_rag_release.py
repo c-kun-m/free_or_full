@@ -118,6 +118,25 @@ def profile(name, record):
     return {k: row[k] for k in ("positive", "negative", "hit", "first", "wrong", "strict", "extra", "p50", "p95")}
 
 
+def same_host(prefix, scale, other_prefix, other_scale):
+    """Require a decision-for-decision match across revisions on the same machine."""
+    require(other_prefix is not None and bool(scale) == bool(other_scale), "supply a complete pair of runs")
+    revisions, compared = (set(), set()), {}
+    suites = parts.SETS + (("scale",) if scale else ())
+    for suite in suites:
+        name = "after" if suite == "scale" else "local-" + suite
+        pair = []
+        for seen, root, full in zip(revisions, (prefix, other_prefix), (scale, other_scale), strict=True):
+            folder = full if suite == "scale" else root.with_name(root.name + "-" + suite)
+            record = measured(name, folder)
+            seen.add(record["revision"])
+            pair.append(record)
+        before, after = pair
+        compared[suite] = dict(**check(before, after, suite), before=profile(name, before), after=profile(name, after))
+    require(all(len(group) == 1 for group in revisions), "cannot mix commits within a single run")
+    return dict(before=revisions[0].pop(), after=revisions[1].pop(), matched=compared)
+
+
 def verify(prefix, scale=None, other_prefix=None, other_scale=None):
     main_review.verify(main_review.DEFAULT)
     parts.verify()
@@ -161,11 +180,13 @@ if __name__ == "__main__":
     parser.add_argument("--scale", type=Path, help="optional scale run made on the same revision")
     parser.add_argument("--compare-prefix", type=Path, help="same five runs on a second platform")
     parser.add_argument("--compare-scale", type=Path, help="second platform scale profile")
+    parser.add_argument("--same-host", action="store_true",
+                        help="require identical decisions across two runs on one machine, including different revisions")
     parser.add_argument("--check", type=Path, help="also require exact agreement with an archived comparison")
     args = parser.parse_args()
-    report = verify(args.prefix, args.scale, args.compare_prefix, args.compare_scale)
+    report = (same_host if args.same_host else verify)(args.prefix, args.scale, args.compare_prefix, args.compare_scale)
     if args.check:
         require(canonical(load(args.check)) == canonical(report), "recorded comparison differs")
-        print("Verified", report["revision"])
+        print("Verified", report["after"] if args.same_host else report["revision"])
     else:
         print(json.dumps(report, indent=2))

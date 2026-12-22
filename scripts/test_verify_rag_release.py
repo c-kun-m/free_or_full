@@ -1,11 +1,39 @@
 import copy
+from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 import verify_rag_release as release
 from eval_rag import Case
 
 
 class ReleaseDecisions(unittest.TestCase):
+    def test_compare_same_host_across_revisions_requires_complete_paired_runs(self):
+        before, after = Path("before"), Path("after")
+        with self.assertRaises(ValueError):
+            release.same_host(before, None, None, None)
+        with self.assertRaises(ValueError):
+            release.same_host(before, before, after, None)
+
+        def simulate(name, path):
+            rev = "b" if path.name.startswith("before-") else "a"
+            return dict(revision=rev * 40, run=dict(events=[dict(id=name, variant="indexed", refs=[0])]))
+
+        def mixed(name, path):
+            record = simulate(name, path)
+            if path.name == "after-shared":
+                record["revision"] = "e" * 40
+            return record
+
+        with (patch.object(release, "measured", side_effect=simulate) as read,
+              patch.object(release, "profile", return_value={})):
+            report = release.same_host(before, before.with_name("before-scale"), after, after.with_name("after-scale"))
+            self.assertEqual((report["before"], report["after"]), ("b" * 40, "a" * 40))
+            self.assertEqual(set(report["matched"]), set(release.parts.SETS) | {"scale"})
+            read.side_effect = mixed
+            with self.assertRaisesRegex(ValueError, "mix commits"):
+                release.same_host(before, None, after, None)
+
     def test_aggregate_ties_do_not_hide_individual_changes(self):
         source = release.load(release.main_review.DEFAULT/"local-fresh.json")
         modified = copy.deepcopy(source)

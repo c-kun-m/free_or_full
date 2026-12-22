@@ -1,0 +1,344 @@
+{
+  "before": "e10b403ca7010a0c4544262c4ffd7d12a1c86f88",
+  "after": "0111b7dac4781003c845947fa4d676e16a03a632",
+  "matched": {
+    "parts_dev": {
+      "turns": 72,
+      "decisionSha256": "ee5ab32dbf73934203a7f154186043928332ab6daaf4aeb807c8aa92578e77d0",
+      "before": {
+        "positive": 20,
+        "negative": 4,
+        "hit": 19,
+        "first": 19,
+        "wrong": 1,
+        "strict": 21,
+        "extra": 1492,
+        "p50": 164.459,
+        "p95": 174.688
+      },
+      "after": {
+        "positive": 20,
+        "negative": 4,
+        "hit": 19,
+        "first": 19,
+        "wrong": 1,
+        "strict": 21,
+        "extra": 1492,
+        "p50": 127.604,
+        "p95": 134.944
+      }
+    },
+    "parts_check": {
+      "turns": 288,
+      "decisionSha256": "123901b5515da14a0524023db51303858dec9515e7f5585fc53e3b28c6c6657a",
+      "before": {
+        "positive": 80,
+        "negative": 16,
+        "hit": 73,
+        "first": 79,
+        "wrong": 0,
+        "strict": 83,
+        "extra": 6045,
+        "p50": 170.608,
+        "p95": 187.925
+      },
+      "after": {
+        "positive": 80,
+        "negative": 16,
+        "hit": 73,
+        "first": 79,
+        "wrong": 0,
+        "strict": 83,
+        "extra": 6045,
+        "p50": 131.344,
+        "p95": 145.699
+      }
+    },
+    "regression": {
+      "turns": 384,
+      "decisionSha256": "fb97b8da99c86372814a93fa0a22a251d3acecf65700ef18bb393357f5c62eae",
+      "before": {
+        "positive": 99,
+        "negative": 29,
+        "hit": 93,
+        "first": 87,
+        "wrong": 13,
+        "strict": 90,
+        "extra": 7472,
+        "p50": 85.859,
+        "p95": 138.912
+      },
+      "after": {
+        "positive": 99,
+        "negative": 29,
+        "hit": 93,
+        "first": 87,
+        "wrong": 13,
+        "strict": 90,
+        "extra": 7472,
+        "p50": 68.877,
+        "p95": 107.766
+      }
+    },
+    "shared": {
+      "turns": 384,
+      "decisionSha256": "18ce0538dc805e2452fe32d261dbdc96d047f2490824e7d02d848eae409762aa",
+      "before": {
+        "positive": 99,
+        "negative": 29,
+        "hit": 90,
+        "first": 86,
+        "wrong": 14,
+        "strict": 89,
+        "extra": 7322,
+        "p50": 168.398,
+        "p95": 192.264
+      },
+      "after": {
+        "positive": 99,
+        "negative": 29,
+        "hit": 90,
+        "first": 86,
+        "wrong": 14,
+        "strict": 89,
+        "extra": 7322,
+        "p50": 135.616,
+        "p95": 151.705
+      }
+    },
+    "fresh": {
+      "turns": 252,
+      "decisionSha256": "fdc7ab7ef084375878486c16c40c6e484b909dfc79c2e563f957657aae507c8e",
+      "before": {
+        "positive": 60,
+        "negative": 24,
+        "hit": 47,
+        "first": 50,
+        "wrong": 3,
+        "strict": 64,
+        "extra": 4357,
+        "p50": 161.375,
+        "p95": 192.527
+      },
+      "after": {
+        "positive": 60,
+        "negative": 24,
+        "hit": 47,
+        "first": 50,
+        "wrong": 3,
+        "strict": 64,
+        "extra": 4357,
+        "p50": 126.043,
+        "p95": 149.69
+      }
+    },
+    "scale": {
+      "turns": 336,
+      "decisionSha256": "09b8ae44b33873f44160d3dfb1ae845c220bc8be979808f1f9b26580e5b039ae",
+      "before": {
+        "84-0": {
+          "buildMs": 175.077,
+          "previewP95": 6.781,
+          "chatP95": 194.855,
+          "chatMax": 207.952,
+          "coverage": {
+            "answerable": 60,
+            "previewAt": [
+              43,
+              57,
+              59,
+              59
+            ],
+            "automatic": 47,
+            "previewOnly": 12,
+            "automaticOnly": 0,
+            "missedBoth": 1,
+            "multi": 12,
+            "previewMulti": 12,
+            "automaticMulti": 8,
+            "noAnswer": 24,
+            "noAnswerWithMenu": 24,
+            "noAnswerSent": 3
+          }
+        },
+        "1407-24": {
+          "buildMs": 3701.65,
+          "previewP95": 19.795,
+          "chatP95": 209.908,
+          "chatMax": 220.887,
+          "coverage": {
+            "answerable": 60,
+            "previewAt": [
+              42,
+              56,
+              58,
+              58
+            ],
+            "automatic": 47,
+            "previewOnly": 11,
+            "automaticOnly": 0,
+            "missedBoth": 2,
+            "multi": 12,
+            "previewMulti": 12,
+            "automaticMulti": 8,
+            "noAnswer": 24,
+            "noAnswerWithMenu": 24,
+            "noAnswerSent": 3
+          }
+        },
+        "4096-24": {
+          "buildMs": 12826.719,
+          "previewP95": 47.113,
+          "chatP95": 240.569,
+          "chatMax": 248.304,
+          "coverage": {
+            "answerable": 60,
+            "previewAt": [
+              42,
+              56,
+              58,
+              58
+            ],
+            "automatic": 47,
+            "previewOnly": 11,
+            "automaticOnly": 0,
+            "missedBoth": 2,
+            "multi": 12,
+            "previewMulti": 12,
+            "automaticMulti": 8,
+            "noAnswer": 24,
+            "noAnswerWithMenu": 24,
+            "noAnswerSent": 2
+          }
+        },
+        "4096-224": {
+          "buildMs": 88036.975,
+          "previewP95": 159.769,
+          "chatP95": 652.533,
+          "chatMax": 1179.127,
+          "coverage": {
+            "answerable": 60,
+            "previewAt": [
+              44,
+              57,
+              59,
+              59
+            ],
+            "automatic": 47,
+            "previewOnly": 12,
+            "automaticOnly": 0,
+            "missedBoth": 1,
+            "multi": 12,
+            "previewMulti": 12,
+            "automaticMulti": 8,
+            "noAnswer": 24,
+            "noAnswerWithMenu": 24,
+            "noAnswerSent": 2
+          }
+        }
+      },
+      "after": {
+        "84-0": {
+          "buildMs": 141.989,
+          "previewP95": 5.73,
+          "chatP95": 146.769,
+          "chatMax": 157.102,
+          "coverage": {
+            "answerable": 60,
+            "previewAt": [
+              43,
+              57,
+              59,
+              59
+            ],
+            "automatic": 47,
+            "previewOnly": 12,
+            "automaticOnly": 0,
+            "missedBoth": 1,
+            "multi": 12,
+            "previewMulti": 12,
+            "automaticMulti": 8,
+            "noAnswer": 24,
+            "noAnswerWithMenu": 24,
+            "noAnswerSent": 3
+          }
+        },
+        "1407-24": {
+          "buildMs": 3005.173,
+          "previewP95": 18.768,
+          "chatP95": 161.024,
+          "chatMax": 170.649,
+          "coverage": {
+            "answerable": 60,
+            "previewAt": [
+              42,
+              56,
+              58,
+              58
+            ],
+            "automatic": 47,
+            "previewOnly": 11,
+            "automaticOnly": 0,
+            "missedBoth": 2,
+            "multi": 12,
+            "previewMulti": 12,
+            "automaticMulti": 8,
+            "noAnswer": 24,
+            "noAnswerWithMenu": 24,
+            "noAnswerSent": 3
+          }
+        },
+        "4096-24": {
+          "buildMs": 10732.463,
+          "previewP95": 45.971,
+          "chatP95": 192.052,
+          "chatMax": 198.215,
+          "coverage": {
+            "answerable": 60,
+            "previewAt": [
+              42,
+              56,
+              58,
+              58
+            ],
+            "automatic": 47,
+            "previewOnly": 11,
+            "automaticOnly": 0,
+            "missedBoth": 2,
+            "multi": 12,
+            "previewMulti": 12,
+            "automaticMulti": 8,
+            "noAnswer": 24,
+            "noAnswerWithMenu": 24,
+            "noAnswerSent": 2
+          }
+        },
+        "4096-224": {
+          "buildMs": 65202.544,
+          "previewP95": 161.083,
+          "chatP95": 530.472,
+          "chatMax": 1020.47,
+          "coverage": {
+            "answerable": 60,
+            "previewAt": [
+              44,
+              57,
+              59,
+              59
+            ],
+            "automatic": 47,
+            "previewOnly": 12,
+            "automaticOnly": 0,
+            "missedBoth": 1,
+            "multi": 12,
+            "previewMulti": 12,
+            "automaticMulti": 8,
+            "noAnswer": 24,
+            "noAnswerWithMenu": 24,
+            "noAnswerSent": 2
+          }
+        }
+      }
+    }
+  }
+}
