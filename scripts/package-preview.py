@@ -126,6 +126,7 @@ def sources(revision):
                                                                                'scripts/evalkit/paired_memory.html',
                                                                                'scripts/evalkit/archive_budget.html',
                                                                                'docs/V06_DEVICE_TEST.html',
+                                                                               'docs/V011_REVIEW.html',
                                                                                'docs/V010_FIELD_TEST.html'}):
                 raise ValueError(f'unexpected source file {name}')
             data = z.read(member)
