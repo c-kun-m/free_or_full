@@ -4,6 +4,7 @@ package localrag
 
 import (
 	"context"
+	"errors"
 	"math"
 	"os"
 	"strings"
@@ -72,5 +73,54 @@ func TestInstalledWorker(t *testing.T) {
 	cancel()
 	if _, err = model.Encode(ctx, rev, docs, allowed); err == nil {
 		t.Fatal("ignored cancellation")
+	}
+}
+
+// A virtual environment may include a launcher in front of Python. Exercise
+// cancellation during a real CPU batch and the asynchronous restart, not
+// just an already cancelled context or the test binary's direct child.
+func TestInstalledCancellationAndRecovery(t *testing.T) {
+	dir := os.Getenv("PA_RAG_DIR")
+	if dir == "" {
+		t.Skip("requires the optional verified local installation")
+	}
+	model, err := Open(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer model.Close()
+	rev, _ := model.Revision(t.Context())
+	docs := make([]string, retrieval.PairLimit)
+	for i := range docs {
+		docs[i] = strings.Repeat("河岸公园晨间开放，访客从西门进入。", 14)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	attempts := 0
+	sent := make(chan time.Time, 1)
+	started := time.Now()
+	_, err = model.ScorePairs(ctx, rev, "清晨去哪里散步？", docs, func() bool {
+		attempts++
+		time.AfterFunc(15*time.Millisecond, func() { sent <- time.Now(); cancel() })
+		return true
+	})
+	if attempts != 1 || !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected exactly one in-flight cancellation, got attempts=%d err=%v", attempts, err)
+	}
+	elapsed := time.Since(started)
+	interrupt := time.Since(<-sent)
+	t.Log("dispatch to cancellation return", elapsed, "cancel to return", interrupt)
+	limited, stop := context.WithTimeout(t.Context(), 25*time.Second)
+	defer stop()
+	scores, err := model.ScorePairs(limited, rev, "困了喝什么？", []string{"我困了会买一杯咖啡提神。", "雨天可以借伞。"}, func() bool {
+		attempts++
+		return true
+	})
+	if err != nil || attempts != 2 || len(scores) != 2 || scores[0] <= scores[1] {
+		t.Fatal("recovery failed", err, attempts, scores)
+	}
+	t.Log("recovered after", time.Since(started)-elapsed)
+	if interrupt > 750*time.Millisecond {
+		t.Fatal("worker failed to release the caller promptly")
 	}
 }
