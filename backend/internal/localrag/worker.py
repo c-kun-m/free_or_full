@@ -2,6 +2,8 @@
 
 import hashlib
 import json
+import os
+import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -33,6 +35,23 @@ def cpu_session(data, options):
     return session
 
 
+def inference_threads():
+    # Keep the measured four-thread default outside the validated Apple
+    # Silicon topology. Read only enabled core counts, once at startup.
+    if sys.platform == "darwin" and os.uname().machine == "arm64":
+        try:
+            topology = subprocess.check_output(
+                ["/usr/sbin/sysctl", "-n", "hw.nperflevels", "hw.perflevel0.physicalcpu",
+                 "hw.perflevel1.physicalcpu"],
+                stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=1,
+            )
+            if topology.split() == [b"2", b"6", b"2"]:
+                return 6
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return 4
+
+
 def load_models(manifest):
     if manifest["packages"] != {
         "numpy": np.__version__,
@@ -42,7 +61,7 @@ def load_models(manifest):
         raise ValueError("incompatible runtime")
     models = {}
     options = ort.SessionOptions()
-    options.intra_op_num_threads = 4
+    options.intra_op_num_threads = inference_threads()
     options.inter_op_num_threads = 1
     options.log_severity_level = 4
     options.add_session_config_entry("session.intra_op.allow_spinning", "0")

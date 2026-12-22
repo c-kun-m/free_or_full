@@ -1,7 +1,9 @@
 """Check the pinned CPU runtime boundary without installing native packages."""
 
 import json
+import os
 import runpy
+import subprocess
 import sys
 import threading
 from types import SimpleNamespace
@@ -21,6 +23,32 @@ class Resident(unittest.TestCase):
         with patch.dict(sys.modules, numpy=Mock(), onnxruntime=self.ort, tokenizers=Mock()):
             self.worker = runpy.run_path(str(mem.WORKER / "worker.py"))
             self.cpu = self.worker["cpu_session"]
+
+    def test_thread_count_only_for_validated_enabled_cores(self):
+        count = self.worker["inference_threads"]
+        with patch.object(os, "uname", create=True) as host, patch.object(subprocess, "check_output") as read:
+            for name in ("win32", "linux"):
+                with patch.object(sys, "platform", name):
+                    self.assertEqual(count(), 4)
+            host.assert_not_called()
+            with patch.object(sys, "platform", "darwin"):
+                host.return_value.machine = "x86_64"
+                self.assertEqual(count(), 4)
+                read.assert_not_called()
+                host.return_value.machine = "arm64"
+                read.return_value = b"2\n6\n2\n"
+                self.assertEqual(count(), 6)
+                read.assert_called_once_with(
+                    ["/usr/sbin/sysctl", "-n", "hw.nperflevels", "hw.perflevel0.physicalcpu",
+                     "hw.perflevel1.physicalcpu"],
+                    stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=1)
+                for answer in (b"", b"2 4 4", b"1 6 2", b"2 6 4", b"2 8 2", b"2 6 2 1", b"2 X 2"):
+                    read.return_value = answer
+                    self.assertEqual(count(), 4)
+                for exc in (OSError(), subprocess.TimeoutExpired("sysctl", 1),
+                            subprocess.CalledProcessError(1, "sysctl")):
+                    read.side_effect = exc
+                    self.assertEqual(count(), 4)
 
     def test_worker_control_frame_does_not_cancel_the_following_job(self):
         started, cancelled = threading.Event(), threading.Event()
