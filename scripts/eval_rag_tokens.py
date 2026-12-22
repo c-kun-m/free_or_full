@@ -60,6 +60,11 @@ def count(record, cohort, encode):
         require(type(row["extra"]) is int and len(prefix) == row["extra"], "prompt differs from the measured envelope")
         # Token boundaries can change across the join. Never sum independent chunks.
         full[mode][key] = encode(prefix + prompts[key])
+    return input_deltas(raw, full)
+
+
+def input_deltas(raw, full):
+    require(raw and "baseline" in full and full["baseline"].keys() == raw.keys(), "incomplete baseline")
     totals = {}
     for mode, counts in full.items():
         require(counts.keys() == raw.keys(), "partial comparison")
@@ -71,7 +76,7 @@ def count(record, cohort, encode):
     return dict(questions=len(raw), questionOnly=sum(raw.values()), totals=totals)
 
 
-def run(path):
+def counter(path):
     import tokenizers
 
     require(tokenizers.__version__ == TOKENIZERS, "Use the tokenizers version from the verified retrieval environment")
@@ -80,6 +85,11 @@ def run(path):
     def size(text):
         return len(tokenizer.encode(text, add_special_tokens=False).ids)
 
+    return size
+
+
+def run(path):
+    size = counter(path)
     frozen = review.verify(review.DEFAULT)
     results, pins = {}, {}
     for mode in review.MODES:
