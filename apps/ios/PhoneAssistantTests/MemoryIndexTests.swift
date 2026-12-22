@@ -19,6 +19,14 @@ private actor IndexTransport: CompanionTransport {
     }
     func post<T: Decodable & Sendable, B: Encodable & Sendable>(_ path: String, body: B, as: T.Type) async throws -> T {
         let data = try JSONEncoder().encode(body)
+        if path == "v2/memory-index/neighbor" {
+            guard let args = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  args.count == 4, args["q"] as? String == "口味", args["step"] as? Int == 1,
+                  args["from"] as? String == String(repeating: "2", count: 64),
+                  let snapshot = args["snapshot"] as? String else { throw ClientError.message("invalid page") }
+            expected.append(snapshot)
+            return try read(path, T.self)
+        }
         let auth = try JSONDecoder().decode([String: String].self, from: data)
         let lookup = path == "v2/memory-index/lookup" && auth.count == 2 && auth["q"] == "口味"
         guard lookup || auth.count == 1, let snapshot = auth["snapshot"] else { throw ClientError.message("unexpected payload") }
@@ -135,6 +143,72 @@ final class MemoryIndexTests: XCTestCase {
         }
         let paths = await api.trace()
         XCTAssertEqual(paths, Array(repeating: "v2/memory-index/lookup", count: 3))
+    }
+
+    func testPageChangesOnlyReviewedSlotAndKeepsScope() async throws {
+        let raw = status("1", count: 285)
+        let enabled = try decode(raw.replacingOccurrences(of: #""ready":true"#, with: #""ready":true,"can_lookup":true"#))
+        let lookup = try XCTUnwrap(LocalMemoryLookup("口味", status: enabled))
+        let menu = LocalMemoryLookup.Result(snapshot: enabled.snapshot, semantic: true, excerpts: ["前文", "另一条"],
+                                             choices: [token("2"), token("3")],
+                                             positions: [.init(part: 0, count: 2), .init(part: 0, count: 1)])
+        let page = try XCTUnwrap(LocalMemoryLookup.Page(lookup, in: menu, index: 0, step: 1))
+        let reply = """
+        {"snapshot":"\(token("1"))","from":"\(token("2"))","choice":"\(token("4"))",
+         "excerpt":"后文","position":{"part":1,"count":2}}
+        """
+        let api = IndexTransport([reply])
+        let next = try await page.run(in: menu, using: api)
+        XCTAssertEqual(next.excerpts, ["后文", "另一条"])
+        XCTAssertEqual(next.choices, [token("4"), token("3")])
+        XCTAssertEqual(menu.excerpts, ["前文", "另一条"])
+        XCTAssertEqual(next.positions?[0].part, 1)
+        XCTAssertNil(LocalMemoryLookup.Page(lookup, in: next, index: 0, step: 1))
+        XCTAssertNotNil(LocalMemoryLookup.Page(lookup, in: next, index: 0, step: -1))
+        let target = IndexTarget(model: "ollama/answer", generation: 1, selection: 2, epoch: 3)
+        XCTAssertEqual(lookup.grant(next, indices: [0], target: target)?.selection?.choices, [token("4")])
+        XCTAssertNil(lookup.grant(next, choosing: [token("2")], target: target))
+        XCTAssertNil(lookup.grant(next, choosing: [token("2"), token("3")], target: target))
+        XCTAssertNil(lookup.grant(next, choosing: [], target: target))
+        XCTAssertEqual(lookup.grant(next, choosing: [token("3")], target: target)?.selection?.choices, [token("3")])
+        XCTAssertEqual(lookup.grant(next, choosing: [token("3"), token("4")], target: target)?.selection?.choices,
+                       [token("4"), token("3")])
+        do { _ = try await page.run(in: next, using: api); XCTFail("reused old page") } catch {}
+        let trace = await api.trace()
+        XCTAssertEqual(trace, ["v2/memory-index/neighbor"])
+        let snapshots = await api.authorizations()
+        XCTAssertEqual(snapshots, [enabled.snapshot])
+        for (key, value) in [(token("1"), token("5")), (token("2"), token("3")), (token("4"), token("2")),
+                             (token("4"), token("3")), (token("4"), "x"), ("后文", "另一条"), ("后文", ""),
+                             ("后文", String(repeating: "文", count: 241)), (#""part":1"#, #""part":0"#),
+                             (#""count":2"#, #""count":4"#)] {
+            let wrong = IndexTransport([reply.replacingOccurrences(of: key, with: value)])
+            do { _ = try await page.run(in: menu, using: wrong); XCTFail("accepted invalid page") } catch {}
+            let seen = await wrong.trace()
+            XCTAssertEqual(seen.count, 1)
+        }
+    }
+
+    func testNoPageForOldServerMalformedOffsetsOrOutsideSource() throws {
+        let raw = status("1", count: 285)
+        let enabled = try decode(raw.replacingOccurrences(of: #""ready":true"#, with: #""ready":true,"can_lookup":true"#))
+        let lookup = try XCTUnwrap(LocalMemoryLookup("口味", status: enabled))
+        var menu = LocalMemoryLookup.Result(snapshot: enabled.snapshot, semantic: false, excerpts: ["一段"],
+                                             choices: [token("2")])
+        XCTAssertTrue(menu.valid)
+        XCTAssertNil(LocalMemoryLookup.Page(lookup, in: menu, index: 0, step: 1))
+        for (part, count) in [(-1, 2), (.max, 2), (0, 0), (0, -1), (2, 2), (0, 4097)] {
+            menu.positions = [.init(part: part, count: count)]
+            XCTAssertFalse(menu.valid)
+            XCTAssertNil(LocalMemoryLookup.Page(lookup, in: menu, index: 0, step: 1))
+        }
+        menu.positions = []
+        XCTAssertFalse(menu.valid)
+        menu.positions = [.init(part: 0, count: 2)]
+        XCTAssertTrue(menu.valid)
+        for (row, delta) in [(-1, 1), (1, 1), (0, -1), (0, 0), (0, 2), (0, .max)] {
+            XCTAssertNil(LocalMemoryLookup.Page(lookup, in: menu, index: row, step: delta))
+        }
     }
 
     func testReviewedChoicesRequireAlignmentScopeAndMatchingDraft() throws {

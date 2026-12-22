@@ -12,9 +12,10 @@ struct MemoryLookupView: View {
     let choose: (IndexGrant) -> Void
     @State private var question: String
     @State private var request: LocalMemoryLookup?
+    @State private var page: LocalMemoryLookup.Page?
     @State private var result: LocalMemoryLookup.Result?
     @State private var reviewedQuery: LocalMemoryLookup?
-    @State private var selected: Set<Int> = []
+    @State private var selected: Set<String> = []
     @State private var confirmation: IndexGrant?
     @State private var issue: String?
     @FocusState private var typing: Bool
@@ -36,7 +37,7 @@ struct MemoryLookupView: View {
     private var query: LocalMemoryLookup? { LocalMemoryLookup(question, status: status) }
 
     private var canChoose: Bool {
-        guard available, request == nil, let target, target == model.indexTarget,
+        guard available, request == nil, page == nil, let target, target == model.indexTarget,
               model.supportsMemorySelection, model.pending == nil, !model.sending,
               result?.choices != nil, let reviewedQuery, reviewedQuery == query else { return false }
         return reviewedQuery.matches(model.draft)
@@ -44,7 +45,7 @@ struct MemoryLookupView: View {
 
     private var grant: IndexGrant? {
         guard canChoose, let target, let result else { return nil }
-        return reviewedQuery?.grant(result, indices: selected, target: target)
+        return reviewedQuery?.grant(result, choosing: selected, target: target)
     }
 
     var body: some View {
@@ -54,12 +55,14 @@ struct MemoryLookupView: View {
                     Section {
                         TextField("想找哪件事？", text: $question, axis: .vertical)
                             .focused($typing).lineLimit(1...4).autocorrectionDisabled().privacySensitive()
-                            .disabled(request != nil)
+                            .disabled(request != nil || page != nil)
                             .accessibilityIdentifier("localIndexQuery")
                         if question.unicodeScalars.count > 384 {
                             Text("一次最多查询 384 个字符。").foregroundStyle(.orange)
                         }
-                        if request == nil {
+                        if page != nil {
+                            Button("停止翻页", role: .cancel) { page = nil }
+                        } else if request == nil {
                             Button("在电脑上查找", systemImage: "magnifyingglass") {
                                 guard available, let query else { return }
                                 typing = false
@@ -85,12 +88,17 @@ struct MemoryLookupView: View {
                                 Text("没有找到候选片段，试试更具体的关键词。")
                             }
                             ForEach(result.excerpts.indices, id: \.self) { index in
-                                HStack(alignment: .top) {
-                                    Text(verbatim: result.excerpts[index]).privacySensitive()
-                                        .accessibilityIdentifier("indexCandidate\(index)")
-                                    if canChoose {
-                                        Spacer()
-                                        pickButton(index)
+                                VStack(alignment: .leading, spacing: 6) {
+                                    if let position = result.positions?[index], position.count > 1 {
+                                        navigator(index, position, result)
+                                    }
+                                    HStack(alignment: .top) {
+                                        Text(verbatim: result.excerpts[index]).privacySensitive()
+                                            .accessibilityIdentifier("indexCandidate\(index)")
+                                        if canChoose, let key = result.choices?[index] {
+                                            Spacer()
+                                            pickButton(index, key)
+                                        }
                                     }
                                 }
                             }
@@ -98,6 +106,9 @@ struct MemoryLookupView: View {
                             Text("候选原文 · 仅供核对")
                         } footer: {
                             Text("最多显示 4 段相似记忆，内容可能与问题无关。请核对人物、时间和编号。")
+                            if result.positions != nil {
+                                Text("翻页只查看同一条记忆的相邻原文。相邻段落有少量重叠，翻页后需重新勾选这一条。")
+                            }
                         }
                         if canChoose {
                             Section {
@@ -107,7 +118,7 @@ struct MemoryLookupView: View {
                             } footer: {
                                 Text("可勾选要给回答模型的原文。确认后返回聊天，点发送才会使用。")
                             }
-                        } else if target != nil, model.supportsMemorySelection, result.choices != nil {
+                        } else if page == nil, target != nil, model.supportsMemorySelection, result.choices != nil {
                             Text("如需勾选原文，请先在聊天框写好问题，再用同一个问题查找。")
                                 .foregroundStyle(.secondary)
                         }
@@ -148,6 +159,19 @@ struct MemoryLookupView: View {
             }
             self.request = nil
         }
+        .task(id: page) {
+            guard let page, available, let api = model.api, let result else { return }
+            do {
+                let updated = try await page.run(in: result, using: api)
+                guard available, self.page == page, reviewedQuery == page.lookup, !Task.isCancelled else { return }
+                self.result = updated
+                self.page = nil
+            } catch {
+                guard available, self.page == page, !Task.isCancelled else { return }
+                resetChoices()
+                issue = error.localizedDescription
+            }
+        }
         .onChange(of: question) { _, _ in
             resetChoices()
             issue = nil
@@ -161,10 +185,47 @@ struct MemoryLookupView: View {
         .onDisappear { clear() }
     }
 
-    private func pickButton(_ index: Int) -> some View {
-        let checked = selected.contains(index)
+    private func navigator(_ index: Int, _ position: LocalMemoryLookup.Position,
+                           _ result: LocalMemoryLookup.Result) -> some View {
+        HStack(spacing: 4) {
+            pageButton(index, result, -1)
+            Spacer()
+            if page?.index == index {
+                ProgressView().accessibilityLabel("正在读取相邻原文")
+            } else {
+                Text("第 \(position.part + 1) 段，共 \(position.count) 段")
+                    .font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("indexPosition\(index)")
+            }
+            Spacer()
+            pageButton(index, result, 1)
+        }
+    }
+
+    private func pageButton(_ index: Int, _ result: LocalMemoryLookup.Result, _ step: Int) -> some View {
+        let turn = reviewedQuery.flatMap { LocalMemoryLookup.Page($0, in: result, index: index, step: step) }
         return Button {
-            if checked { selected.remove(index) } else { selected.insert(index) }
+            guard available, let turn, page == nil, query == turn.lookup, confirmation == nil else { return }
+            // A checked row must never silently authorize its replacement.
+            selected.remove(turn.from)
+            issue = nil
+            page = turn
+        } label: {
+            Image(systemName: step < 0 ? "chevron.left" : "chevron.right")
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .disabled(page != nil || turn == nil)
+        .accessibilityLabel(step < 0 ? "查看上一段" : "查看下一段")
+        .accessibilityIdentifier((step < 0 ? "indexPrevious" : "indexNext") + String(index))
+    }
+
+    private func pickButton(_ index: Int, _ key: String) -> some View {
+        let checked = selected.contains(key)
+        return Button {
+            guard canChoose, let choices = result?.choices, choices.indices.contains(index),
+                  choices[index] == key else { return }
+            if checked { selected.remove(key) } else { selected.insert(key) }
         } label: {
             Image(systemName: checked ? "checkmark.circle.fill" : "circle")
                 .font(.title2).frame(width: 44, height: 44)
@@ -175,6 +236,7 @@ struct MemoryLookupView: View {
     }
 
     private func resetChoices() {
+        page = nil
         result = nil
         reviewedQuery = nil
         selected = []

@@ -114,19 +114,99 @@ struct LocalMemoryLookup: Encodable, Identifiable, Sendable, Equatable {
         let semantic: Bool
         let excerpts: [String]
         let choices: [String]?
+        var positions: [Position]?
 
         var valid: Bool {
             guard excerpts.count <= 4, Set(excerpts).count == excerpts.count,
                   excerpts.allSatisfy({
                       (1...240).contains($0.unicodeScalars.count) && !$0.allSatisfy(\.isWhitespace)
                   }) else { return false }
+            if let positions {
+                guard choices != nil, !positions.isEmpty, positions.count == excerpts.count,
+                      positions.allSatisfy(\.valid) else { return false }
+            }
             guard let choices else { return true } // A read-only companion.
             return choices.count == excerpts.count && IndexGrant.Selection.valid(choices)
         }
     }
 
+    struct Position: Decodable, Equatable, Sendable {
+        let part: Int
+        let count: Int
+        var valid: Bool { (1...4096).contains(count) && (0..<count).contains(part) }
+    }
+
+    /// Move inside a single note. The previous excerpt is replaced, never
+    /// concatenated or silently added to an existing choice.
+    struct Page: Equatable, Sendable {
+        let id = UUID()
+        let lookup: LocalMemoryLookup
+        let index: Int
+        let step: Int
+        let from: String
+        let destination: Position
+
+        init?(_ lookup: LocalMemoryLookup, in result: Result, index: Int, step: Int) {
+            guard step == -1 || step == 1, result.valid, result.snapshot == lookup.snapshot,
+                  let positions = result.positions, let choices = result.choices,
+                  positions.indices.contains(index) else { return nil }
+            let pos = positions[index]
+            let next = Position(part: pos.part + step, count: pos.count)
+            guard next.valid else { return nil }
+            self.lookup = lookup
+            self.index = index
+            self.step = step
+            self.from = choices[index]
+            self.destination = next
+        }
+
+        private struct Request: Encodable, Sendable {
+            let snapshot: String
+            let q: String
+            let from: String
+            let step: Int
+        }
+
+        private struct Reply: Decodable, Sendable {
+            let snapshot: String
+            let from: String
+            let choice: String
+            let excerpt: String
+            let position: Position
+        }
+
+        func run(in result: Result, using api: any CompanionTransport) async throws -> Result {
+            let invalid = ClientError.message("原文片段已变化或不完整，请重新查找。")
+            guard let current = Page(lookup, in: result, index: index, step: step),
+                  current.from == from, current.destination == destination,
+                  var choices = result.choices, var positions = result.positions else { throw invalid }
+            try Task.checkCancellation()
+            let body = Request(snapshot: lookup.snapshot, q: lookup.q, from: from, step: step)
+            let page = try await api.post("v2/memory-index/neighbor", body: body, as: Reply.self)
+            try Task.checkCancellation()
+            guard page.snapshot == lookup.snapshot, page.from == from, page.position == destination,
+                  page.choice != from else { throw invalid }
+            var excerpts = result.excerpts
+            excerpts[index] = page.excerpt
+            choices[index] = page.choice
+            positions[index] = page.position
+            let next = Result(snapshot: result.snapshot, semantic: result.semantic,
+                              excerpts: excerpts, choices: choices, positions: positions)
+            guard next.valid else { throw invalid }
+            return next
+        }
+    }
+
     func matches(_ draft: String) -> Bool {
         q.utf8.elementsEqual(draft.trimmingCharacters(in: .whitespacesAndNewlines).utf8)
+    }
+
+    // An index in a scrolling list can now represent a different passage.
+    // Bind consent to the exact choices and preserve their display order.
+    func grant(_ result: Result, choosing keys: Set<String>, target: IndexTarget) -> IndexGrant? {
+        guard let choices = result.choices, !keys.isEmpty, keys.isSubset(of: Set(choices)) else { return nil }
+        let rows = Set(choices.indices.filter { keys.contains(choices[$0]) })
+        return grant(result, indices: rows, target: target)
     }
 
     func grant(_ result: Result, indices: Set<Int>, target: IndexTarget) -> IndexGrant? {
