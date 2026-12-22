@@ -23,13 +23,24 @@ func TestProcessFixture(t *testing.T) {
 	if !in.Scan() || !json.Valid(in.Bytes()) {
 		os.Exit(3)
 	}
-	fmt.Println(`{"ready":true}`)
+	fmt.Printf("{\"ready\":true,\"interruptible\":%t}\n", os.Getenv("PA_RAG_SOFT_CANCEL") == "yes")
 	for in.Scan() {
 		var q job
 		if json.Unmarshal(in.Bytes(), &q) != nil || len(q.Texts) == 0 {
 			os.Exit(4)
 		}
 		switch q.Texts[0] {
+		case "abort", "raced":
+			if !in.Scan() || in.Text() != `{"cancel":true}` {
+				os.Exit(7)
+			}
+			if q.Texts[0] == "abort" {
+				fmt.Println(`{"failed":true}`)
+			} else {
+				// The graph finished before the control could be processed.
+				fmt.Println(`{"scores":[-10.2]}`)
+			}
+			continue
 		case "stall":
 			time.Sleep(10 * time.Second)
 		case "bad":
@@ -48,6 +59,10 @@ func TestProcessFixture(t *testing.T) {
 }
 
 func fixture(t *testing.T) *Worker {
+	return fakeProcess(t, false)
+}
+
+func fakeProcess(t *testing.T, soft bool) *Worker {
 	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
@@ -56,6 +71,9 @@ func fixture(t *testing.T) *Worker {
 	w := &Worker{revision: "v1", gate: make(chan struct{}, 1), command: func() *exec.Cmd {
 		c := exec.Command(exe, "-test.run=^TestProcessFixture$")
 		c.Env = append(os.Environ(), "PA_RAG_PROCESS_FIXTURE=yes")
+		if soft {
+			c.Env = append(c.Env, "PA_RAG_SOFT_CANCEL=yes")
+		}
 		hideWorker(c)
 		return c
 	}}
@@ -67,6 +85,48 @@ func fixture(t *testing.T) *Worker {
 		t.Fatal(err)
 	}
 	return w
+}
+
+func TestCancellableWorkerDrainsExactlyOneReply(t *testing.T) {
+	w := fakeProcess(t, true)
+	before := w.child
+	if !before.interruptible {
+		t.Fatal("missing capability")
+	}
+	checks := 0
+	authorized := func() bool { checks++; return true }
+	for _, request := range []string{"abort", "raced", "abort"} {
+		ctx, cancel := context.WithTimeout(t.Context(), 80*time.Millisecond)
+		scores, err := w.ScorePairs(ctx, "v1", "q", []string{request}, authorized)
+		cancel()
+		if !errors.Is(err, context.DeadlineExceeded) || scores != nil {
+			t.Fatal("cancelled result escaped", scores, err)
+		}
+		scores, err = w.ScorePairs(t.Context(), "v1", "second", []string{"ok"}, authorized)
+		if err != nil || len(scores) != 1 || scores[0] != 2.1 || w.child != before {
+			t.Fatal("worker restarted or returned a late answer", scores, err)
+		}
+	}
+	if checks != 6 {
+		t.Fatal("silent replay", checks)
+	}
+}
+
+func TestUnresponsiveWorkerWithCancelSupportStillRestarts(t *testing.T) {
+	w := fakeProcess(t, true)
+	before := w.child
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	ok := func() bool { return true }
+	start := time.Now()
+	if _, err := w.ScorePairs(ctx, "v1", "q", []string{"stall"}, ok); !errors.Is(err, context.DeadlineExceeded) ||
+		time.Since(start) > 2*time.Second {
+		t.Fatal("watchdog failed", err)
+	}
+	scores, err := w.ScorePairs(t.Context(), "v1", "q", []string{"ok"}, ok)
+	if err != nil || len(scores) != 1 || scores[0] != 2.1 || w.child == before {
+		t.Fatal("did not replace hung worker", err, scores)
+	}
 }
 
 func TestFailClosedAndRecover(t *testing.T) {

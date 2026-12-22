@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"phoneassistant/internal/retrieval"
@@ -41,9 +42,10 @@ type Worker struct {
 	closed   bool
 }
 type process struct {
-	cmd *exec.Cmd
-	in  io.WriteCloser
-	out *bufio.Reader
+	cmd           *exec.Cmd
+	in            io.WriteCloser
+	out           *bufio.Reader
+	interruptible bool
 }
 type job struct {
 	Mode  string   `json:"mode"`
@@ -51,10 +53,11 @@ type job struct {
 	Query string   `json:"query,omitempty"`
 }
 type response struct {
-	Ready   bool        `json:"ready"`
-	Failed  bool        `json:"failed"`
-	Vectors [][]float64 `json:"vectors"`
-	Scores  []float64   `json:"scores"`
+	Ready         bool        `json:"ready"`
+	Interruptible bool        `json:"interruptible"`
+	Failed        bool        `json:"failed"`
+	Vectors       [][]float64 `json:"vectors"`
+	Scores        []float64   `json:"scores"`
 }
 
 func Open(ctx context.Context, dir string) (*Worker, error) {
@@ -133,7 +136,7 @@ func (w *Worker) start(ctx context.Context) error {
 		out.Close()
 		return unavailable
 	}
-	w.child = &process{cmd, in, bufio.NewReaderSize(out, 512<<10)}
+	w.child = &process{cmd: cmd, in: in, out: bufio.NewReaderSize(out, 512<<10)}
 	var pins bytes.Buffer
 	if err = json.Compact(&pins, manifest); err != nil {
 		w.stop()
@@ -144,6 +147,7 @@ func (w *Worker) start(ctx context.Context) error {
 		w.stop()
 		return unavailable
 	}
+	w.child.interruptible = r.Interruptible
 	return nil
 }
 
@@ -167,33 +171,67 @@ func (w *Worker) Close() error {
 	return nil
 }
 
+// interrupt keeps the warm graphs only if the worker responds promptly.
+// Called after a complete frame has been written. The gate remains held
+// until the reply is drained AND this function returns, so a late control
+// frame can never overtake the next job. Startup and shutdown always kill.
+func (p *process) interrupt(cooperate bool, drained <-chan struct{}) (killed bool) {
+	if cooperate {
+		select {
+		case <-drained:
+			return false
+		default:
+		}
+		// Also bound a blocked pipe write to a stalled worker.
+		expired := make(chan struct{})
+		watchdog := time.AfterFunc(125*time.Millisecond, func() {
+			_ = p.cmd.Process.Kill()
+			close(expired)
+		})
+		_, err := io.WriteString(p.in, "{\"cancel\":true}\n")
+		if err == nil {
+			<-drained
+		}
+		if !watchdog.Stop() {
+			<-expired
+			return true
+		}
+		if err == nil {
+			return false
+		}
+	}
+	_ = p.cmd.Process.Kill()
+	return true
+}
+
 func (w *Worker) exchange(ctx context.Context, data []byte) (response, error) {
 	p := w.child
-	done := make(chan struct{})
+	var sent atomic.Bool
+	drained := make(chan struct{})
+	done := make(chan bool, 1)
 	stop := context.AfterFunc(ctx, func() {
-		_ = p.cmd.Process.Kill()
-		close(done)
+		soft := p.interruptible && sent.Load() && w.life.Err() == nil
+		done <- p.interrupt(soft, drained)
 	})
 	_, err := p.in.Write(append(data, '\n'))
 	var result response
 	if err == nil {
+		sent.Store(true)
 		var line []byte
 		line, err = p.out.ReadSlice('\n')
 		if err == nil {
 			err = json.Unmarshal(line, &result)
 		}
 	}
-	if !stop() {
-		<-done
-	}
-	if err != nil || ctx.Err() != nil {
+	close(drained)
+	if killed := !stop() && <-done; killed || err != nil {
 		w.stop()
-		if ctx.Err() != nil {
-			return response{}, ctx.Err()
-		}
-		return response{}, unavailable
+		err = unavailable
 	}
-	if result.Failed {
+	if ctx.Err() != nil {
+		return response{}, ctx.Err()
+	}
+	if err != nil || result.Failed {
 		return response{}, unavailable
 	}
 	return result, nil
@@ -233,7 +271,7 @@ func (w *Worker) call(ctx context.Context, revision string, input job, allowed f
 }
 
 // Startup can exceed the interactive query budget. Warm one replacement
-// after a broken pipe or cancellation, without replaying the failed job.
+// after a broken pipe or hard cancellation, without replaying the failed job.
 // Keep the gate until the fresh worker is ready or shutdown cancels it.
 func (w *Worker) release() {
 	if w.child != nil || w.closed || w.life.Err() != nil {

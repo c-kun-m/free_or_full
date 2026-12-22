@@ -3,6 +3,7 @@
 import hashlib
 import json
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -66,7 +67,7 @@ def load_models(manifest):
     return models
 
 
-def score_pairs(model, inputs):
+def score_pairs(model, inputs, options=None):
     """Avoid padding every short pair to one long outlier.
 
     Split at most once. Keep small and uniform batches untouched, and
@@ -85,12 +86,14 @@ def score_pairs(model, inputs):
         if saved >= max(128, rows*width//3):
             groups = (order[:cut], order[cut:])
     if groups is None:
-        return model.run(None, inputs)[0].reshape(-1).tolist()
+        return model.run(None, inputs, options)[0].reshape(-1).tolist()
     scores = [None] * rows
     for ids in groups:
+        if options is not None and options.terminate:
+            raise InterruptedError
         end = int(sizes[ids[-1]])
         subset = {key: value[ids, :end] for key, value in inputs.items()}
-        result = model.run(None, subset)[0].reshape(-1).tolist()
+        result = model.run(None, subset, options)[0].reshape(-1).tolist()
         if len(result) != len(ids):
             raise ValueError("invalid score count")
         for i, value in zip(ids, result):
@@ -98,7 +101,7 @@ def score_pairs(model, inputs):
     return scores
 
 
-def infer(models, job):
+def infer(models, job, options=None):
     texts, mode = job["texts"], job["mode"]
     if mode == "embed" and 1 <= len(texts) <= 16:
         key, batch = "small", texts
@@ -116,24 +119,51 @@ def infer(models, job):
     if mode == "embed":
         inputs["token_type_ids"] = np.array([r.type_ids for r in tokens], np.int64)
         # BGE-small uses the first token. The Go boundary normalizes to unit length.
-        result = models[key].run(None, inputs)[0][:, 0, :]
+        result = models[key].run(None, inputs, options)[0][:, 0, :]
         if result.shape != (len(texts), 512):
             raise ValueError("invalid model output")
         return {"vectors": result.tolist()}
-    return {"scores": score_pairs(models[key], inputs)}
+    return {"scores": score_pairs(models[key], inputs, options)}
+
+
+def execute(models, job, options):
+    try:
+        if options.terminate:
+            raise InterruptedError
+        result = infer(models, job, options)
+        if options.terminate:
+            raise InterruptedError
+        reply(result)
+    except Exception:
+        # Never include prompts, source paths or model errors on the wire.
+        reply({"failed": True})
+
+
+def serve(models, stream):
+    # Only Go owns the pipe. The gate admits one job until its one reply
+    # is consumed. Keep reading controls while the inference thread runs.
+    # A cancel frame has no reply and can affect only the preceding job.
+    current = None
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        while line := stream.readline(MAX_LINE):
+            if not line.endswith(b"\n"):
+                break
+            request = json.loads(line)
+            if request == {"cancel": True}:
+                if current is not None:
+                    current.terminate = True
+            else:
+                current = ort.RunOptions()
+                pool.submit(execute, models, request, current)
+            del line, request
+        if current is not None:
+            current.terminate = True
 
 
 def main():
     models = load_models(json.loads(sys.stdin.buffer.readline(MAX_LINE)))
-    reply({"ready": True})
-    while line := sys.stdin.buffer.readline(MAX_LINE):
-        if not line.endswith(b"\n"):
-            break
-        try:
-            reply(infer(models, json.loads(line)))
-        except Exception:
-            # Never include prompts, source paths or model errors on the wire.
-            reply({"failed": True})
+    reply({"ready": True, "interruptible": True})
+    serve(models, sys.stdin.buffer)
 
 
 if __name__ == "__main__":

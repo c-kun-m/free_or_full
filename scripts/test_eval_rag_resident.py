@@ -3,6 +3,7 @@
 import json
 import runpy
 import sys
+import threading
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -18,7 +19,60 @@ class Resident(unittest.TestCase):
         self.session._model_bytes = self.data
         self.session.get_providers.return_value = ["CPUExecutionProvider"]
         with patch.dict(sys.modules, numpy=Mock(), onnxruntime=self.ort, tokenizers=Mock()):
-            self.cpu = runpy.run_path(str(mem.WORKER / "worker.py"))["cpu_session"]
+            self.worker = runpy.run_path(str(mem.WORKER / "worker.py"))
+            self.cpu = self.worker["cpu_session"]
+
+    def test_worker_control_frame_does_not_cancel_the_following_job(self):
+        started, cancelled = threading.Event(), threading.Event()
+        sent = [threading.Event(), threading.Event()]
+        replies, calls = [], []
+
+        class Options:
+            def __init__(self):
+                self._stop = False
+
+            @property
+            def terminate(self):
+                return self._stop
+
+            @terminate.setter
+            def terminate(self, value):
+                self._stop = value
+                cancelled.set()
+
+        def infer(_, job, options):
+            calls.append((job["number"], options))
+            if job["number"] == 1:
+                started.set()
+                if not cancelled.wait(5):
+                    raise TimeoutError
+            return {"scores": [job["number"]]}
+
+        def reply(result):
+            replies.append(result)
+            sent[len(replies)-1].set()
+
+        def frames():
+            yield b'{"number":1}\n'
+            self.assertTrue(started.wait(5))
+            yield b'{"cancel":true}\n'
+            self.assertTrue(sent[0].wait(5))
+            # The prior result was consumed, but a control could race the
+            # completed job. Even a late second frame cannot affect job 2.
+            yield b'{"cancel":true}\n'
+            yield b'{"number":2}\n'
+            self.assertTrue(sent[1].wait(5))
+            yield b''
+
+        self.ort.RunOptions = Options
+        stream = Mock()
+        stream.readline.side_effect = frames()
+        serve = self.worker["serve"]
+        with patch.dict(serve.__globals__, infer=infer, reply=reply):
+            serve({}, stream)
+        self.assertEqual(replies, [{"failed": True}, {"scores": [2]}])
+        self.assertEqual([n for n, _ in calls], [1, 2])
+        self.assertIsNot(calls[0][1], calls[1][1])
 
     def test_disabled_reconfiguration_releases_only_exact_verified_reference(self):
         self.assertIs(self.cpu(self.data, 123), self.session)
