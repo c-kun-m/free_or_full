@@ -19,7 +19,7 @@
 | 长期记忆会过期、冲突或需要多个事实 | [LongMemEval](https://arxiv.org/abs/2410.10813)、[MemX](https://arxiv.org/abs/2603.16171) | 将状态检查放在排序前，单独评估更新、双证据和缺一条证据的题。第二轮[补段实验](V011_PARTS.md)未过限制，已撤回 |
 | 电脑资源与生成费用 | [BGE-small 中文模型](https://huggingface.co/BAAI/bge-small-zh-v1.5)及[导出文件](https://huggingface.co/Xenova/bge-small-zh-v1.5)、[重排模型](https://huggingface.co/BAAI/bge-reranker-v2-m3)及[量化版本](https://huggingface.co/onnx-community/bge-reranker-v2-m3-ONNX)、[BGE-M3](https://arxiv.org/abs/2402.03216) | 小型向量模型加 int8 重排器作为推荐组合，另测 Ollama BGE-M3 的纯向量编码接口。两组同时改变编码器和重排器，不能把差异单独归因给某个模型 |
 
-论文和产品文档用于提出可验证的问题。本文的效果只针对项目内固定的中文合成题和对应程序。后续若面对几十万条资料、多跳实体关系或成册书籍，需要另建规模与任务基准。当前每个配对最多 4,096 段，全量余弦搜索避免近似索引的召回损失及额外服务。知识图谱可以保留为事实关系层，本轮没有用生成模型给所有原文抽图。
+论文和产品文档用于提出可验证的问题。本文的效果来自项目内固定的中文合成题、[CMRC 中文长文检索](V011_TRANSFER.md)和对应程序。后续若面对几十万条资料、多跳实体关系或成册书籍，需要另建规模与任务基准。当前每个配对最多 4,096 段，全量余弦搜索避免近似索引的召回损失及额外服务。知识图谱可以保留为事实关系层，本轮没有用生成模型给所有原文抽图。
 
 ## 一条消息如何处理
 
@@ -35,13 +35,16 @@
 
 [预览](../backend/internal/memory/vector_index.go) 返回最多四条不同来源的相似原文，跳过交叉编码器和自动发送阈值。仅预览不会创建聊天或让回答模型接收内容。用户在聊天界面勾选后，[手动选择](../backend/internal/memory/vector_selection.go) 的每个定位值绑定可用集合快照、去除首尾空白的问题、来源、段号和原文。它们只用于定位，不能作为登录凭据。提交时重新读取授权集合，按选择顺序全部还原。含重复、替换、过期或失效项则整次拒绝，不替用户另选。手选提交不会再跑一次向量模型或重排器。
 
+多段记忆仅在初次命中后附上分段位置。用户点一次翻页，电脑核对当前配对、问题、索引版本和来源，再返回一段相邻的原文。借鉴[层次分段检索](https://docs.aws.amazon.com/en_en/bedrock/latest/userguide/kb-chunking.html)的上下文扩展思路，将是否查看更多原文和是否给模型两项决定分开。翻页不会扩大自动发送的范围。在 iOS 上，勾选状态与实际段落的定位值绑定。翻页会撤掉该条的选择，另几条的选择保留。即使旧复选框的事件延迟到达，失效定位值也无法给替换内容授权。手机在离开页面、退至后台、连接变化和查找条件变化时清理临时结果。
+
 ## 协议与一致性
 
 | 接口 | 请求及处理 |
 |---|---|
 | `GET /v2/memory-index` | 以当前配对读取 `eligible/passages/indexed/stored/ready/overflow` 等统计、模型、`corpus` 和 `snapshot`。前者用于判断连续建库时资料是否仍相同，后者绑定索引状态 |
 | `POST /v2/memory-index/build` | `{"snapshot":"…"}`。每次最多 64 段，每子批最多 16，构建 16 秒，网关 17 秒。每分钟最多 12 次。iOS 一次确认至多连续调用四次，资料或模型改变即暂停 |
-| `POST /v2/memory-index/lookup` | `{"snapshot":"…","q":"…"}`。问题最多 384 个码点，网关 5 秒，每分钟 30 次。返回 `semantic/excerpts/choices/snapshot`，只读且不写入聊天历史 |
+| `POST /v2/memory-index/lookup` | `{"snapshot":"…","q":"…"}`。问题最多 384 个码点，网关 5 秒，每分钟 30 次。返回 `semantic/excerpts/choices/snapshot`。有多段记忆时附与结果等长的 `positions`，含从零计数的 `part` 和总数 `count`。旧版不返回位置仍可预览 |
+| `POST /v2/memory-index/neighbor` | `{"snapshot":"…","q":"…","from":"…","step":1}`，`from` 是当前段的选择值，`step` 只接受 −1 或 1。返回 `snapshot/from/choice/excerpt/position`。独立限额每配对每分钟 30 次，5 秒超时。翻页与预览不写聊天或整理记录 |
 | `POST /v1/chats` | 按原协议发送问题，增加 `use_memory`、64 位小写十六进制 `memory_index` 和可选的 `memory_selection` 列表。重试复用请求 ID。改变已提交的选择不能冒用同一 ID |
 | `GET /v2/memory-index/sources/{id}` | 仅限已成功的本人聊天。按保存的索引信息核对原文。失效时要求刷新 |
 | `POST /v2/memory-index/clear` | `{"snapshot":"…"}`。仅清除该配对的索引，停用推理后仍可用。保留原始记忆和已有对话 |
@@ -54,7 +57,7 @@
 
 - 向量和可选重排共用 1.2 秒尝试预算，包含排队。超时、无有效模型结果或问题过长时，允许对**同一允许集合**走 BM25。用户打断、取消、权限或快照变化都必须终止。1.2 秒不覆盖建库、数据库、整条网络通信和答案生成。
 - [Go 控制器](../backend/internal/localrag/worker.go) 启动一个离线 Python 进程。安装目录、模型和可执行文件由电脑端指定。输入有上限，只从受信任安装目录加载[固定的四个文件](../backend/internal/localrag/manifest.json)，检查长度和摘要，直接使用验证过的字节。推理时无需 Hugging Face。模型安装和 Python 依赖的下载是独立步骤。
-- [Python 推理](../backend/internal/localrag/worker.py) 使用 ONNX Runtime CPU，算子内部 4 线程、算子间 1 线程，关闭空转。按长度分组可以避免一个长片段让所有短片段也补到同样长度。恢复原顺序后返回分数。动态量化会因同批输入不同而产生分数变化，必须用结果集验证。
+- [Python 推理](../backend/internal/localrag/worker.py) 使用 ONNX Runtime CPU，默认算子内部 4 线程、算子间 1 线程，关闭空转。启动时在原生 arm64 macOS 上按 [Apple 的核心拓扑说明](https://developer.apple.com/documentation/kernel/1387446-sysctlbyname/determining_system_capabilities)探测可用核心数。仅检测到两级、六个性能核心与两个能效核心时把算子内并行改为 6。探测使用系统绝对路径、无命令解释器、1 秒超时。失败或其他配置继续用 4。实测取舍见[长文与 CPU 对照](V011_TRANSFER.md)。按长度分组可以避免一个长片段让所有短片段也补到同样长度。恢复原顺序后返回分数。动态量化会因同批输入不同而产生分数变化，必须用结果集验证。
 - 加载大图优先。仅在固定 ONNX Runtime 1.23.2、CPU 单后端、禁用回退且对象身份匹配时清理重复的序列化权重引用。这里依赖了[该版本的私有实现](https://github.com/microsoft/onnxruntime/blob/v1.23.2/onnxruntime/python/onnxruntime_inference_collection.py#L461-L495)。升级需重新跑驻留内存、精确分数、故障与取消对照，禁止直接沿用假设。
 - 每次只允许一个推理请求在途。独立读线程接收取消，计算线程使用每次新建的 [RunOptions.terminate](https://onnxruntime.ai/docs/api/python/api_summary.html#onnxruntime.RunOptions.terminate)。Go 丢掉已取消请求的返回后才释放队列。已在执行的请求若无法配合停止，125 毫秒后触发终止进程的兜底。启动中断、管道损坏等情况下重新预热，不重放失败的私人输入。
 - 可选 Ollama 通道只使用本机[模型清单](https://docs.ollama.com/api/tags)及[向量接口](https://docs.ollama.com/api/embed)，检查版本。启用前由操作者[禁用云能力](https://docs.ollama.com/faq#how-do-i-disable-ollamas-cloud-features)。本轮测试的 BGE-M3 只用稠密向量，不代表其全部检索能力。
