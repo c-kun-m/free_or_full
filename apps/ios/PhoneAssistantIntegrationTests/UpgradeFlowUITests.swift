@@ -37,10 +37,21 @@ final class UpgradeFlowUITests: XCTestCase {
         XCTAssertFalse(reply.label.contains("未标注"))
     }
 
-    // These two cases run against the previously packaged 0.9 app and
-    // the current archive on the same simulator. No computer is paired.
+    // The 0.9 archive has a ledger and the 0.10 archive also has a map.
+    // A fresh simulator is shared only across the two versions of a run.
     @MainActor
     func testSeedChannelLedger() {
+        seedLedger(hasMap: false)
+    }
+
+    @MainActor
+    func testSeedMapAndLedger() {
+        seedLedger(hasMap: true)
+        verifyMap(create: true, upgraded: false)
+    }
+
+    @MainActor
+    private func seedLedger(hasMap: Bool) {
         continueAfterFailure = false
         let app = XCUIApplication(bundleIdentifier: "com.phoneassistant.mobile")
         app.launch()
@@ -50,7 +61,7 @@ final class UpgradeFlowUITests: XCTestCase {
         let total = app.staticTexts["expenseTotal"]
         check(total, contains: "0.00")
         check(app.buttons["channelFilter"], contains: "全部渠道")
-        XCTAssertFalse(app.buttons["openFootprintMap"].exists)
+        if !hasMap { XCTAssertFalse(app.buttons["openFootprintMap"].exists) }
         print("Ledger upgrade unpaired")
         app.buttons["addExpense"].tap()
         let amount = app.textFields["expenseAmount"]
@@ -82,6 +93,16 @@ final class UpgradeFlowUITests: XCTestCase {
 
     @MainActor
     func testReadChannelAndSaveMap() {
+        verifyMap(create: true, upgraded: true)
+    }
+
+    @MainActor
+    func testReadExistingMapAndLedger() {
+        verifyMap(create: false, upgraded: true)
+    }
+
+    @MainActor
+    private func verifyMap(create: Bool, upgraded: Bool) {
         continueAfterFailure = false
         let app = XCUIApplication(bundleIdentifier: "com.phoneassistant.mobile")
         func openMap() {
@@ -96,21 +117,26 @@ final class UpgradeFlowUITests: XCTestCase {
         }
         app.launch()
         checkChannel(app)
-        print("Ledger upgrade carried")
+        if upgraded { print("Ledger upgrade carried") }
         openMap()
-        app.buttons["selectMapPoint"].tap()
-        let pin = app.buttons["saveMapCenter"]
-        XCTAssertTrue(pin.waitForExistence(timeout: 8))
-        pin.tap()
-        let name = app.textFields["spotName"]
-        XCTAssertTrue(name.waitForExistence(timeout: 8))
-        enter("街角小店", in: name)
-        let save = app.buttons["saveSpot"]
-        XCTAssertTrue(save.isEnabled)
-        save.tap()
-        XCTAssertTrue(save.waitForNonExistence(timeout: 10))
-        check(app.buttons["spotCount"], contains: "1 个收藏")
-        print("Ledger upgrade pin")
+        if create {
+            app.buttons["selectMapPoint"].tap()
+            let pin = app.buttons["saveMapCenter"]
+            XCTAssertTrue(pin.waitForExistence(timeout: 8))
+            pin.tap()
+            let name = app.textFields["spotName"]
+            XCTAssertTrue(name.waitForExistence(timeout: 8))
+            enter("街角小店", in: name)
+            let save = app.buttons["saveSpot"]
+            XCTAssertTrue(save.isEnabled)
+            save.tap()
+            XCTAssertTrue(save.waitForNonExistence(timeout: 10))
+            check(app.buttons["spotCount"], contains: "1 个收藏")
+            print("Ledger upgrade pin")
+        } else {
+            check(app.buttons["spotCount"], contains: "1 个收藏")
+            print("Ledger upgrade retained")
+        }
         app.terminate()
         app.launch()
         checkChannel(app)

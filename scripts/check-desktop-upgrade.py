@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check a trusted 0.11 binary against a pinned 0.9 desktop release.
+"""Check a trusted 0.11 binary against a pinned 0.9 or 0.10 desktop release.
 
 Only launches disposable offline demos bound to loopback. Intentionally kills
 the child while a synthetic answer and an unapproved demo task are in flight.
@@ -26,6 +26,12 @@ LEGACY = {
     'darwin/arm64': '8bb8a613cd53271ec8742b7ef605e7db1b84222bf5c36112bfbb40ff21828e3a',
     'darwin/amd64': '6e6162f1495d5ecd47b62b799d15f8392620ef6cdbd7b953b90a6db03622b967',
 }
+V010 = {
+    'windows/amd64': '9dc3e6624a65c1d931f9ea3bcff4c414290e0f9618da3c7bc229ebdddd48e664',
+    'darwin/arm64': '614ee77a02c3b6af1cb7a2330ba440649deec2652f1f582136b652290e1ffcb1',
+    'darwin/amd64': '3b54ef1741fb643e76b87ac78e56ce5dbfb2518c99c3e26ddf6d2708838a6fdc',
+}
+PREVIOUS = {'0.9.0': ('65c0ddcca3bf', LEGACY), '0.10.0': ('45be8151bbc3', V010)}
 QUESTION = '星帆展馆门票多少钱？'
 TICKET = '星帆展馆票价每人五十元。'
 PARKING = '星帆展馆停车费每小时三元。'
@@ -45,14 +51,15 @@ def environment(temp):
 def identify(path, legacy, temp):
     digest = hashlib.sha256(path.read_bytes()).hexdigest()
     if legacy:
-        require(digest in LEGACY.values(), 'Unrecognized 0.9 executable')
+        require(any(digest in hashes.values() for _, hashes in PREVIOUS.values()), 'Unrecognized legacy executable')
     version = subprocess.run([str(path), '--version'], cwd=temp, env=environment(temp),
                              capture_output=True, check=True, timeout=15, stdin=subprocess.DEVNULL,
                              creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)).stdout.decode().strip()
-    found = re.fullmatch(r'Phone Assistant (0\.(?:9|11)\.0) ([a-z0-9]+/[a-z0-9]+) ([a-f0-9]{12})', version)
-    require(found and found[1] == ('0.9.0' if legacy else '0.11.0'), 'Expected a clean versioned build')
+    found = re.fullmatch(r'Phone Assistant (0\.(?:9|10|11)\.0) ([a-z0-9]+/[a-z0-9]+) ([a-f0-9]{12})', version)
+    require(found and (found[1] in PREVIOUS if legacy else found[1] == '0.11.0'), 'Expected a clean versioned build')
     if legacy:
-        require(LEGACY.get(found[2]) == digest and found[3] == '65c0ddcca3bf', 'Wrong 0.9 build')
+        revision, hashes = PREVIOUS[found[1]]
+        require(hashes.get(found[2]) == digest and found[3] == revision, 'Wrong legacy build')
     return dict(version=found[1], platform=found[2], revision=found[3], sha256=digest)
 
 
@@ -172,7 +179,7 @@ def check_dream(client, frozen):
             usage['today'] == (1 if usage['day_resets'] == boundary else 0), 'Unexpected background usage')
 
 
-def exercise(legacy, current, temp):
+def exercise(legacy, current, temp, previous_version):
     original = dict(request_id='before', prompt=QUESTION, use_memory=True)
     focused = dict(original, request_id='after', focused_memory=True)
     waiting = dict(request_id='interrupted', prompt='hold')
@@ -181,13 +188,22 @@ def exercise(legacy, current, temp):
     with running(legacy, temp) as old:
         owner = old.claim()
         info = old.api('/v1/info')['assistant']
-        require(info['demo'] is True and not info.get('focused_memory'), 'Unexpected legacy service')
-        old.api('/v1/chats', focused, 400)
+        supports_focus = previous_version == '0.10.0'
+        require(info['demo'] is True and info.get('focused_memory', False) is supports_focus and
+                not info.get('memory_index'), 'Unexpected legacy service')
+        if not supports_focus:
+            old.api('/v1/chats', focused, 400)
+        old.api('/v1/chats', dict(original, memory_index='a'*64), 400)
         frozen = prepare_dream(old)
         item = old.api('/v2/memories', {'text': TICKET})
         old.api('/v2/memories', {'text': PARKING})
         saved = old.turn(original)
         require(TICKET in saved['output'], 'Legacy memory not recalled')
+        if supports_focus:
+            old_cmd = dict(focused, request_id='previous-focused')
+            old_focus = old.turn(old_cmd)
+            require(old_focus['recall_route'] == 'focused' and TICKET in old_focus['output'] and
+                    PARKING not in old_focus['output'], 'Legacy focus failed')
         old.api('/v2/chat-stops', dict(request_id=early['request_id']))
         pending = old.turn(task, 'waiting_approval', '/v1/tasks')
         require(pending['approval']['id'], 'Legacy task did not request approval')
@@ -205,6 +221,13 @@ def exercise(legacy, current, temp):
         check_dream(host, frozen)
         require(host.api('/v2/goals/results') == [], 'Unexpected research result')
         require(host.api('/v1/chats', original, 202) == saved, 'Replay changed the previous answer')
+        require(not info.get('indexed_models') and not info.get('memory_selection'),
+                'Upgrade unexpectedly enabled a retrieval model')
+        status = host.api('/v2/memory-index')
+        require(not status['enabled'] and not status['ready'] and status['stored'] == 0 and
+                status['eligible'] == 2, 'Automatic embedding, unconfirmed source, or missing memory after upgrade')
+        if supports_focus:
+            require(host.api('/v1/chats', old_cmd, 202) == old_focus, 'Previous consent or focus answer changed')
         paused = host.api('/v1/chats', waiting, 202)
         uncertain = host.api('/v1/tasks', task, 202)
         check_recovery(active, paused, 'cancelled')
@@ -260,13 +283,16 @@ def run(legacy, current):
         previous = identify(legacy, True, temp)
         candidate = identify(current, False, temp)
         require(previous['platform'] == candidate['platform'], 'Choose the same platform and architecture')
-        stages = exercise(legacy, current, temp)
+        stages = exercise(legacy, current, temp, previous['version'])
+        stages += ['no-auto-index']
+        if previous['version'] == '0.10.0':
+            stages += ['focused-replay']
         return dict(schema=1, demo=True, previous=previous, current=candidate, stages=stages)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--legacy', type=Path, required=True, help='Pinned 0.9 desktop executable')
+    parser.add_argument('--legacy', type=Path, required=True, help='Pinned 0.9 or 0.10 desktop executable')
     parser.add_argument('--binary', type=Path, required=True, help='Trusted local clean 0.11 desktop executable')
     parser.add_argument('--report', type=Path, help='New location for aggregate results ending in .json')
     args = parser.parse_args()

@@ -25,6 +25,24 @@ class DesktopUpgradeTests(unittest.TestCase):
             self.assertLessEqual(set(env), {'SYSTEMROOT', 'WINDIR', 'TMPDIR', 'HOME', 'TMP', 'TEMP', 'USERPROFILE'})
             self.assertEqual(env['HOME'], str(temp))
 
+    def test_each_pinned_hash_must_match_version_platform_and_source(self):
+        with tempfile.TemporaryDirectory() as root, patch('subprocess.run') as runner:
+            temp = Path(root)
+            fake = temp/'mock'
+            fake.write_bytes(b'mock')
+            for version, (revision, hashes) in upgrade['PREVIOUS'].items():
+                for platform, digest in hashes.items():
+                    with patch('hashlib.sha256') as h:
+                        h.return_value.hexdigest.return_value = digest
+                        label = f'Phone Assistant {version} {platform} {revision}'
+                        runner.return_value.stdout = label.encode()
+                        self.assertEqual(upgrade['identify'](fake, True, temp)['version'], version)
+                        for text in (label.replace(version, '0.11.0'), label.replace(revision, 'a'*12),
+                                     label.replace(platform, 'linux/arm64'), label+'-dirty'):
+                            runner.return_value.stdout = text.encode()
+                            with self.assertRaises(ValueError):
+                                upgrade['identify'](fake, True, temp)
+
     def test_refuse_dirty_or_unversioned_candidates(self):
         with tempfile.TemporaryDirectory() as root:
             temp = Path(root)

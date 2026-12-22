@@ -173,7 +173,9 @@ class PreviewTests(unittest.TestCase):
             PACK['check_sim'](sample, expected_version='0.7.0')
         check = UPGRADE['check_run']
         self.assertTrue(UPGRADE['CASES'].keys().isdisjoint(UPGRADE['CHANNEL_CASES']))
-        for case, stages in (UPGRADE['CASES'] | UPGRADE['CHANNEL_CASES']).items():
+        cases = UPGRADE['CASES'] | UPGRADE['CHANNEL_CASES'] | UPGRADE['FOOTPRINT_CASES']
+        self.assertEqual(len(cases), 6)
+        for case, stages in cases.items():
             proof = [f'Ledger upgrade {s}' for s in stages]
             ok = f"Test Case '-[PhoneAssistantUITests.UpgradeFlowUITests {case}]' passed (1.0 seconds)."
             end = '** TEST SUCCEEDED **'
