@@ -248,6 +248,17 @@ extension XCTestCase {
         XCTAssertTrue(update.waitForExistence(timeout: 6))
         capture(app, "index build consent")
         update.tap()
+        tapRow("openIndexLookup")
+        let query = app.descendants(matching: .any)["localIndexQuery"].firstMatch
+        XCTAssertTrue(query.waitForExistence(timeout: 6))
+        enter("清晨从哪里进", in: query)
+        tapRow("runIndexLookup")
+        let candidate = app.staticTexts["indexCandidate0"]
+        XCTAssertTrue(candidate.waitForExistence(timeout: 6))
+        XCTAssertEqual(candidate.label, "茶园 最早去南门")
+        capture(app, "local candidates only")
+        app.buttons["closeIndexLookup"].tap()
+        XCTAssertTrue(candidate.waitForNonExistence(timeout: 5))
         tapRow("allowIndexedOnce")
         XCTAssertTrue(app.buttons["closeMemoryIndex"].waitForNonExistence(timeout: 5))
         XCTAssertTrue(context.label.contains("索引"))

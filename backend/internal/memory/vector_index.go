@@ -3,6 +3,7 @@ package memory
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"time"
 
 	"phoneassistant/internal/retrieval"
@@ -179,6 +180,43 @@ type Evidence struct {
 	Dense        bool
 	Paired       bool
 	Allowed      func() bool
+}
+
+// Lookup is a read-only, human-facing search. It cannot create a chat,
+// disclose a history or invoke a generator. There is no persisted query.
+type Lookup struct {
+	Snapshot string   `json:"snapshot"`
+	Semantic bool     `json:"semantic"`
+	Excerpts []string `json:"excerpts"`
+}
+
+func (i *VectorIndex) Lookup(ctx context.Context, owner, token, question string) (Lookup, error) {
+	if !retrieval.ValidQuery(question) || Sensitive(question) {
+		return Lookup{}, Invalid
+	}
+	s, err := i.checked(ctx, owner, token)
+	if err != nil {
+		return Lookup{}, err
+	}
+	if !s.CanLookup || s.epoch == "" || !s.sameSpace(s.revision) {
+		return Lookup{}, Conflict
+	}
+	allowed := func() bool { return s.valid(ctx, i.db, nil) }
+	res, err := retrieval.Browse(ctx, retrieval.Request{
+		Query: strings.TrimSpace(question), Passages: s.passages, Revision: s.revision,
+		Model: i.encoder, Allowed: allowed, Limit: 4,
+	})
+	if err != nil {
+		return Lookup{}, err
+	}
+	out := Lookup{Snapshot: s.Snapshot, Semantic: res.Dense, Excerpts: make([]string, 0, len(res.Hits))}
+	for _, h := range res.Hits {
+		out.Excerpts = append(out.Excerpts, s.passages[h.Index].Text)
+	}
+	if !allowed() {
+		return Lookup{}, Conflict
+	}
+	return out, nil
 }
 
 func (i *VectorIndex) Search(ctx context.Context, owner, token, question string, accept func(string) bool) (Evidence, error) {

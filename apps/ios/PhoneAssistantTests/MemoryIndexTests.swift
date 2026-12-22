@@ -20,7 +20,8 @@ private actor IndexTransport: CompanionTransport {
     func post<T: Decodable & Sendable, B: Encodable & Sendable>(_ path: String, body: B, as: T.Type) async throws -> T {
         let data = try JSONEncoder().encode(body)
         let auth = try JSONDecoder().decode([String: String].self, from: data)
-        guard auth.count == 1, let snapshot = auth["snapshot"] else { throw ClientError.message("unexpected payload") }
+        let lookup = path == "v2/memory-index/lookup" && auth.count == 2 && auth["q"] == "口味"
+        guard lookup || auth.count == 1, let snapshot = auth["snapshot"] else { throw ClientError.message("unexpected payload") }
         expected.append(snapshot)
         return try read(path, T.self)
     }
@@ -112,6 +113,28 @@ final class MemoryIndexTests: XCTestCase {
             let calls = await api.trace()
             XCTAssertEqual(calls, ["v2/memory-index/build"])
         }
+    }
+
+    func testManualLookupRequiresCapabilityAndRejectsStaleOrCorruptedText() async throws {
+        let raw = status("1", count: 285)
+        XCTAssertNil(LocalMemoryLookup("口味", status: try decode(raw)))
+        let enabled = try decode(raw.replacingOccurrences(of: #""ready":true"#, with: #""ready":true,"can_lookup":true"#))
+        for invalid in ["  ", "x\u{0}", String(repeating: "字", count: 385)] {
+            XCTAssertNil(LocalMemoryLookup(invalid, status: enabled))
+        }
+        let lookup = try XCTUnwrap(LocalMemoryLookup("  口味  ", status: enabled))
+        let response = """
+        {"snapshot":"\(token("1"))","semantic":true,"excerpts":["三分糖"]}
+        """
+        let api = IndexTransport([response, response.replacingOccurrences(of: token("1"), with: token("2")),
+                                  response.replacingOccurrences(of: "三分糖", with: #"三分糖","三分糖"#)])
+        let good = try await lookup.run(using: api)
+        XCTAssertEqual(good.excerpts, ["三分糖"])
+        for _ in 0..<2 {
+            do { _ = try await lookup.run(using: api); XCTFail("invalid response") } catch {}
+        }
+        let paths = await api.trace()
+        XCTAssertEqual(paths, Array(repeating: "v2/memory-index/lookup", count: 3))
     }
 
     func testSourcesRequireCompletedTurnAndUnambiguousCoordinates() async throws {

@@ -33,6 +33,7 @@ struct MemoryIndexStatus: Decodable, Equatable, Sendable {
     let overflow: Bool
     let capacity: Int
     let build_limit: Int
+    let can_lookup: Bool?
 
     static let maxBatches = 4
 
@@ -56,7 +57,7 @@ struct MemoryIndexStatus: Decodable, Equatable, Sendable {
               (0...(capacity + 1)).contains(eligible), passages >= eligible,
               (passages == 0) == (eligible == 0), indexed <= passages,
               overflow == (passages > capacity), (enabled && !overflow) || indexed == 0 else { return false }
-        return ready == (enabled && !overflow && passages > 0 && indexed == passages)
+        return ready == (enabled && !overflow && passages > 0 && indexed == passages) && (can_lookup != true || ready)
     }
 
     var canBuild: Bool { valid && enabled && !overflow && passages > 0 }
@@ -74,6 +75,39 @@ struct MemoryIndexStatus: Decodable, Equatable, Sendable {
             capacity == previous.capacity && build_limit == previous.build_limit &&
             eligible == previous.eligible && passages == previous.passages &&
             snapshot != previous.snapshot && indexed == previous.indexed + build_limit
+    }
+}
+
+struct LocalMemoryLookup: Encodable, Identifiable, Sendable, Equatable {
+    let q: String
+    let snapshot: String
+    var id: String { snapshot }
+
+    init?(_ question: String, status: MemoryIndexStatus) {
+        let cleaned = question.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard status.valid, status.ready, status.can_lookup == true, !cleaned.isEmpty,
+              cleaned.unicodeScalars.count <= 384, !cleaned.utf8.contains(0) else { return nil }
+        self.q = cleaned
+        self.snapshot = status.snapshot
+    }
+
+    struct Result: Decodable, Sendable {
+        let snapshot: String
+        let semantic: Bool
+        let excerpts: [String]
+    }
+
+    func run(using api: any CompanionTransport) async throws -> Result {
+        try Task.checkCancellation()
+        let result = try await api.post("v2/memory-index/lookup", body: self, as: Result.self)
+        try Task.checkCancellation()
+        guard result.snapshot == snapshot, result.excerpts.count <= 4, Set(result.excerpts).count == result.excerpts.count,
+              result.excerpts.allSatisfy({
+                  (1...240).contains($0.unicodeScalars.count) && !$0.allSatisfy(\.isWhitespace)
+              }) else {
+            throw ClientError.message("电脑返回的候选片段无效，请重新核对索引。")
+        }
+        return result
     }
 }
 

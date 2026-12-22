@@ -201,14 +201,63 @@ func TestIndexedChatEndToEndAndSources(t *testing.T) {
 	c.call("GET", path, nil, 409, nil)
 }
 
+func TestLookupIsReadOnlyAndUsesOnlyQueryEmbedding(t *testing.T) {
+	c, p := indexService(t)
+	s := readyIndex(c, p)
+	if !s.CanLookup {
+		t.Fatal("ready index did not enable human review")
+	}
+	query := "半夜想吃点东西"
+	path := "/v2/memory-index/lookup"
+	var out memory.Lookup
+	for _, invalid := range []string{"", "  ", strings.Repeat("词", retrieval.MaxQueryRunes+1), "Bearer " + strings.Repeat("x", 18)} {
+		c.call("POST", path, map[string]string{"snapshot": s.Snapshot, "q": invalid}, 400, nil)
+	}
+	c.call("POST", path, map[string]string{"snapshot": s.Snapshot, "q": query, "model": "other"}, 400, nil)
+	c.call("POST", path, map[string]string{"snapshot": s.Corpus, "q": query}, 409, nil)
+	if len(p.embeddings) != 0 {
+		t.Fatal("invalid lookup reached a model")
+	}
+	c.call("POST", path, map[string]string{"snapshot": s.Snapshot, "q": query}, 200, &out)
+	if !out.Semantic || out.Snapshot != s.Snapshot || !slices.Equal(out.Excerpts, []string{"加餐是面包"}) ||
+		len(p.embeddings) != 1 || !slices.Equal(<-p.embeddings, []string{query}) {
+		t.Fatal("wrong semantic lookup", out)
+	}
+	p.offline.Store(true)
+	c.call("POST", path, map[string]string{"snapshot": s.Snapshot, "q": "跑步"}, 200, &out)
+	if out.Semantic || !slices.Equal(out.Excerpts, []string{"早晨去跑步"}) {
+		t.Fatal("wrong lexical fallback", out)
+	}
+	c.call("POST", "/v2/memory-index/clear", map[string]string{"snapshot": s.Snapshot}, 200, nil)
+	c.call("POST", path, map[string]string{"snapshot": s.Snapshot, "q": query}, 409, nil)
+	for _, table := range []string{"records", "dream_sources"} {
+		var n int
+		if err := c.api.db.DB.QueryRow("SELECT count(*) FROM " + table).Scan(&n); err != nil || n != 0 || len(p.generated) != 0 {
+			t.Fatal("read-only query persisted or generated text", table, err, n)
+		}
+	}
+}
+
 func TestRevokeDoesNotWaitForBlockedIndex(t *testing.T) {
+	for _, action := range []string{"build", "lookup"} {
+		t.Run(action, func(t *testing.T) { revokeDuringIndexWork(t, action) })
+	}
+}
+
+func revokeDuringIndexWork(t *testing.T, action string) {
 	c, p := indexService(t)
 	c.call("POST", "/v2/memories", memory.Edit{Text: "早餐"}, 200, nil)
 	var s memory.IndexStatus
 	c.call("GET", "/v2/memory-index", nil, 200, &s)
+	payload := map[string]string{"snapshot": s.Snapshot}
+	if action == "lookup" {
+		c.call("POST", "/v2/memory-index/build", payload, 200, &s)
+		<-p.embeddings
+		payload = map[string]string{"snapshot": s.Snapshot, "q": "早餐"}
+	}
 	p.stallBuild.Store(true)
-	data, _ := json.Marshal(map[string]string{"snapshot": s.Snapshot})
-	req := httptest.NewRequest("POST", "/v2/memory-index/build", bytes.NewReader(data))
+	data, _ := json.Marshal(payload)
+	req := httptest.NewRequest("POST", "/v2/memory-index/"+action, bytes.NewReader(data))
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	res := httptest.NewRecorder()
 	done := make(chan struct{})

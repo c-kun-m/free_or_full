@@ -146,6 +146,12 @@ final class LocalFeatureTests: XCTestCase {
         try await apply(.build(initial))
         let built = try XCTUnwrap(index)
         XCTAssertEqual(built.indexed, 6)
+        let lookup = try XCTUnwrap(LocalMemoryLookup("清晨从哪里进", status: built))
+        let preview = try await lookup.run(using: api)
+        XCTAssertTrue(preview.semantic)
+        XCTAssertEqual(preview.excerpts, ["茶园 最早去南门"])
+        XCTAssertEqual(model.nextContext, .regular)
+        XCTAssertTrue(model.visibleChats.isEmpty)
         model.nextContext = .indexed(try XCTUnwrap(built.grant(for: target)))
         model.draft = "清晨从哪里进"
         await model.send()

@@ -210,6 +210,8 @@ func (a *API) allow(r *http.Request, owner string) bool {
 			key, limit = "revoke:"+owner, 5
 		case indexBuildRoute:
 			key, limit = "memory-index:"+owner, 12
+		case indexLookupRoute:
+			key, limit = "memory-lookup:"+owner, 30
 		case "POST /v2/image-chats":
 			key, limit = "images:"+owner, 12
 		case "GET /v2/changes", "POST /v2/changes", "POST /v2/operations":
@@ -310,7 +312,7 @@ func (a *API) route(pattern string, fn endpoint) {
 			return
 		}
 		gate := a.guard(owner)
-		if pattern != "GET /v1/events" && pattern != indexBuildRoute {
+		if pattern != "GET /v1/events" && pattern != indexBuildRoute && pattern != indexLookupRoute {
 			// A slow peer should not keep a read lease indefinitely.
 			_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(20 * time.Second))
 			if pattern == revokeRoute {

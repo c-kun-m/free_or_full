@@ -77,6 +77,7 @@ type IndexStatus struct {
 	Indexed    int    `json:"indexed"`
 	Stored     int    `json:"stored"`
 	Ready      bool   `json:"ready"`
+	CanLookup  bool   `json:"can_lookup,omitempty"`
 	Overflow   bool   `json:"overflow"`
 	Capacity   int    `json:"capacity"`
 	BuildLimit int    `json:"build_limit"`
@@ -141,6 +142,7 @@ func (i *VectorIndex) read(ctx context.Context, owner string) (*snapshot, error)
 		return nil, err
 	}
 	s.Ready = s.Enabled && !s.Overflow && s.Passages > 0 && s.Indexed == s.Passages
+	s.CanLookup = s.Ready
 	// Bind both one-turn retrieval and build/clear to the paired owner,
 	// selected models, eligible source versions and current index generation.
 	// A client may continue a short series of builds only if the sources

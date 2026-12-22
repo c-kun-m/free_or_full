@@ -89,6 +89,11 @@ def run(binary, rag_dir):
             build_ms = (time.perf_counter() - t) * 1000
             require(built["corpus"] == state["corpus"] and built["snapshot"] != state["snapshot"] and
                     built["indexed"] == 6 and built["ready"], "missing indexed passages")
+            lookup = {"snapshot": built["snapshot"], "q": EXACT if rag_dir else "清晨从哪里进"}
+            preview = phone.call("POST", INDEX + "/lookup", lookup)
+            require(built["can_lookup"] and preview["semantic"] and preview["snapshot"] == built["snapshot"] and
+                    preview["excerpts"][0] == DOCS[0] and not phone.call("GET", "/v1/snapshot")["chats"] and
+                    not models.index_answers, "wrong preview or unrequested chat")
             phone.call("POST", INDEX + "/clear", {"snapshot": state["snapshot"]}, 409)
 
         with companion(binary, temp, flags) as phone:
@@ -125,9 +130,10 @@ def run(binary, rag_dir):
         with companion(binary, temp, flags) as phone:
             phone.token = auth
             phone.call("GET", path, expected=409)
+            phone.call("POST", INDEX + "/lookup", lookup, 409)
             require(phone.call("GET", INDEX)["stored"] == 0, "stale vectors restored")
     counts = models.index_batches, models.index_queries, models.index_answers
-    require(counts == ((0, 0, 1) if rag_dir else (1, 1, 1)), "unexpected model calls or replay")
+    require(counts == ((0, 0, 1) if rag_dir else (1, 2, 1)), "unexpected model calls or replay")
     return dict(route=route, passages=built["indexed"], excerpts=len(sources), startAndPairMs=round(launch_ms, 1),
                 firstBuildMs=round(build_ms, 1), firstTurnAfterRestartMs=round(elapsed, 1),
                 restarts=3, simulatedAnswers=models.index_answers)

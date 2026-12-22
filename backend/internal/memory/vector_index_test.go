@@ -421,6 +421,40 @@ func TestVectorSourceAttributionCorruptionAndClearIsolation(t *testing.T) {
 	}
 }
 
+func TestCandidateLookupChecksOwnerContentAndEligibilityAfterRanking(t *testing.T) {
+	f := fixtureIndex(t)
+	secret := defaults()
+	secret.Private = true
+	f.add("a", "桑葚私有来源", &secret)
+	f.add("b", "桑葚来自别人的手机", nil)
+	for n := range 7 {
+		f.add("a", fmt.Sprintf("第%d条桑葚记录", n), nil)
+	}
+	s := f.build()
+	query := "深紫色的果实"
+	if _, err := f.index.Lookup(t.Context(), "b", s.Snapshot, query); !errors.Is(err, Conflict) {
+		t.Fatal("shared lookup snapshot", err)
+	}
+	result, err := f.index.Lookup(t.Context(), "a", s.Snapshot, query)
+	if err != nil || !result.Semantic || len(result.Excerpts) != 4 {
+		t.Fatal(result, err)
+	}
+	for _, text := range result.Excerpts {
+		if !strings.HasPrefix(text, "第") {
+			t.Fatal("private lookup result")
+		}
+	}
+	f.model.after = func() {
+		if _, err := f.index.Clear(t.Context(), "a", s.Snapshot); err != nil {
+			t.Fatal(err)
+		}
+	}
+	result, err = f.index.Lookup(t.Context(), "a", s.Snapshot, query)
+	if !errors.Is(err, Conflict) || len(result.Excerpts) != 0 {
+		t.Fatal("in-flight stale lookup", result, err)
+	}
+}
+
 func TestIndexCapacityAndConcurrentBuild(t *testing.T) {
 	f := fixtureIndex(t)
 	f.add("a", "归档", nil)

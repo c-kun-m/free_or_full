@@ -180,7 +180,7 @@ class SimulatorModels:
     def verified_counts(self):
         if (self.images, self.interrupt_images, self.rankings, self.answers) != (2, 1, 1, 1):
             raise ValueError('unexpected simulator model request counts')
-        if (self.index_batches, self.index_queries, self.index_answers) != (1, 1, 1):
+        if (self.index_batches, self.index_queries, self.index_answers) != (1, 2, 1):
             raise ValueError('unexpected simulator index request counts')
         return {'imageUploads': self.images, 'embeddingBatches': self.rankings, 'memoryAnswers': self.answers,
                 'indexBatches': self.index_batches, 'indexQueries': self.index_queries, 'indexAnswers': self.index_answers}

@@ -11,7 +11,32 @@ import (
 	"phoneassistant/internal/retrieval"
 )
 
-const indexBuildRoute = "POST /v2/memory-index/build"
+const (
+	indexBuildRoute  = "POST /v2/memory-index/build"
+	indexLookupRoute = "POST /v2/memory-index/lookup"
+)
+
+// Don't hold the device read lock across local inference. Revocation can
+// interrupt either operation. Never write a response after it takes effect.
+func (a *API) indexCall(w http.ResponseWriter, r *http.Request, owner string, budget time.Duration,
+	call func(context.Context) (any, error)) error {
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(budget + 2*time.Second))
+	g := a.guard(owner)
+	ctx, cancel := context.WithTimeout(r.Context(), budget)
+	defer cancel()
+	stop := context.AfterFunc(g.ctx, cancel)
+	defer stop()
+	result, err := call(ctx)
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	if g.revoked {
+		return &harness.Fault{Code: 401, Message: "设备已解绑"}
+	}
+	if ctx.Err() != nil {
+		return indexError(ctx.Err())
+	}
+	return reply(w, 200, result, indexError(err))
+}
 
 func indexError(err error) error {
 	switch {
@@ -47,25 +72,25 @@ func (a *API) registerIndex() {
 		return reply(w, 200, s, indexError(err))
 	})
 	a.route(indexBuildRoute, func(w http.ResponseWriter, r *http.Request, owner string) error {
-		// Do not hold a device read lock across local inference. Revocation
-		// cancels the work, and its database trigger also erases the vectors.
-		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(25 * time.Second))
 		var cmd consent
 		if !decode(r, &cmd) {
 			return harness.ErrInvalid
 		}
-		g := a.guard(owner)
-		ctx, cancel := context.WithCancel(r.Context())
-		defer cancel()
-		stop := context.AfterFunc(g.ctx, cancel)
-		defer stop()
-		s, err := index.Build(ctx, owner, cmd.Snapshot)
-		g.mu.RLock()
-		defer g.mu.RUnlock()
-		if g.revoked {
-			return &harness.Fault{Code: 401, Message: "设备已解绑"}
+		return a.indexCall(w, r, owner, 17*time.Second, func(ctx context.Context) (any, error) {
+			return index.Build(ctx, owner, cmd.Snapshot)
+		})
+	})
+	a.route(indexLookupRoute, func(w http.ResponseWriter, r *http.Request, owner string) error {
+		var cmd struct {
+			Snapshot string `json:"snapshot"`
+			Query    string `json:"q"`
 		}
-		return reply(w, 200, s, indexError(err))
+		if !decode(r, &cmd) {
+			return harness.ErrInvalid
+		}
+		return a.indexCall(w, r, owner, 5*time.Second, func(ctx context.Context) (any, error) {
+			return index.Lookup(ctx, owner, cmd.Snapshot, cmd.Query)
+		})
 	})
 	a.route("GET /v2/memory-index/sources/{id}", func(w http.ResponseWriter, r *http.Request, owner string) error {
 		rec, err := a.db.Get(owner, "chat", r.PathValue("id"))

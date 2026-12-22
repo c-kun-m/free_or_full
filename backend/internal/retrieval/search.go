@@ -39,6 +39,16 @@ type Result struct {
 // optimization. Never retry on an authorization failure or caller cancellation.
 // If only the model times out, run BM25 over the same authorized passages.
 func Search(ctx context.Context, r Request) (Result, error) {
+	return search(ctx, r, false)
+}
+
+// Browse returns potential matches for human inspection only. Never use
+// these unverified neighbors as evidence in a generation request.
+func Browse(ctx context.Context, r Request) (Result, error) {
+	return search(ctx, r, true)
+}
+
+func search(ctx context.Context, r Request, browsing bool) (Result, error) {
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
@@ -50,7 +60,7 @@ func Search(ctx context.Context, r Request) (Result, error) {
 	}
 	if r.Model != nil && r.Revision != "" && ValidQuery(r.Query) {
 		attempt, stop := context.WithTimeout(ctx, QueryBudget)
-		result, err := denseSearch(attempt, r)
+		result, err := denseSearch(attempt, r, browsing)
 		stop()
 		if ctx.Err() != nil {
 			return Result{}, ctx.Err()
@@ -69,10 +79,32 @@ func Search(ctx context.Context, r Request) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	if browsing {
+		return Result{Hits: neighbors(r, ranked)}, ctx.Err()
+	}
 	return Result{Hits: Select(r, Shortlist(consistent(r, ranked), r.Passages), false, false)}, ctx.Err()
 }
 
-func denseSearch(ctx context.Context, r Request) (Result, error) {
+func neighbors(r Request, ranked []Hit) []Hit {
+	limit := min(r.Limit, 4)
+	seenSource, seenText := map[string]bool{}, map[string]bool{}
+	var out []Hit
+	for _, h := range ranked {
+		p := r.Passages[h.Index]
+		if h.CodeRequired && !h.CodeMatch || seenSource[p.Source] || seenText[p.Text] {
+			continue
+		}
+		out = append(out, h)
+		seenSource[p.Source] = true
+		seenText[p.Text] = true
+		if len(out) == limit {
+			break
+		}
+	}
+	return out
+}
+
+func denseSearch(ctx context.Context, r Request, browsing bool) (Result, error) {
 	input := QueryInput(r.Model.ModelsForIndex().Vector, r.Query)
 	vector, err := EncodeBatch(ctx, r.Model, r.Revision, []string{input}, r.Allowed)
 	if err != nil {
@@ -81,6 +113,9 @@ func denseSearch(ctx context.Context, r Request) (Result, error) {
 	ranked, err := Rank(ctx, r.Query, r.Passages, vector[0], Strategy)
 	if err != nil {
 		return Result{}, err
+	}
+	if browsing {
+		return Result{Hits: neighbors(r, ranked), Dense: true}, ctx.Err()
 	}
 	candidates := Shortlist(consistent(r, ranked), r.Passages)
 	paired := false

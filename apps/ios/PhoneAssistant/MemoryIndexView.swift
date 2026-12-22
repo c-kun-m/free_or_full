@@ -11,6 +11,13 @@ struct MemoryIndexView: View {
     @State private var confirmation: IndexAction?
     @State private var issue: String?
     @State private var notice: String?
+    @State private var lookup: LookupOffer?
+
+    private struct LookupOffer: Identifiable {
+        let status: MemoryIndexStatus
+        let initial: String
+        var id: String { status.snapshot }
+    }
 
     private var available: Bool {
         scenePhase == .active && generation == model.connectionGeneration && model.supportsMemoryIndex &&
@@ -24,6 +31,16 @@ struct MemoryIndexView: View {
                 if let notice { Text(notice).foregroundStyle(.secondary) }
                 if let status {
                     overview(status)
+                    if status.ready, status.can_lookup == true, request == nil {
+                        Section {
+                            Button("只在本地查原文", systemImage: "doc.text.magnifyingglass") {
+                                guard available, self.status == status, request == nil else { return }
+                                lookup = LookupOffer(status: status, initial: target == nil ? "" : model.draft)
+                            }.accessibilityIdentifier("openIndexLookup")
+                        } footer: {
+                            Text("查看相似片段，不调用回答模型，不写入聊天记录。")
+                        }
+                    }
                     if let target, let grant = status.grant(for: target), request == nil {
                         grantSection(target, grant: grant, status: status)
                     }
@@ -47,6 +64,9 @@ struct MemoryIndexView: View {
         }
         .navigationTitle("记忆索引")
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(item: $lookup) { offer in
+            MemoryLookupView(status: offer.status, generation: generation, initial: offer.initial)
+        }
         .toolbar {
             if target != nil {
                 ToolbarItem(placement: .cancellationAction) {
