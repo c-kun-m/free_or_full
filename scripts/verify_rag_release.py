@@ -31,6 +31,11 @@ def decisions(record):
     return [rows[key] for key in sorted(rows)]
 
 
+def fingerprint(decisions_in_order):
+    return dict(turns=len(decisions_in_order), decisionSha256=hashlib.sha256(
+        canonical(decisions_in_order).encode()).hexdigest())
+
+
 def check(reference, current, name):
     a = decisions(reference)
     b = decisions(current)
@@ -39,7 +44,7 @@ def check(reference, current, name):
         changed = sorted(key for key in before.keys() | after.keys()
                          if key not in before or key not in after or canonical(before[key]) != canonical(after[key]))
         require(not changed, f"different {name} decision at {before['id']} in {changed}")
-    return dict(turns=len(a), decisionSha256=hashlib.sha256(canonical(b).encode()).hexdigest())
+    return fingerprint(b)
 
 
 def cross_platform(left, right):
@@ -63,7 +68,10 @@ def cross_platform(left, right):
             membership = set(x) != set(y)
             counts["membership" if membership else "orderOnly"] += 1
             counts["empty"] += bool(x) != bool(y)
-            changes.append(dict(question=key, primary=x, secondary=y))
+            # Preserve the exact join between a candidate and its logit for
+            # questions where delivery changed. Do not treat scores as probabilities.
+            changes.append(dict(question=key, primary=x, secondary=y,
+                                secondaryCandidates=other["pair_refs"], secondaryScores=other["logits"]))
     require(counts["queries"] > 0, "missing indexed trials")
     return dict(counts=counts, changes=changes)
 

@@ -40,6 +40,8 @@ class ReleaseDecisions(unittest.TestCase):
         self.assertEqual(diff["counts"], dict(queries=4, rawOrder=0, pairInputs=0, scores=1, route=1,
                                               empty=1, membership=2, orderOnly=1))
         self.assertEqual(len(diff["changes"]), 3)
+        self.assertEqual(diff["changes"][1]["secondaryCandidates"], [1, 2])
+        self.assertEqual(diff["changes"][1]["secondaryScores"], [.99, .51])
         with self.assertRaisesRegex(ValueError, "revision"):
             release.cross_platform(a, dict(b, revision="different"))
         b["run"]["events"][-1]["refs"] = [2]

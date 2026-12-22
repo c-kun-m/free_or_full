@@ -1,10 +1,11 @@
+import copy
 import json
 import re
 import unittest
 
-from eval_rag import COHORTS, ORDERS
-from render_rag import MARKER, PAGE, PLANS, encode, payload, render
-from verify_rag import DEFAULT, verify
+from eval_rag import COHORTS, ORDERS, references
+from render_rag import MARKER, PAGE, PLANS, encode, paired_evidence, payload, render, token_summary
+from verify_rag import DEFAULT, load, verify
 
 
 class OfflineReview(unittest.TestCase):
@@ -36,8 +37,8 @@ class OfflineReview(unittest.TestCase):
             group = self.data["runs"][cohort]
             rows = group["rows"]
             self.assertEqual(len({r["id"] for r in rows}), len(rows))
-            for key in PLANS:
-                stats = group["stats"][key]
+            for key in (*PLANS, "apple"):
+                stats = group["stats"][key] if key != "apple" else group["paired"]["secondary"]
                 refs = [(set(row["want"]), set(row["methods"][key]["s"])) for row in rows]
                 self.assertEqual(stats["hit"], sum(bool(want) and want <= got for want, got in refs))
                 self.assertEqual(stats["wrong"], sum(not want and bool(got) for want, got in refs))
@@ -50,6 +51,42 @@ class OfflineReview(unittest.TestCase):
                 self.assertEqual(orders[key]["4"]["hit"], sum(bool(w) and w <= g for w, g in refs))
                 self.assertEqual(orders[key]["4"]["wrong"], sum(not w and bool(g) for w, g in refs))
             self.assertEqual(group["stats"]["indexed"]["total"], len(rows))
+
+    def test_compare_the_same_candidates_and_reject_unmatched_evidence(self):
+        cases = references("fresh")
+        source = load(DEFAULT/"local-fresh.json")
+        report = load(DEFAULT.with_name("v011-platforms.json"))["comparison"]["fresh"]
+        changed = [r for r in self.data["runs"]["fresh"]["rows"] if r["pairs"]["mac"] is not None]
+        self.assertEqual({r["id"] for r in changed}, {"fresh/Q04", "fresh/Q16", "fresh/Q81"})
+        shoe = next(r for r in changed if r["id"] == "fresh/Q16")
+        self.assertEqual(shoe["want"], shoe["methods"]["indexed"]["s"])
+        self.assertEqual(shoe["methods"]["apple"]["s"], [])
+        self.assertGreater(shoe["pairs"]["win"][0], -1)
+        self.assertLess(shoe["pairs"]["mac"][0], -1)
+        for key in ("primary", "secondary", "secondaryScores", "secondaryCandidates"):
+            with self.subTest(key=key):
+                bad = copy.deepcopy(report)
+                bad["changes"][0][key].pop()
+                with self.assertRaises(ValueError):
+                    paired_evidence(cases, source, bad)
+        report["counts"]["rawOrder"] = 1
+        with self.assertRaises(ValueError):
+            paired_evidence(cases, source, report)
+
+    def test_offline_token_table_and_changed_input(self):
+        stats = self.data["runs"]["fresh"]["stats"]
+        self.assertEqual(stats["indexed"]["tokens"]["added"], 2480)
+        self.assertEqual(stats["baseline"]["tokens"]["added"], 3966)
+        tokens = load(DEFAULT.with_name("v011-tokens.json"))
+        summary = load(DEFAULT/"summary.json")
+        for field in ("receiptSha256", "counts"):
+            trial = copy.deepcopy(tokens)
+            if field == "receiptSha256":
+                trial["receiptSha256"]["local-fresh"] = "unknown"
+            else:
+                trial["results"]["local-fresh"]["totals"]["indexed"]["added"] += 1
+            with self.assertRaises(ValueError):
+                token_summary(trial, "local-fresh", summary, 84)
 
 
 if __name__ == "__main__":
