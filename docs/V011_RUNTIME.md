@@ -33,6 +33,10 @@ Mac 60 次追问全部与独立结果一致。合计 50 次保留进程的追问
 
 Mac 的真实 BGE 和故意迟到的模拟向量服务各跑 15 次，三种方式分别 5 次。回答端合计只收到 30 个追问，取消的原问题在当前消息和历史里出现 0 次。真实 BGE 下停止确认或替代请求确认耗时 0.47–2.02 毫秒，从停止或替代开始到合成追问回答完成为 325–342 毫秒，含长干扰片段与轮询。真实 BGE 的测试在接口确认运行中后叫停，内部具体执行到哪个算子无法仅凭 API 判断。上方模型级测试与这项验证互补。
 
+### DeepSeek 配置与只读预览
+
+用占位环境变量、自建临时数据库和真实 BGE 启动，在 Mac 上核对了 Flash 和 Pro 两个入口、个人记忆与指定公开文档隔离。67 条合成记录中 1 条私密、1 条暂定，允许建立索引的 65 条分成 64 和 1 两批。只建完一批不能查询。改一条后旧授权失效，只需补一条。再把该条设为私密，剩余 64 条仍能查询，旧段落和私密原文都未返回。清除后索引为零，原始资料保留。此项不发聊天请求，不验证云端密钥是否有效。
+
 ## 四个配对同时使用
 
 [长测](../backend/internal/providers/rag_load_test.go)使用真实本地检索、SQLite 和 `Harness.Submit`，由合成回答端检查请求。每个独立配对有 128 条记忆，每轮四个请求并发，1,200 轮目标间隔 3 秒。最后一轮开始在第 3,597 秒附近。共 2,400 次自动检索、1,200 次预览后手选、1,200 次不存在的编号。每次提交再以同一 ID 重试，核对未重复生成。期间更新 150 条资料，旧授权必须失效，一次只补算一条变更。
@@ -65,6 +69,7 @@ Mac 的真实 BGE 和故意迟到的模拟向量服务各跑 15 次，三种方�
 python -B scripts/eval_rag_resident.py --rag-dir .local/rag --repeats 20
 python -B scripts/eval_rag_interrupt.py --rag-dir .local/rag --rounds 10 --output .local/check-interrupt
 python -B scripts/eval_rag_interrupt.py --replay .local/check-interrupt
+python -B scripts/check-rag-flow.py --binary .local/assistant --rag-dir .local/rag --preview-only
 python -B scripts/check-rag-flow.py --binary .local/assistant --rag-dir .local/rag
 python -B scripts/check-rag-stop.py --binary .local/assistant --rounds 5
 python -B scripts/check-rag-stop.py --binary .local/assistant --rounds 5 --rag-dir .local/rag

@@ -40,12 +40,15 @@ class Fixture(SimulatorModels):
 
 
 @contextmanager
-def companion(binary, temp, flags):
+def companion(binary, temp, flags, *, preview_only=False):
     data = temp / "live"
     env = {key: os.environ[key] for key in ("SYSTEMROOT", "WINDIR") if key in os.environ}
     env.update(HOME=str(temp), USERPROFILE=str(temp), TEMP=str(temp), TMP=str(temp), TMPDIR=str(temp),
                PATH=os.defpath)
-    args = [str(binary), "--listen", "127.0.0.1:0", "--data", str(data), "--ollama-local", "pa-eye:1", *flags]
+    if preview_only:
+        env["ds-apikey"] = "synthetic-offline-preview-do-not-use"
+    models = [] if preview_only else ["--ollama-local", "pa-eye:1"]
+    args = [str(binary), "--listen", "127.0.0.1:0", "--data", str(data), *models, *flags]
     with subprocess.Popen(args, cwd=temp, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as host:
         timer = threading.Timer(75, host.kill)
@@ -156,12 +159,85 @@ def run(binary, rag_dir):
                 restarts=3, selectedTurnMs=round(choice_ms, 1), simulatedAnswers=models.index_answers)
 
 
+def preview_only(binary, rag_dir):
+    """Default DeepSeek capabilities with a dummy key. No chat or generation request."""
+    binary = binary.resolve(strict=True)
+    defaults = ["deepseek/deepseek-flash", "deepseek/deepseek-v4-pro"]
+    secret_profile = dict(kind="fact", importance=1, certainty="explicit", private=True, tags=[])
+    old, updated = "青谷茶园清晨从南门入园。", "青谷茶园清晨改从西门入园。"
+    question = "青谷茶园清晨从哪里进？"
+    with tempfile.TemporaryDirectory(prefix="pa-preview-") as work:
+        temp = Path(work)
+        library = temp/"public"
+        library.mkdir()
+        (library/"museum.md").write_text("# 展馆\n只有展馆售卖雨衣。", encoding="utf-8")
+        flags = ["--rag-dir", str(rag_dir.resolve(strict=True)), "--research-dir", str(library), "--research-index"]
+        with companion(binary, temp, flags, preview_only=True) as phone:
+            info = phone.call("GET", "/v1/info")["assistant"]
+            require(info.get("chat_models") == defaults and info.get("indexed_models") == defaults and
+                    info.get("memory_selection") and info.get("library_index"), "missing DeepSeek capabilities")
+            for number in range(64):
+                phone.call("POST", "/v2/memories", {"text": f"晚间散步路线从第{number+1}号楼出发。"})
+            entry = phone.call("POST", "/v2/memories", {"text": old})
+            hidden = "青谷茶园清晨从北门入园。"
+            phone.call("POST", "/v2/memories", {"text": hidden, "profile": secret_profile})
+            phone.call("POST", "/v2/memories", {"text": "青谷茶园可能从东门进。",
+                       "profile": dict(secret_profile, private=False, certainty="tentative")})
+            state = phone.call("GET", INDEX)
+            require(state["eligible"] == state["passages"] == 65 and state["stored"] == 0,
+                    "wrong eligible set or automatic build")
+
+            def update(s):
+                return phone.call("POST", INDEX+"/build", {"snapshot": s["snapshot"]})
+
+            def query(s, status=200):
+                return phone.call("POST", INDEX+"/lookup", dict(snapshot=s["snapshot"], q=question), status)
+
+            one = update(state)
+            require(one["indexed"] == 64 and not one["ready"] and one["corpus"] == state["corpus"],
+                    "partial index reported as complete")
+            query(one, 409)
+            built = update(one)
+            require(built["indexed"] == 65 and built["ready"] and built["corpus"] == state["corpus"],
+                    "second batch did not complete")
+            match = query(built)
+            require(match["semantic"] and match["excerpts"][0] == old and hidden not in match["excerpts"],
+                    "wrong local preview")
+            path = "/v2/memories/" + entry["id"]
+            changed = phone.call("PUT", path, {"version": entry["version"], "text": updated})
+            query(built, 409)
+            edited = phone.call("GET", INDEX)
+            require(edited["indexed"] == edited["stored"] == 64 and not edited["ready"]
+                    and edited["corpus"] != built["corpus"], "edit failed to invalidate exactly one passage")
+            new = update(edited)
+            match = query(new)
+            require(match["semantic"] and match["excerpts"][0] == updated and old not in match["excerpts"],
+                    "stale content in refreshed results")
+            phone.call("PUT", path, {"version": changed["version"], "text": updated, "profile": secret_profile})
+            query(new, 409)
+            private = phone.call("GET", INDEX)
+            require(private["ready"] and private["eligible"] == private["stored"] == private["indexed"] == 64,
+                    "new private record retained its vector")
+            remaining = query(private)
+            require(remaining["semantic"] and all("茶园" not in s and "展馆" not in s for s in remaining["excerpts"]),
+                    "private, tentative or library content crossed the preview boundary")
+            require(not phone.call("GET", "/v1/snapshot")["chats"], "local previews created chat history")
+            last = phone.call("POST", INDEX+"/clear", {"snapshot": private["snapshot"]})
+            require(last["eligible"] == 64 and last["stored"] == 0, "clear damaged originals")
+    return dict(configured=defaults, localPreview=True, libraryIsolated=True, batches=[64, 1], edits=1,
+                staleOrPartialRejected=3, privateAfterEdit=True, remainingVectors=0, chats=0)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, required=True, help="a trusted, locally built companion")
     parser.add_argument("--rag-dir", type=Path, help="real offline BGE installation instead of simulated vectors")
+    parser.add_argument("--preview-only", action="store_true", help="test DeepSeek configuration with a dummy key and no chat")
     args = parser.parse_args()
+    if args.preview_only and not args.rag_dir:
+        parser.error("--preview-only requires --rag-dir")
     try:
-        print(json.dumps(run(args.binary, args.rag_dir), ensure_ascii=True))
+        execute = preview_only if args.preview_only else run
+        print(json.dumps(execute(args.binary, args.rag_dir), ensure_ascii=True))
     except CheckError as exc:
         parser.exit(1, "Check failed: " + str(exc) + "\n")
