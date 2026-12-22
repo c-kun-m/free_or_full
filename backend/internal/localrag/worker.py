@@ -18,6 +18,20 @@ def reply(result):
     sys.stdout.buffer.flush()
 
 
+def cpu_session(data, options):
+    session = ort.InferenceSession(data, options, providers=["CPUExecutionProvider"])
+    if session.get_providers() != ["CPUExecutionProvider"]:
+        raise ValueError("unexpected provider")
+    session.disable_fallback()
+    # ORT 1.23.2 keeps the serialized bytes for provider reconfiguration.
+    # These pinned ONNX (not ORT-format) graphs are parsed synchronously.
+    # We never change providers. Drop only that exact, redundant reference
+    # and keep a conservative default when updating the runtime.
+    if ort.__version__ == "1.23.2" and getattr(session, "_model_bytes", None) is data:
+        session._model_bytes = None
+    return session
+
+
 def load_models(manifest):
     if manifest["packages"] != {
         "numpy": np.__version__,
@@ -31,7 +45,8 @@ def load_models(manifest):
     options.inter_op_num_threads = 1
     options.log_severity_level = 4
     options.add_session_config_entry("session.intra_op.allow_spinning", "0")
-    for spec in manifest["files"]:
+    # Load the largest graph before the other models consume resident memory.
+    for spec in sorted(manifest["files"], key=lambda f: -f["size"]):
         path = Path(spec["path"])
         if path.is_symlink() or path.stat().st_size != spec["size"]:
             raise ValueError("unexpected file")
@@ -40,9 +55,7 @@ def load_models(manifest):
             raise ValueError("wrong release")
         # Use exactly the verified bytes. No third-party Python model code.
         if path.suffix == ".onnx":
-            models[path.parent.name] = ort.InferenceSession(
-                data, options, providers=["CPUExecutionProvider"]
-            )
+            models[path.parent.name] = cpu_session(data, options)
         else:
             tok = tokenizers.Tokenizer.from_buffer(data)
             tok.no_truncation()
