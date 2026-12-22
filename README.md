@@ -1,6 +1,6 @@
 # 小管家 · Phone Assistant 0.11.0
 
-**[索引混合检索使用指南](docs/V011_RAG.md)**　[开发报告](docs/V011_REPORT.md)　[逐题对照](docs/V011_REVIEW.html)　[八小时开发计划](docs/RAG_8H_PLAN.md)
+**[索引混合检索使用指南](docs/V011_RAG.md)**　[开发报告](docs/V011_REPORT.md)　[逐题对照](docs/V011_REVIEW.html)　[中文长文验证](docs/V011_TRANSFER.md)　[八小时开发计划](docs/RAG_8H_PLAN.md)
 
 **[足迹地图与主动建议](docs/V010_FOOTPRINTS.md)**　[0.10 测试报告](docs/V010_VALIDATION.md)　[离线真机记录表](docs/V010_FIELD_TEST.html)　[十小时开发方案](docs/FOOTPRINTS_AGENT_10H_PLAN.md)
 
@@ -8,7 +8,9 @@
 
 这是一个可独立打开的 SwiftUI 手机 App。账本、事项统计、支付截图识别、行程、闹钟与表情包可以在未配对时使用。电脑上的自研 Go Harness 负责模型对话、长期记忆、定时整理、人格成长和受限的研究目标。聊天和后台分析分别选模型，后台计费、聊天采集、账本同步、联网和只读 Codex 委托均需主动开启。无需 Siri。
 
-**只想找回一句记忆时**，在「记忆 → 电脑上的记忆索引」查原文。需要助手回答时，可以让它自动找依据，也可以先在聊天框写好问题，再点「普通消息 → 本次用索引混合检索（实验）」勾选要发出的原文。只授权这一问。默认关闭，手机不保存向量库。Windows 在项目根目录用 `python -B scripts/setup_rag.py` 安装，`.\scripts\start-deepseek.ps1 -RagDir .local/rag` 启动。Mac 用法、隐私范围与常见问题见[图文指南](docs/V011_RAG.md)。
+**只想找回一句记忆时**，在「记忆 → 电脑上的记忆索引」查原文。需要助手回答时，可以让它自动找依据，也可以先在聊天框写好问题，再点「普通消息 → 本次用索引混合检索（实验）」勾选要发出的原文。只授权这一问。默认关闭，手机不保存向量库。
+
+Windows 在项目根目录用 `python -B scripts/setup_rag.py` 安装，`python -B scripts/setup_rag.py --probe` 在本机测试向量与重排，`.\scripts\start-deepseek.ps1 -RagDir .local/rag` 启动。默认地址仅适用于本机。iPhone 私网连接、Mac 用法、隐私范围和常见问题见[图文指南](docs/V011_RAG.md)。
 
 **打开「今日 → 足迹地图」。** 搜索、长按落点或按当前位置收藏一家店，保存文字、照片和视频。试试「收藏这里，下次坐窗边」「在收藏里搜窗边」「我上次去杭州是哪天」「上个月去过哪些城市」。地图顶部点「回顾」按日、周、月或年查看到访。查询已保存的足迹无需电脑。联网搜索和城市解析使用 Apple 地图服务。默认先核对新城市，后台到访、自动点亮、附近推荐与研究提醒分别开启。
 

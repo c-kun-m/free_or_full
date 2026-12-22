@@ -25,7 +25,7 @@
 
 ```powershell
 python -B scripts/setup_rag.py
-python -B scripts/setup_rag.py --check
+python -B scripts/setup_rag.py --probe
 .\scripts\start-deepseek.ps1 -RagDir .local/rag
 ```
 
@@ -35,7 +35,7 @@ python -B scripts/setup_rag.py --check
 
 ```bash
 python3 -B scripts/setup_rag.py
-python3 -B scripts/setup_rag.py --check
+python3 -B scripts/setup_rag.py --probe
 bash scripts/start-deepseek.sh --rag-dir "$PWD/.local/rag"
 ```
 
@@ -46,6 +46,12 @@ bash scripts/start-deepseek.sh --rag-dir "$PWD/.local/rag"
 如果另一台电脑已经装好，目标电脑访问 Hugging Face 又很慢，可以只复制 `small/model.onnx`、`small/tokenizer.json`、`rerank/model_int8.onnx`、`rerank/tokenizer.json` 到目标电脑专用安装目录中的对应位置。随后运行第一、二行，安装器会在目标机新建 Python 环境，逐文件校验并复用匹配的权重。此法仍需取得 Python 依赖。切勿复制 `py` 虚拟环境、个人数据目录、密钥、证书或整棵 `.local`。本次 Mac 联调采用了这个方法。
 
 **连接手机**。默认 `127.0.0.1:4319` 只供同机使用，适合同机模拟器。iPhone 要使用手机能访问的电脑私网地址。Windows 在启动命令加 `-Listen '电脑私网地址:4319'`，Mac 加 `--listen '电脑私网地址:4319'`。替换成实际地址，只对可信私网开放。手机按[配对步骤](V09_DEEPSEEK.md)核对地址、指纹和一次性配对码。0.11 的索引入口需要电脑和 App 都支持新版协议。
+
+### 配对前确认两套模型都能工作
+
+第二行的 `--probe` 会先核对版本和四份文件，再在电脑 CPU 载入两套模型。它用「去哪里领门禁卡」对照门禁卡领取处和晚饭饮料两段示例，检查向量维度、数值和排序，再确认重排结果。两次都把领取处排在前面才通过。看到 `Verified offline CPU inference` 时，后面的三个数字是该次加载、向量编码和重排所花的毫秒数。它不打开个人数据库、不调用回答模型，也不需要密钥或网络。进程结束即释放这次自检使用的模型内存。
+
+如果电脑内存紧张，先用 `--check` 替代 `--probe`，它只核对文件和软件包版本。自检会另起模型进程，建议在电脑服务启动前执行。缺少文件时需先运行第一行安装。若文件完整、推理加载仍失败，检查本机原生依赖、可用内存与 Python 版本。
 
 ## 手机上试一遍
 
