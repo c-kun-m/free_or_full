@@ -58,6 +58,77 @@ final class ReleaseFlowUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["已停止回答"].firstMatch.waitForExistence(timeout: 8))
         XCTAssertFalse(app.buttons["打断回答"].exists)
         print("Release check reopened")
+        if offlineIndex { checkNeighbors(app, context: context) }
+    }
+
+    // Only the real BGE test uses a long seventh note. The simulated embedding
+    // service still checks the original six exact values and request count.
+    @MainActor
+    private func checkNeighbors(_ app: XCUIApplication, context: XCUIElement) {
+        app.tabBars.buttons["记忆"].tap()
+        let add = app.buttons["记住一件事或安排整理"]
+        XCTAssertTrue(add.waitForExistence(timeout: 6))
+        if !add.isHittable { app.swipeDown() }
+        add.tap()
+        let editor = app.textFields.firstMatch
+        XCTAssertTrue(editor.waitForExistence(timeout: 6))
+        let question = "天文馆观星笔记"
+        let note = question + "。从展台取一张星图。" + String(repeating: "参观者沿着走廊依次参观展柜。", count: 18)
+            + "闭馆后在北门坐车。"
+        editor.tap()
+        editor.typeText(note)
+        XCTAssertTrue((editor.value as? String) == note)
+        let save = app.buttons["确认保存"]
+        XCTAssertTrue(save.isEnabled)
+        save.tap()
+        XCTAssertTrue(save.waitForNonExistence(timeout: 8))
+        app.tabBars.buttons["聊天"].tap()
+        app.buttons["聊天记录"].tap()
+        let fresh = app.buttons["新建聊天"]
+        XCTAssertTrue(fresh.waitForExistence(timeout: 5))
+        fresh.tap()
+        XCTAssertTrue(app.staticTexts["有什么可以帮你？"].waitForExistence(timeout: 6))
+        enter(question, in: app.descendants(matching: .any)["messageInput"].firstMatch)
+        func tap(_ id: String) {
+            let control = app.buttons[id]
+            for _ in 0..<3 {
+                if control.waitForExistence(timeout: 2.5) && control.isEnabled && control.isHittable { break }
+                app.swipeUp()
+            }
+            XCTAssertTrue(control.isHittable && control.isEnabled, id)
+            control.tap()
+        }
+        context.tap()
+        tap("chooseIndexedMemory")
+        tap("buildMemoryIndex")
+        let confirm = app.alerts.firstMatch.buttons["在电脑上更新"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 6))
+        confirm.tap()
+        tap("openIndexLookup")
+        tap("runIndexLookup")
+        let candidate = app.staticTexts["indexCandidate0"]
+        XCTAssertTrue(candidate.waitForExistence(timeout: 6))
+        XCTAssertTrue(candidate.label.hasPrefix(question))
+        let pick = app.buttons["pickIndexCandidate0"]
+        tap("pickIndexCandidate0")
+        XCTAssertTrue(pick.label.hasPrefix("取消选择"))
+        XCTAssertFalse(app.buttons["indexPrevious0"].isEnabled)
+        tap("indexNext0")
+        let last = NSPredicate(format: "label ENDSWITH %@", "闭馆后在北门坐车。")
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: last, evaluatedWith: candidate)], timeout: 7), .completed)
+        XCTAssertTrue(pick.waitForExistence(timeout: 5))
+        XCTAssertTrue(pick.label.hasPrefix("选择"))
+        XCTAssertFalse(app.buttons["indexNext0"].isEnabled)
+        XCTAssertFalse(candidate.label.contains(question))
+        tap("indexPrevious0")
+        let first = NSPredicate(format: "label BEGINSWITH %@", question)
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: first, evaluatedWith: candidate)], timeout: 7), .completed)
+        XCTAssertTrue(pick.label.hasPrefix("选择"))
+        app.buttons["closeIndexLookup"].tap()
+        XCTAssertTrue(app.buttons["closeMemoryIndex"].waitForExistence(timeout: 6))
+        app.buttons["closeMemoryIndex"].tap()
+        XCTAssertTrue(context.waitForExistence(timeout: 6))
+        XCTAssertTrue(context.label.contains("普通消息"))
     }
 
     @MainActor
