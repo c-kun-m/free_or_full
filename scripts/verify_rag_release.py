@@ -5,7 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from eval_rag import COHORTS
+from eval_rag import COHORTS, meets_plan
 import verify_rag as main_review
 from verify_rag import canonical, load, measured, require
 import verify_rag_parts as parts
@@ -42,10 +42,47 @@ def check(reference, current, name):
     return dict(turns=len(a), decisionSha256=hashlib.sha256(canonical(b).encode()).hexdigest())
 
 
-def verify(prefix, scale=None):
+def cross_platform(left, right):
+    """Distinguish changed neighbors, reranker inputs, membership and order."""
+    require(left["revision"] == right["revision"], "different source revisions")
+    a, b = parts.turns(left), parts.turns(right)
+    require(a and a.keys() == b.keys(), "unpaired queries")
+    counts = dict(queries=0, rawOrder=0, pairInputs=0, scores=0, route=0, empty=0, membership=0, orderOnly=0)
+    changes = []
+    for key, method in sorted(a):
+        first, other = a[key, method], b[key, method]
+        if method != "indexed":
+            require(first["refs"] == other["refs"] and first["route"] == other["route"], "control changed")
+            continue
+        counts["queries"] += 1
+        for field, name in (("ranks", "rawOrder"), ("pair_refs", "pairInputs"), ("logits", "scores"),
+                            ("route", "route")):
+            counts[name] += first[field] != other[field]
+        x, y = first["refs"], other["refs"]
+        if x != y:
+            membership = set(x) != set(y)
+            counts["membership" if membership else "orderOnly"] += 1
+            counts["empty"] += bool(x) != bool(y)
+            changes.append(dict(question=key, primary=x, secondary=y))
+    require(counts["queries"] > 0, "missing indexed trials")
+    return dict(counts=counts, changes=changes)
+
+
+def profile(name, record):
+    table = main_review.evaluate(name, record)
+    if name == "after":
+        return {key: dict(buildMs=value["index"]["build_ms"], previewP95=value["preview"]["p95"],
+                          chatP95=value["chat"]["p95"], chatMax=value["chat"]["maximum"])
+                for key, value in table["results"].items()}
+    row = table["totals"]["indexed"]
+    return {k: row[k] for k in ("positive", "negative", "hit", "first", "wrong", "strict", "extra", "p50", "p95")}
+
+
+def verify(prefix, scale=None, other_prefix=None, other_scale=None):
     main_review.verify(main_review.DEFAULT)
     parts.verify()
-    results = {}
+    results, comparison = {}, {}
+    require(not other_scale or (scale and other_prefix), "secondary scale needs paired inputs")
     revisions = set()
     for suite in parts.SETS:
         source = load(parts.FOLDER / ("reference-" + suite + ".json"))
@@ -55,17 +92,40 @@ def verify(prefix, scale=None):
         live = measured("local-" + suite, prefix.with_name(prefix.name + "-" + suite))
         results[suite] = check(source, live, suite)
         revisions.add(live["revision"])
+        if other_prefix:
+            name = "local-" + suite
+            second = measured(name, other_prefix.with_name(other_prefix.name + "-" + suite))
+            comparison[suite] = dict(**cross_platform(live, second), primary=profile(name, live),
+                                     secondary=profile(name, second))
+            if suite == "regression":
+                require(meets_plan(main_review.evaluate(name, second)), "secondary regression thresholds missed")
     if scale:
         live = measured("after", scale)
         results["scale"] = check(load(main_review.DEFAULT/"after.json"), live, "scale")
         revisions.add(live["revision"])
+        if other_scale:
+            second = measured("after", other_scale)
+            revisions.add(second["revision"])
+            comparison["scale"] = dict(**main_review.comparison(live, second), primary=profile("after", live),
+                                       secondary=profile("after", second))
     require(len(revisions) == 1, "cannot combine different release commits")
-    return dict(revision=revisions.pop(), matched=results)
+    result = dict(revision=revisions.pop(), matched=results)
+    if comparison:
+        result["comparison"] = comparison
+    return result
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--prefix", type=Path, required=True, help="output prefix before -<suite> for all five runs")
     parser.add_argument("--scale", type=Path, help="optional scale run made on the same revision")
+    parser.add_argument("--compare-prefix", type=Path, help="same five runs on a second platform")
+    parser.add_argument("--compare-scale", type=Path, help="second platform scale profile")
+    parser.add_argument("--check", type=Path, help="also require exact agreement with an archived comparison")
     args = parser.parse_args()
-    print(json.dumps(verify(args.prefix, args.scale), indent=2))
+    report = verify(args.prefix, args.scale, args.compare_prefix, args.compare_scale)
+    if args.check:
+        require(canonical(load(args.check)) == canonical(report), "recorded comparison differs")
+        print("Verified", report["revision"])
+    else:
+        print(json.dumps(report, indent=2))

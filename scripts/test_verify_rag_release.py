@@ -26,6 +26,26 @@ class ReleaseDecisions(unittest.TestCase):
         with self.assertRaises(ValueError):
             release.decisions(dict(run=dict(events=[item, item])))
 
+    def test_portable_comparison_distinguishes_empty_results_and_order(self):
+        def record(revision, values):
+            rows = [dict(id=str(i), variant="indexed", refs=refs, pair_refs=[1, 2], logits=[1, .5],
+                         ranks={}, route="used" if refs else "empty") for i, refs in enumerate(values)]
+            rows.append(dict(id="a", variant="baseline", refs=[1], route="control"))
+            return dict(revision=revision, run=dict(events=rows))
+
+        a = record("a", [[1, 2], [1], [], [1]])
+        b = record("a", [[2, 1], [2], [], []])
+        b["run"]["events"][1]["logits"] = [.99, .51]
+        diff = release.cross_platform(a, b)
+        self.assertEqual(diff["counts"], dict(queries=4, rawOrder=0, pairInputs=0, scores=1, route=1,
+                                              empty=1, membership=2, orderOnly=1))
+        self.assertEqual(len(diff["changes"]), 3)
+        with self.assertRaisesRegex(ValueError, "revision"):
+            release.cross_platform(a, dict(b, revision="different"))
+        b["run"]["events"][-1]["refs"] = [2]
+        with self.assertRaisesRegex(ValueError, "control"):
+            release.cross_platform(a, b)
+
     def test_scale_preserves_preview_rank_not_duration(self):
         item = dict(id="one", name="corpus", preview=dict(refs=[2, 3], ms=1), refs=[3])
         first = dict(run=dict(events=[item]))
