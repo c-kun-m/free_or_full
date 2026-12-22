@@ -1,21 +1,15 @@
 """Profile the real local index and read-only previews with deterministic distractors."""
 
 import argparse
-import hashlib
 import json
 import math
 from pathlib import Path
 
-from eval_rag import finite, metric_refs, metrics, percentile, positions, references
-from evalkit.runtime import ROOT, go_test, source_revision
+from eval_rag import finite, metric_refs, metrics, percentile, pinned_model, positions, references
+from evalkit.runtime import go_test, source_revision
 
 TEST = "TestRAGScale"
 SIZES = ("84-0", "1407-24", "4096-24", "4096-224")
-
-
-def pinned_model():
-    spec = json.loads((ROOT / "backend/internal/localrag/manifest.json").read_bytes())
-    return hashlib.sha256(json.dumps(spec, separators=(",", ":")).encode()).hexdigest()
 
 
 def require(ok, error):

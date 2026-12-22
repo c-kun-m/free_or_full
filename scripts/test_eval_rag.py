@@ -2,7 +2,7 @@ import copy
 import unittest
 
 from eval_rag import (AUDIT, MODES, ORDERS, Case, check_turn, expected_chars, meets_plan,
-                      metric_refs, references, summarize)
+                      metric_refs, pinned_model, references, summarize)
 
 
 def trial_receipt():
@@ -13,7 +13,7 @@ def trial_receipt():
     cases = references(suite)
     models = {"vector_model": "local/bge-small-zh-v1.5", "reranker": "local/bge-reranker-v2-m3-int8"}
     rows = [
-        dict(id="models", models=models, revision="a"*64, test=AUDIT, load_ms=500, suite=suite),
+        dict(id="models", models=models, revision=pinned_model(), test=AUDIT, load_ms=500, suite=suite),
         dict(id="build/fresh", documents=84, batches=6, builds=2, bytes=84*2048,
              build_ms=200, refresh_ms=3, test=name),
     ]
@@ -49,6 +49,10 @@ class RetrievalChecks(unittest.TestCase):
         self.assertEqual((miss["hit"], miss["first"], miss["matched"], miss["strict"]), (0, 0, 1, 0))
         self.assertEqual(miss["reciprocal"], .5)
         self.assertLess(miss["ndcg"], 1)
+        self.assertEqual(metric_refs([2], both, 1)["ndcg"], 1)
+        self.assertLess(metric_refs([2], both, 4)["ndcg"], 1)
+        with self.assertRaises(ValueError):
+            metric_refs([2, 0], both, 1)
         self.assertEqual(metric_refs([2, 0], both)["strict"], 1)
         self.assertEqual(metric_refs([2, 0, 1], both)["hit"], 1)
         self.assertEqual(metric_refs([2, 0, 1], both)["strict"], 0)
@@ -74,6 +78,10 @@ class RetrievalChecks(unittest.TestCase):
                 lambda r: r.update(parse_errors=1),
                 lambda r: r["tests"].pop(AUDIT),
                 lambda r: r["events"][0].update(suite="shared"),
+                lambda r: r.update(exit=False),
+                lambda r: r.update(parse_errors=None),
+                lambda r: r["tests"].update(extra=dict(status="pass")),
+                lambda r: r["events"][0].update(revision="a"*64),
                 lambda r: r["events"][0].update(revision="bad"),
                 lambda r: r["events"][0].update(models={}),
                 lambda r: r["events"][1].update(documents=83),
@@ -85,6 +93,8 @@ class RetrievalChecks(unittest.TestCase):
                 lambda r: r["events"][4].update(ms=float("nan")),
                 lambda r: r["events"][4].update(pair_count=12),
                 lambda r: r["events"][4].update(logits=[float("inf")]),
+                lambda r: r["events"][4].update(logits="x"),
+                lambda r: r["events"][2].update(logits=[]),
                 lambda r: r["events"][4].update(pair_refs=[True]),
                 lambda r: r["events"][4].update(queries=2),
                 lambda r: r["events"][4].update(extra=0),
@@ -105,6 +115,11 @@ class RetrievalChecks(unittest.TestCase):
                       logits=[5.0], route="indexed_reranked")
         check_turn(sample, case, "local")
         self.assertEqual(metric_refs(sample["refs"], case)["hit"], 0)
+        pair = {**sample, "pair_refs": [1, 0], "pair_count": 2, "refs": [1, 0], "chars": 2,
+                "extra": expected_chars(["乙", "甲"], "indexed")}
+        check_turn({**pair, "logits": [3., 2.]}, case, "local")
+        with self.assertRaises(ValueError):
+            check_turn({**pair, "logits": [2., 3.]}, case, "local")
         for changes in (dict(checks=0), dict(chars=2), dict(refs=[0]), dict(refs=[-1]),
                         dict(refs=[1, 1]), dict(refs=[True])):
             with self.assertRaises(ValueError):

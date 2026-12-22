@@ -10,7 +10,7 @@ from pathlib import Path
 import re
 
 from eval_focus_transfer import SUITES, answer_key
-from evalkit.runtime import go_test, source_revision
+from evalkit.runtime import ROOT, go_test, source_revision
 
 AUDIT = "TestRAGAudit"
 MODES = ("baseline", "focused", "indexed")
@@ -19,6 +19,11 @@ COHORTS = ("regression", "shared", "fresh")
 FRESH = Path(__file__).with_name("evalkit") / "rag_cases.json"
 FRESH_SHA = "2b927e884ab315039b36cade0bba0a2db7d0ba6ed313b092e6035534b0bd0b94"
 KINDS = ("literal", "paraphrase", "identifier", "near", "multi", "absent-near", "absent-far")
+
+
+def pinned_model():
+    spec = json.loads((ROOT / "backend/internal/localrag/manifest.json").read_bytes())
+    return hashlib.sha256(json.dumps(spec, separators=(",", ":")).encode()).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -80,13 +85,17 @@ def finite(value):
     return type(value) in (int, float) and math.isfinite(value)
 
 
-def metric_refs(items, expected):
+def metric_refs(items, expected, cutoff=4):
     """Match labeled evidence sets. A multi-source item must have every source."""
+    if type(cutoff) is not int or cutoff < 1 or len(items) > cutoff:
+        raise ValueError("Specify the retrieval cutoff, including empty positions")
     wanted = set(expected.required)
     found = set(items) & wanted
     rank = min((items.index(i) + 1 for i in found), default=0)
     dcg = sum(1 / math.log2(i + 2) for i, ref in enumerate(items) if ref in wanted)
-    ideal = sum(1 / math.log2(i + 2) for i in range(len(wanted)))
+    # nDCG@1 has only one ideal slot. At larger cutoffs an abstention or
+    # missing second source must still count against the ideal ranking.
+    ideal = sum(1 / math.log2(i + 2) for i in range(min(cutoff, len(wanted))))
     return dict(positive=int(bool(wanted)), hit=int(bool(wanted) and wanted == found),
                 first=int(rank == 1), wrong=int(not wanted and bool(items)), strict=int(wanted == set(items)),
                 extra_sources=len(items) - len(found), delivered=len(items), matched=len(found),
@@ -119,7 +128,7 @@ def check_turn(row, expected, mode):
     if variant != "indexed":
         route = "" if variant == "baseline" else ("focused" if items else "focused_empty")
         if (row["route"] != route or any(row[k] for k in ("queries", "pairs", "pair_count", "query_ms", "pair_ms"))
-                or "ranks" in row or "pair_refs" in row):
+                or any(k in row for k in ("ranks", "pair_refs", "logits"))):
             raise ValueError("Unexpected secondary inference")
         return
     if set(row["ranks"]) != set(ORDERS):
@@ -128,7 +137,8 @@ def check_turn(row, expected, mode):
         positions(order, expected.notes, 8)
     pair_refs = row["pair_refs"]
     positions(pair_refs, expected.notes, 8)
-    if (row["queries"] not in (0, 1) or row["pairs"] != int(bool(pair_refs)) or
+    if (row["queries"] != int(bool(expected.notes)) or row["pairs"] != int(bool(pair_refs)) or
+            not isinstance(row["logits"], list) or
             len(pair_refs) != len(row["logits"]) or len(pair_refs) != row["pair_count"] or
             any(not finite(logit) for logit in row["logits"]) or
             (not row["queries"] and row["query_ms"]) or (not pair_refs and row["pair_ms"])):
@@ -142,6 +152,10 @@ def check_turn(row, expected, mode):
                 pair_refs and (mode != "local" or not set(items) <= set(pair_refs)) or
                 mode == "local" and items and not pair_refs):
             raise ValueError("Wrong inference path or an unexpected fallback")
+        if pair_refs:
+            scores = dict(zip(pair_refs, row["logits"]))
+            if any(scores[a] < scores[b] for a, b in zip(items, items[1:])):
+                raise ValueError("Cited order contradicts the measured reranker")
 
 
 def percentile(times, frac):
@@ -160,16 +174,19 @@ def metrics(observations):
 
 def summarize(run, cohort, mode):
     expected = references(cohort)
-    if (run["exit"] or run["parse_errors"] or mode not in ("local", "ollama") or
-            run["tests"].get(AUDIT, {}).get("status") != "pass"):
-        raise ValueError("Incomplete Go run or audit failed")
     builds, rows, models = {}, {}, None
     corpora = {c.corpus: len(c.notes) for c in expected.values()}
+    if (type(run["exit"]) is not int or type(run["parse_errors"]) is not int or
+            run["exit"] or run["parse_errors"] or mode not in ("local", "ollama") or
+            set(run["tests"]) != {AUDIT} | {AUDIT + "/" + name for name in corpora} or
+            any(t.get("status") != "pass" for t in run["tests"].values())):
+        raise ValueError("Incomplete Go run or audit failed")
     for event in run["events"]:
         name = event["id"]
         if name == "models":
             if (models is not None or event["test"] != AUDIT or event["suite"] != cohort or
-                    not re.fullmatch("[a-f0-9]{64}", event["revision"]) or
+                    not isinstance(event["revision"], str) or not re.fullmatch("[a-f0-9]{64}", event["revision"]) or
+                    mode == "local" and event["revision"] != pinned_model() or
                     not finite(event["load_ms"]) or event["load_ms"] < 0):
                 raise ValueError("Invalid model receipt")
             models = event
@@ -194,8 +211,7 @@ def summarize(run, cohort, mode):
     names = ({"vector_model": "local/bge-small-zh-v1.5", "reranker": "local/bge-reranker-v2-m3-int8"}
              if mode == "local" else {"vector_model": "ollama/bge-m3"})
     if (models is None or models["models"] != names or set(builds) != set(corpora) or
-            set(rows) != {(name, variant) for name in expected for variant in MODES} or
-            any(run["tests"].get(AUDIT + "/" + name, {}).get("status") != "pass" for name in corpora)):
+            set(rows) != {(name, variant) for name in expected for variant in MODES}):
         raise ValueError("Wrong models or missing test receipts")
     totals, details = {}, {}
     for variant in MODES:
@@ -209,7 +225,7 @@ def summarize(run, cohort, mode):
         totals[variant].update(p50=percentile(times, .5), p95=percentile(times, .95), maximum=round(max(times), 3))
     stages = {}
     for method in ORDERS:
-        stages[method] = {str(k): metrics([metric_refs(rows[name, "indexed"]["ranks"][method][:k], case)
+        stages[method] = {str(k): metrics([metric_refs(rows[name, "indexed"]["ranks"][method][:k], case, k)
                                            for name, case in expected.items()]) for k in (1, 4, 8)}
     groups = {}
     for group in sorted({r.group for r in expected.values()}):
