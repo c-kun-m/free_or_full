@@ -34,7 +34,7 @@ export function desktopPair(oldBuild,newBuild){
     assert.match(build.sha256,/^[a-f0-9]{64}$/);
     return {version:match[1],platform:match[2],revision:match[3],sha256:build.sha256};
   };
-  const legacy=parse(oldBuild,'0.9.0'), native=parse(newBuild,'0.10.0');
+  const legacy=parse(oldBuild,'0.9.0'), native=parse(newBuild,'0.11.0');
   assert.equal(legacy.platform,native.platform);
   assert.notEqual(legacy.revision,native.revision);
   assert.notEqual(legacy.sha256,native.sha256);

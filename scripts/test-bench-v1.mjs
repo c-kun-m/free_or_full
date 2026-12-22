@@ -31,7 +31,7 @@ test('storage probe keeps the original gate distinct from a matched FULL diagnos
 });
 test('native upgrade pairing rejects mixed architectures, dirty versions and mismatched SQLite settings',()=>{
   const old={version:'Phone Assistant 0.9.0 windows/amd64 123456789abc',sha256:'1'.repeat(64)};
-  const next={version:'Phone Assistant 0.10.0 windows/amd64 23456789abcd',sha256:'2'.repeat(64)};
+  const next={version:'Phone Assistant 0.11.0 windows/amd64 23456789abcd',sha256:'2'.repeat(64)};
   const profile=desktopPair({...old,extra:'not reported'},next);
   assert.equal(profile.mode,'desktop-upgrade');
   assert.equal(profile.builds.native.revision,'23456789abcd');
@@ -53,7 +53,7 @@ test('native upgrade pairing rejects mixed architectures, dirty versions and mis
 test('release timing replay reconciles all raw samples, per-round binaries and storage',()=>{
   const persistence=desktopPair(
     {version:'Phone Assistant 0.9.0 darwin/arm64 123456789abc',sha256:'1'.repeat(64)},
-    {version:'Phone Assistant 0.10.0 darwin/arm64 23456789abcd',sha256:'2'.repeat(64)}
+    {version:'Phone Assistant 0.11.0 darwin/arm64 23456789abcd',sha256:'2'.repeat(64)}
   );
   for(const host of ['legacy','native'])recordPersistence(persistence,host,{journal:'wal',initial:2,synchronous:2});
   const rounds=samples().map(row=>({...row,persistence:structuredClone(persistence)}));

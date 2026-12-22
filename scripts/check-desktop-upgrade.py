@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check a trusted 0.10 binary against a pinned 0.9 desktop release.
+"""Check a trusted 0.11 binary against a pinned 0.9 desktop release.
 
 Only launches disposable offline demos bound to loopback. Intentionally kills
 the child while a synthetic answer and an unapproved demo task are in flight.
@@ -49,8 +49,8 @@ def identify(path, legacy, temp):
     version = subprocess.run([str(path), '--version'], cwd=temp, env=environment(temp),
                              capture_output=True, check=True, timeout=15, stdin=subprocess.DEVNULL,
                              creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)).stdout.decode().strip()
-    found = re.fullmatch(r'Phone Assistant (0\.(?:9|10)\.0) ([a-z0-9]+/[a-z0-9]+) ([a-f0-9]{12})', version)
-    require(found and found[1] == ('0.9.0' if legacy else '0.10.0'), 'Expected a clean versioned build')
+    found = re.fullmatch(r'Phone Assistant (0\.(?:9|11)\.0) ([a-z0-9]+/[a-z0-9]+) ([a-f0-9]{12})', version)
+    require(found and found[1] == ('0.9.0' if legacy else '0.11.0'), 'Expected a clean versioned build')
     if legacy:
         require(LEGACY.get(found[2]) == digest and found[3] == '65c0ddcca3bf', 'Wrong 0.9 build')
     return dict(version=found[1], platform=found[2], revision=found[3], sha256=digest)
@@ -267,7 +267,7 @@ def run(legacy, current):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--legacy', type=Path, required=True, help='Pinned 0.9 desktop executable')
-    parser.add_argument('--binary', type=Path, required=True, help='Trusted local clean 0.10 desktop executable')
+    parser.add_argument('--binary', type=Path, required=True, help='Trusted local clean 0.11 desktop executable')
     parser.add_argument('--report', type=Path, help='New location for aggregate results ending in .json')
     args = parser.parse_args()
     if args.report and (args.report.exists() or args.report.suffix != '.json'):

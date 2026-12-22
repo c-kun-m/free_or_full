@@ -30,9 +30,9 @@ class DesktopUpgradeTests(unittest.TestCase):
             temp = Path(root)
             exe = temp/'candidate'
             exe.write_bytes(b'mock')
-            good = b'Phone Assistant 0.10.0 windows/amd64 abcd1234ef00'
+            good = b'Phone Assistant 0.11.0 windows/amd64 abcd1234ef00'
             with patch('subprocess.run') as runner:
-                for text in (good+b'-dirty', b'0.10.0', good.replace(b'0.10.0', b'0.9.0')):
+                for text in (good+b'-dirty', b'0.11.0', good.replace(b'0.11.0', b'0.9.0'), good.replace(b'0.11.0', b'0.10.0')):
                     runner.return_value.stdout = text
                     with self.assertRaises(ValueError):
                         upgrade['identify'](exe, False, temp)

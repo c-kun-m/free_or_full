@@ -277,7 +277,7 @@ if(process.argv.includes('--bench-upgrade')){
   const [flag,oldPath,newPath,output,...extra]=process.argv.slice(2);
   assert.ok(flag==='--bench-upgrade' && !extra.length &&
     [oldPath,newPath,output].every(file=>file && !file.startsWith('-')),
-    'Use --bench-upgrade with trusted 0.9 and 0.10 desktop executables and a new output folder');
+    'Use --bench-upgrade with trusted 0.9 and 0.11 desktop executables and a new output folder');
   const programs={legacy:resolve(oldPath),native:resolve(newPath)};
   const inspect=async path=>{
     const {stdout}=await promisify(execFile)(path,['--version'],{

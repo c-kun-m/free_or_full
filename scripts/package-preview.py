@@ -16,7 +16,7 @@ import zipfile
 from simulator_inputs import archive_stamp
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = '0.10.0'
+VERSION = '0.11.0'
 SERIES = 'v' + ''.join(VERSION.split('.')[:2])
 APP = 'PhoneAssistant.app/'
 SHOTS = ('chat-screen', 'pairing-screen', 'activity-trend', 'local-spending-summary',
