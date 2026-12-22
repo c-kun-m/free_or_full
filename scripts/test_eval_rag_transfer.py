@@ -89,6 +89,24 @@ class SpanAudit(unittest.TestCase):
             self.assertEqual(score.completion(phone, probe, still), done)
             self.assertEqual(phone.call.call_count, 2)
 
+    def test_cross_run_differences_include_timeouts_but_separate_normal_pairs(self):
+        row = dict(baseline=dict(self.obs("住在南边"), calls=1, route=""),
+                   preview=self.obs("星期二", "天依去东桥。"),
+                   indexed=dict(self.obs("星期二"), calls=1, route="indexed_reranked"))
+        old = dict(rows=[copy.deepcopy(row) for _ in range(4)], passages=10)
+        new = copy.deepcopy(old)
+        old["rows"][0]["indexed"] = dict(self.obs(), calls=1, route="indexed_fallback_empty")
+        new["rows"][1]["indexed"]["route"] = "indexed_fallback"
+        new["rows"][2]["indexed"] = dict(self.obs(), calls=1, route="indexed_reranked_empty")
+        new["rows"][3]["preview"]["spans"].reverse()
+        diff = score.compare(old, new)
+        self.assertEqual(diff["indexed"], dict(changed=[0, 2], bothNormal=2, changedBothNormal=[2],
+                                                recovered=[0], newFallback=[1]))
+        self.assertEqual(diff["preview"]["changedBothNormal"], [3])
+        self.assertEqual(diff["baseline"]["changed"], [])
+        with self.assertRaises(score.CheckError):
+            score.compare(old, dict(new, passages=11))
+
     def test_pairwise_totals_cannot_conflate_abstention_with_article_hit(self):
         qs = [self.ref] * score.N
         rows = [dict(baseline=dict(self.obs("住在南边"), calls=1, route=""),
@@ -109,11 +127,16 @@ class SpanAudit(unittest.TestCase):
             p = Path(d) / "report.json"
             p.write_text(json.dumps(dict(record=data, summary=report)), encoding="utf-8")
             self.assertEqual(score.replay(p, self.docs, qs), report)
+            self.assertEqual(score.replay(p, self.docs, qs, previous=p)["comparison"]["indexed"]["changed"], [])
+            prior = Path(d) / "prior.json"
+            prior.write_bytes(p.read_bytes())
             bad = copy.deepcopy(data)
             bad["rows"][1]["indexed"] = rows[0]["indexed"]
             p.write_text(json.dumps(dict(record=bad, summary=report)), encoding="utf-8")
             with self.assertRaises(score.CheckError):
                 score.replay(p, self.docs, qs)
+            with self.assertRaises(score.CheckError):
+                score.replay(prior, self.docs, qs, previous=p)
             with self.assertRaises(score.CheckError):
                 score.dataset(p)
 

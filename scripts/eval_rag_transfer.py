@@ -290,18 +290,53 @@ def count_tokens(rows, texts, questions, encode):
     return input_deltas(raw, full)
 
 
-def replay(path, texts, questions, binary=None, tokenizer=None):
+def validated(path, texts, questions):
     from verify_rag import canonical, load
 
     saved = load(path)
     require(set(saved) == {"record", "summary"}, "unexpected bundle")
     stats = summarize(saved["record"], texts, questions)
     require(canonical(saved["summary"]) == canonical(stats), "summary differs from observed positions")
+    return saved["record"], stats
+
+
+def compare(previous, current):
+    """Compare ordered excerpts, keeping every timeout visible in the overall counts."""
+    before, after = previous["rows"], current["rows"]
+    require(previous["passages"] == current["passages"], "inconsistent corpus segmentation")
+    result = {}
+    for mode in MODES:
+        changed, stable_changes, recovered, regressed = [], [], [], []
+        comparable = 0
+        for i, (a, b) in enumerate(zip(before, after, strict=True)):
+            left, right = a[mode], b[mode]
+            was = "fallback" in left["route"]
+            now = "fallback" in right["route"]
+            if was and not now:
+                recovered.append(i)
+            if now and not was:
+                regressed.append(i)
+            if not was and not now:
+                comparable += 1
+            if left["spans"] != right["spans"]:
+                changed.append(i)
+                if not was and not now:
+                    stable_changes.append(i)
+        result[mode] = dict(changed=changed, bothNormal=comparable, changedBothNormal=stable_changes,
+                            recovered=recovered, newFallback=regressed)
+    return result
+
+
+def replay(path, texts, questions, binary=None, tokenizer=None, previous=None):
+    record, stats = validated(path, texts, questions)
     if binary is not None:
         require(hashlib.sha256(binary.read_bytes()).hexdigest() == stats["binarySha256"], "different companion binary")
     if tokenizer:
         from eval_rag_tokens import counter
-        stats["tokens"] = count_tokens(saved["record"]["rows"], texts, questions, counter(tokenizer))
+        stats["tokens"] = count_tokens(record["rows"], texts, questions, counter(tokenizer))
+    if previous:
+        old, _ = validated(previous, texts, questions)
+        stats["comparison"] = compare(old, record)
     return stats
 
 
@@ -311,20 +346,21 @@ def main():
     parser.add_argument("--binary", type=Path, help="trusted desktop program to run, or verify by digest on replay")
     parser.add_argument("--rag-dir", type=Path, help="installed BGE files for live measurement only")
     parser.add_argument("--tokenizer", type=Path, help="also estimate token totals on replay using the pinned tokenizer")
+    parser.add_argument("--previous", type=Path, help="compare ordered excerpts against a prior validated replay")
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--output", type=Path, help="new JSON file for a live benchmark (roughly 15 minutes)")
     action.add_argument("--replay", type=Path, help="recompute from saved passage coordinates only")
     args = parser.parse_args()
     if args.output and (not args.binary or not args.rag_dir or args.output.exists() or not args.output.parent.is_dir()):
         parser.error("live run needs --binary, --rag-dir and an unused output filename")
-    if args.tokenizer and not args.replay:
-        parser.error("use --tokenizer with --replay")
+    if (args.tokenizer or args.previous) and not args.replay:
+        parser.error("use --tokenizer and --previous only with --replay")
     if args.replay and args.rag_dir:
         parser.error("replay does not load models")
     try:
         texts, questions = dataset(args.dataset)
         if args.replay:
-            stats = replay(args.replay, texts, questions, args.binary, args.tokenizer)
+            stats = replay(args.replay, texts, questions, args.binary, args.tokenizer, args.previous)
         else:
             data = collect(args.binary, args.rag_dir, texts, [q.query for q in questions])
             stats = summarize(data, texts, questions)
@@ -338,6 +374,8 @@ def main():
         print(mode, stats["modes"][mode])
     if "tokens" in stats:
         print("Offline token estimate", stats["tokens"])
+    if "comparison" in stats:
+        print("Ordered passage changes (zero-based)", stats["comparison"])
 
 
 if __name__ == "__main__":

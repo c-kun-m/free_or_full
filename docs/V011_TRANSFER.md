@@ -42,6 +42,21 @@ Mac 使用 Apple M1 Pro，有六个性能核心和两个能效核心。先用产
 
 在六线程整库复测前预设判断标准。只改变推理线程数，保留排序、取舍、限时、模型、题集和轮询。自动路径 P95 需降低至少 15%，回退少于 6 次，完整出处不少于 166 题，两轮都没有回退的题目须逐条保持来源和顺序。合成负载三类 CPU 时间的中位数增幅均需小于 15%。没有验证的硬件保留原配置。
 
+[合成负载逐次读数](evaluations/v011-cpu-mac.json)中每种线程数、每种长度共 24 批。四线程的两次测量波动较大，长段两轮各自的中位数约 924 和 1,265 毫秒。下面合并原始观测计算中位数，不用两轮中位数的平均值。表中每格是墙钟耗时和进程 CPU 时间，单位为毫秒。CPU 在多个核心上同时工作，CPU 时间可高于实际等待时长。
+
+| 批次类型 | 4 线程 | 5 线程 | 6 线程 | 8 线程 |
+|---|---:|---:|---:|---:|
+| 长段 | 1,101 / 3,500 | 765 / 3,634 | 653 / 3,687 | 631 / 4,265 |
+| 长短混合 | 587 / 1,808 | 429 / 1,888 | 372 / 1,953 | 380 / 2,361 |
+| 短段 | 227 / 685 | 166 / 716 | 147 / 745 | 151 / 909 |
+
+以下第一行可离线核对两轮顺序、原始数据和输出一致性。第二行会在本机实际使用 BGE 的重排器，先关闭其他测试进程。运行时间受设备影响。
+
+```bash
+python -B scripts/eval_rag_cpu.py --replay docs/evaluations/v011-cpu-mac.json
+python -B scripts/eval_rag_cpu.py --rag-dir .local/rag --output .local/check-cpu.json
+```
+
 ## 如何复核
 
 下载上面的固定文件，保留原始字节，存为项目根目录下的 `.local/cmrc2018_dev.json`。脚本核对大小、文件摘要和题号清单。它只读取 JSON，不执行数据集附带的代码。任何人都可以独立检查坐标和统计，不需要原来的电脑和账号。
@@ -55,4 +70,6 @@ python -B scripts/eval_rag_transfer.py --dataset .local/cmrc2018_dev.json --bina
 python -B scripts/eval_rag_transfer.py --dataset .local/cmrc2018_dev.json --replay .local/check-long.json --binary .local/assistant.exe
 ```
 
-复核存档时不指定 `--binary` 可以跳过程序文件摘要匹配。可按[开发报告](V011_REPORT.md)准备本次使用的 DeepSeek 分词文件，用已安装依赖的 Python 在重放时加 `--tokenizer .local/deepseek_v4_tokenizer.zip` 查看增量输入估计。这里只计算用户文字拼接前后之差，不计系统消息、历史、生成、实际费用或缓存折扣。
+复核存档时不指定 `--binary` 可以跳过程序文件摘要匹配。追加 `--previous docs/evaluations/v011-long-mac.json` 可以跟四线程基准对照，脚本会先独立校验两个文件的所有题目和统计。差异表以零为起点，`changed` 包括顺序变化，`changedBothNormal` 只统计两轮均未回退的变化，`recovered` 和 `newFallback` 分别列出不再回退和新增回退的题。
+
+可按[开发报告](V011_REPORT.md)准备本次使用的 DeepSeek 分词文件，用已安装依赖的 Python 在重放时加 `--tokenizer .local/deepseek_v4_tokenizer.zip` 查看增量输入估计。这里只计算用户文字拼接前后之差，不计系统消息、历史、生成、实际费用或缓存折扣。
