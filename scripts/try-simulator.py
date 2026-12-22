@@ -40,6 +40,29 @@ def select_device(data, requested):
     return choices[0]
 
 
+def companion_options(args):
+    if (args.install_only or args.demo) and (args.deepseek_vision or args.rag_dir or args.research_dir or args.research_index):
+        raise ValueError('本地检索、资料库和看图选项只适用于启动 DeepSeek 电脑服务。')
+    if args.research_index and not (args.rag_dir and args.research_dir):
+        raise ValueError('资料库混合检索需要同时指定 --rag-dir 和 --research-dir。')
+    options = ['--deepseek-vision'] if args.deepseek_vision else []
+    # The launcher changes directory after installing the app. Resolve both
+    # paths before installation and never place them in simctl arguments.
+    if args.rag_dir:
+        directory = args.rag_dir.expanduser()
+        if directory.is_symlink() or not (directory/'py/bin/python').is_file():
+            raise ValueError('请先用 scripts/setup_rag.py 准备本机模型，再指定安装目录。')
+        options += ['--rag-dir', str(directory.resolve(strict=True))]
+    if args.research_dir:
+        directory = args.research_dir.expanduser()
+        if directory.is_symlink() or not directory.is_dir():
+            raise ValueError('请指定本机用于研究的资料目录。')
+        options += ['--research-dir', str(directory.resolve(strict=True))]
+    if args.research_index:
+        options.append('--research-index')
+    return options
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--device', help='运行中的 iPhone Simulator UDID')
@@ -47,9 +70,14 @@ def main():
     mode.add_argument('--install-only', action='store_true', help='只安装并启动手机应用')
     mode.add_argument('--demo', action='store_true', help='启动离线演示，不访问云端')
     parser.add_argument('--deepseek-vision', action='store_true', help='允许在手机预览并逐次确认后将图片发送给 DeepSeek')
+    parser.add_argument('--rag-dir', type=Path, help='本机已验证的 BGE 模型安装目录')
+    parser.add_argument('--research-dir', type=Path, help='供研究任务读取的公开资料目录')
+    parser.add_argument('--research-index', action='store_true', help='在资料库中额外开放本地混合检索')
     args = parser.parse_args()
-    if args.deepseek_vision and (args.install_only or args.demo):
-        parser.error('看图授权只适用于 DeepSeek 启动模式。')
+    try:
+        options = companion_options(args)
+    except ValueError as exc:
+        parser.error(str(exc))
     if sys.platform != 'darwin' or platform.machine() != 'arm64':
         parser.error('预编译 App 需要 Apple 芯片 Mac 和原生 arm64 终端。')
     archive = ROOT / 'simulator' / 'PhoneAssistant-Simulator.zip'
@@ -76,7 +104,6 @@ def main():
     os.chdir(ROOT)
     if not args.demo:
         print('电脑默认使用 DeepSeek。配对后在手机确认模型，主动提问会产生 API 费用。仅演示请加 --demo。', flush=True)
-        options = ['--deepseek-vision'] if args.deepseek_vision else []
         os.execv('/bin/bash', ['bash', 'scripts/start-deepseek.sh', *options])
     print('电脑只启动离线演示。复制下方最后三行，在「配对电脑」中粘贴并核对。按 Ctrl+C 停止。', flush=True)
     os.execve(str(binary), [str(binary), '--demo', '--listen', '127.0.0.1:4319'], clean)

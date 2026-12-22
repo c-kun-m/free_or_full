@@ -140,7 +140,7 @@ def main():
         shutil.copy2(inputs / 'LocalFlowUITests.swift', temp / 'PhoneAssistantUITests')
         run_photo_cases(temp, device, binary, results)
         models.verified_counts()
-        print('iOS local UI verified two photos, one ranking, one indexed answer, source review, clear and consent reset')
+        print('iOS local UI verified photos, reranking, automatic and selected excerpts, source review, clear and consent reset')
         # Each companion holds its SQLite directory exclusively until it stops.
         db = temp / 'consent/go-live.sqlite'
         with contextlib.closing(sqlite3.connect(db.as_uri() + '?mode=ro', uri=True)) as con:

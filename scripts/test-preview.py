@@ -121,6 +121,33 @@ class PreviewTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 LOCAL_UI['result_bundles'](Path(work) / 'photo.xcresult')
 
+    def test_optional_models_are_explicit_and_validated_before_install(self):
+        def opts(**overrides):
+            defaults = dict(demo=False, install_only=False, deepseek_vision=False,
+                            rag_dir=None, research_dir=None, research_index=False)
+            return LAUNCH['companion_options'](argparse.Namespace(**{**defaults, **overrides}))
+        self.assertEqual(opts(), [])
+        self.assertEqual(opts(demo=True), [])
+        self.assertEqual(opts(deepseek_vision=True), ['--deepseek-vision'])
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            models = root/'模型 安装'
+            public = root/'public'
+            with self.assertRaises(ValueError):
+                opts(rag_dir=models)
+            (models/'py/bin').mkdir(parents=True)
+            (models/'py/bin/python').touch()
+            public.mkdir()
+            self.assertEqual(opts(rag_dir=models), ['--rag-dir', str(models)])
+            self.assertEqual(opts(rag_dir=models, research_dir=public, research_index=True),
+                             ['--rag-dir', str(models), '--research-dir', str(public), '--research-index'])
+            for change in [dict(research_index=True), dict(research_index=True, rag_dir=models),
+                           dict(research_index=True, research_dir=public), dict(demo=True, rag_dir=models),
+                           dict(install_only=True, research_dir=public), dict(demo=True, deepseek_vision=True),
+                           dict(install_only=True, rag_dir=models), dict(research_dir=root/'missing')]:
+                with self.assertRaises(ValueError):
+                    opts(**change)
+
     def test_simulator_selector_also_loads_outside_the_scripts_directory(self):
         # Both CI and check-ios.sh load only first_iphone via runpy. Do not
         # rely on this test process already having scripts/ on its module path.
