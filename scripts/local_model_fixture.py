@@ -108,6 +108,7 @@ class SimulatorModels:
     def __init__(self, *, simulate_cold_start=False):
         self.images = self.rankings = self.answers = 0
         self.index_batches = self.index_queries = self.index_answers = 0
+        self.selected_answers = 0
         self.simulate_cold_start = simulate_cold_start
         self.interrupt_images = 0
 
@@ -125,7 +126,7 @@ class SimulatorModels:
         if path == '/api/embed' and model == 'pa-rank:1':
             inputs = body.get('input')
             items = ['茶园 ' + s for s in ('最早去南门', '备用去西门', '有红茶', '可以散步', '可以停车', '午后休息')]
-            if body.get('truncate') is False and inputs == ['清晨从哪里进']:
+            if body.get('truncate') is False and inputs in (['清晨从哪里进'], ['茶园备用从哪里进']):
                 self.index_queries += 1
                 yield {'model': model, 'embeddings': [[1, 0]]}
                 return
@@ -165,6 +166,13 @@ class SimulatorModels:
             yield {'message': {'role': 'assistant', 'content': '测试图'}, 'done': False}
             time.sleep(1.5 if prompt.endswith('打断') else 0.08)
             text = '，已收到。'
+        elif prompt.endswith('\n茶园备用从哪里进'):
+            # The user explicitly chose the second result, not the nearest
+            # vector. Only that one excerpt may reach the answer provider.
+            if '["茶园 备用去西门"]' not in prompt or prompt.count('茶园') != 2 or '南门' in prompt:
+                raise ValueError('unapproved memory reached generation')
+            self.selected_answers += 1
+            text = '备用入口在西门'
         elif prompt.endswith('\n清晨从哪里进'):
             if '["茶园 最早去南门"]' not in prompt or prompt.count('茶园') != 1:
                 raise ValueError('unexpected indexed context')
@@ -180,7 +188,8 @@ class SimulatorModels:
     def verified_counts(self):
         if (self.images, self.interrupt_images, self.rankings, self.answers) != (2, 1, 1, 1):
             raise ValueError('unexpected simulator model request counts')
-        if (self.index_batches, self.index_queries, self.index_answers) != (1, 2, 1):
+        if (self.index_batches, self.index_queries, self.index_answers, self.selected_answers) != (1, 3, 1, 1):
             raise ValueError('unexpected simulator index request counts')
         return {'imageUploads': self.images, 'embeddingBatches': self.rankings, 'memoryAnswers': self.answers,
-                'indexBatches': self.index_batches, 'indexQueries': self.index_queries, 'indexAnswers': self.index_answers}
+                'indexBatches': self.index_batches, 'indexQueries': self.index_queries, 'indexAnswers': self.index_answers,
+                'selectedAnswers': self.selected_answers}

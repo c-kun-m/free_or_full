@@ -137,6 +137,42 @@ final class MemoryIndexTests: XCTestCase {
         XCTAssertEqual(paths, Array(repeating: "v2/memory-index/lookup", count: 3))
     }
 
+    func testReviewedChoicesRequireAlignmentScopeAndMatchingDraft() throws {
+        let target = IndexTarget(model: "ollama/answer", generation: 1, selection: 2, epoch: 3)
+        let raw = status("1", count: 285)
+        let enabled = try decode(raw.replacingOccurrences(of: #""ready":true"#, with: #""ready":true,"can_lookup":true"#))
+        let lookup = try XCTUnwrap(LocalMemoryLookup("三月行程", status: enabled))
+        func reply(_ choices: [String]?) -> LocalMemoryLookup.Result {
+            .init(snapshot: enabled.snapshot, semantic: true, excerpts: ["登山", "坐船", "逛书店"], choices: choices)
+        }
+        let good = reply([token("2"), token("3"), token("4")])
+        let picked = try XCTUnwrap(lookup.grant(good, indices: [2, 0], target: target))
+        XCTAssertEqual(picked.selection?.choices, [token("2"), token("4")])
+        XCTAssertTrue(picked.permits(target, draft: " 三月行程 ", supportsSelection: true))
+        XCTAssertFalse(picked.permits(target, draft: "其他问题", supportsSelection: true))
+        XCTAssertFalse(picked.permits(nil, draft: lookup.q, supportsSelection: true))
+        XCTAssertFalse(picked.permits(target, draft: lookup.q, supportsSelection: false))
+        XCTAssertNil(lookup.grant(good, indices: [], target: target))
+        XCTAssertNil(lookup.grant(good, indices: [-1, 1], target: target))
+        XCTAssertNil(lookup.grant(good, indices: [3], target: target))
+        XCTAssertNil(lookup.grant(reply(nil), indices: [0], target: target))
+        for invalid in [[], ["a"], [token("2"), token("3")], [token("2"), token("3"), "a"],
+                        [token("2"), token("3"), token("2")]] {
+            XCTAssertFalse(reply(invalid).valid)
+        }
+        var turn = ChatTurnRecord(id: UUID().uuidString, request_id: "req", conversation_id: "test",
+                                  prompt: "question", output: "answer", status: "succeeded", error: nil, task_ids: [],
+                                  created_at: "", version: 2, recall_route: "indexed_selected", memory_index: enabled.snapshot,
+                                  recall_sources: [.init(id: UUID().uuidString, version: 1, part: 2)])
+        XCTAssertNil(turn.indexReferences)
+        turn.memory_selection = [token("2")]
+        XCTAssertEqual(turn.indexReferences?.count, 1)
+        turn.memory_selection = [token("2"), token("3")]
+        XCTAssertNil(turn.indexReferences)
+        turn.recall_route = "indexed_hybrid"
+        XCTAssertNil(turn.indexReferences)
+    }
+
     func testSourcesRequireCompletedTurnAndUnambiguousCoordinates() async throws {
         let id = UUID().uuidString
         let ref = RecallSource(id: UUID().uuidString, version: 1, part: 2)

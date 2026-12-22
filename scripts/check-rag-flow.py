@@ -79,7 +79,8 @@ def run(binary, rag_dir):
             launch_ms = (time.perf_counter() - launch) * 1000
             auth = phone.token
             caps = phone.call("GET", "/v1/info")["assistant"]
-            require(caps.get("memory_index") and caps.get("indexed_models") == [RECIPIENT], "wrong capabilities")
+            require(caps.get("memory_index") and caps.get("memory_selection") and
+                    caps.get("indexed_models") == [RECIPIENT], "wrong capabilities")
             for text in DOCS:
                 phone.call("POST", "/v2/memories", {"text": text})
             state = phone.call("GET", INDEX)
@@ -92,6 +93,7 @@ def run(binary, rag_dir):
             lookup = {"snapshot": built["snapshot"], "q": EXACT if rag_dir else "清晨从哪里进"}
             preview = phone.call("POST", INDEX + "/lookup", lookup)
             require(built["can_lookup"] and preview["semantic"] and preview["snapshot"] == built["snapshot"] and
+                    len(preview["choices"]) == len(preview["excerpts"]) and
                     preview["excerpts"][0] == DOCS[0] and not phone.call("GET", "/v1/snapshot")["chats"] and
                     not models.index_answers, "wrong preview or unrequested chat")
             phone.call("POST", INDEX + "/clear", {"snapshot": state["snapshot"]}, 409)
@@ -119,6 +121,20 @@ def run(binary, rag_dir):
             require(sources[0] == DOCS[0] and len(sources) == len(answer["recall_sources"]) and
                     all(x in DOCS for x in sources) and DOCS[0] not in json.dumps(answer, ensure_ascii=False),
                     "invalid source tracking")
+            selection = dict(cmd, request_id=str(uuid.uuid4()), memory_selection=preview["choices"][:1])
+            t = time.perf_counter()
+            picked = phone.call("POST", "/v1/chats", selection, 202)
+            while picked["status"] in ("queued", "running") and time.perf_counter() - t < 15:
+                time.sleep(.015)
+                picked = phone.call("GET", "/v1/chats/" + picked["id"])
+            choice_ms = (time.perf_counter() - t) * 1000
+            selected_path = INDEX + "/sources/" + picked["id"]
+            require(picked["status"] == "succeeded" and picked["recall_route"] == "indexed_selected" and
+                    picked["memory_selection"] == selection["memory_selection"] and
+                    phone.call("GET", selected_path) == DOCS[:1] and
+                    phone.call("POST", "/v1/chats", selection, 202)["id"] == picked["id"],
+                    "lost picked source after restart")
+            phone.call("POST", "/v1/chats", dict(cmd, request_id=selection["request_id"]), 409)
 
         with companion(binary, temp, []) as phone:
             phone.token = auth
@@ -130,13 +146,14 @@ def run(binary, rag_dir):
         with companion(binary, temp, flags) as phone:
             phone.token = auth
             phone.call("GET", path, expected=409)
+            phone.call("GET", selected_path, expected=409)
             phone.call("POST", INDEX + "/lookup", lookup, 409)
             require(phone.call("GET", INDEX)["stored"] == 0, "stale vectors restored")
     counts = models.index_batches, models.index_queries, models.index_answers
-    require(counts == ((0, 0, 1) if rag_dir else (1, 2, 1)), "unexpected model calls or replay")
+    require(counts == ((0, 0, 2) if rag_dir else (1, 2, 2)), "unexpected model calls or replay")
     return dict(route=route, passages=built["indexed"], excerpts=len(sources), startAndPairMs=round(launch_ms, 1),
                 firstBuildMs=round(build_ms, 1), firstTurnAfterRestartMs=round(elapsed, 1),
-                restarts=3, simulatedAnswers=models.index_answers)
+                restarts=3, selectedTurnMs=round(choice_ms, 1), simulatedAnswers=models.index_answers)
 
 
 if __name__ == "__main__":

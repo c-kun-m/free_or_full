@@ -40,6 +40,16 @@ func (rt *Runtime) IndexedModels() []string {
 
 // The previous conversation is never input to the new local models.
 func (rt *Runtime) recallIndex(ctx context.Context, r storage.Record) (memory.Evidence, string, error) {
+	if r.MemorySelection != nil {
+		out, err := rt.index.Selected(ctx, r.Device, r.MemoryIndex, r.Prompt, r.MemorySelection)
+		if err != nil {
+			if errors.Is(err, memory.Conflict) {
+				err = &Fault{409, "所选片段或问题已变更，未发给回答模型。请重新查找和确认。"}
+			}
+			return memory.Evidence{}, "", err
+		}
+		return out, "indexed_selected", nil
+	}
 	question := retrievalTopic(r.Prompt)
 	out, err := rt.index.Search(ctx, r.Device, r.MemoryIndex, question, func(text string) bool {
 		return !otherPeriod(question, text)

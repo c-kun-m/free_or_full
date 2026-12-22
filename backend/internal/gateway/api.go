@@ -75,6 +75,7 @@ func New(ctx context.Context, db *storage.Store, rt *harness.Runtime) (*API, str
 			}
 			if models := rt.IndexedModels(); len(models) > 0 {
 				info["indexed_models"] = models
+				info["memory_selection"] = true
 			}
 		}
 		if !rt.Demo() && slices.Contains(rt.ChatModels(), modelid.Flash) {

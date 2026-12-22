@@ -12,6 +12,7 @@ struct MemoryIndexView: View {
     @State private var issue: String?
     @State private var notice: String?
     @State private var lookup: LookupOffer?
+    @State private var reviewed: IndexGrant?
 
     private struct LookupOffer: Identifiable {
         let status: MemoryIndexStatus
@@ -64,8 +65,9 @@ struct MemoryIndexView: View {
         }
         .navigationTitle("记忆索引")
         .navigationBarTitleDisplayMode(.inline)
-        .sheet(item: $lookup) { offer in
-            MemoryLookupView(status: offer.status, generation: generation, initial: offer.initial)
+        .sheet(item: $lookup, onDismiss: useReviewed) { offer in
+            MemoryLookupView(status: offer.status, generation: generation, initial: offer.initial,
+                             target: target) { grant in reviewed = grant }
         }
         .toolbar {
             if target != nil {
@@ -93,6 +95,20 @@ struct MemoryIndexView: View {
             if !active { stop("连接状态已变更，请刷新。") }
         }
         .onDisappear { stop(nil) }
+    }
+
+    private func useReviewed() {
+        guard let grant = reviewed else { return }
+        reviewed = nil
+        guard available, target == grant.target, grant.snapshot == status?.snapshot,
+              grant.selection != nil, request == nil, model.pending == nil, !model.sending,
+              grant.permits(model.indexTarget, draft: model.draft, supportsSelection: model.supportsMemorySelection)
+        else {
+            issue = "问题或连接已经改变，本次未授权。"
+            return
+        }
+        model.nextContext = .indexed(grant)
+        dismiss()
     }
 
     private func overview(_ s: MemoryIndexStatus) -> some View {

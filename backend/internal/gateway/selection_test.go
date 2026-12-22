@@ -1,0 +1,82 @@
+package gateway
+
+import (
+	"encoding/json"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"phoneassistant/internal/memory"
+	"phoneassistant/internal/modelid"
+	"phoneassistant/internal/storage"
+)
+
+func TestSelectedChatNoAutomaticFallback(t *testing.T) {
+	c, p := indexService(t)
+	s := readyIndex(c, p)
+	query := "半夜想吃点东西"
+	var lookup memory.Lookup
+	c.call("POST", "/v2/memory-index/lookup", map[string]string{"snapshot": s.Snapshot, "q": query}, 200, &lookup)
+	if len(lookup.Choices) != 1 || len(p.embeddings) != 1 {
+		t.Fatal("missing candidate handle")
+	}
+	<-p.embeddings
+	cmd := storage.Command{RequestID: storage.ID(), Prompt: query, ModelID: modelid.Pro, UseMemory: true,
+		MemoryIndex: s.Snapshot, MemorySelection: lookup.Choices}
+	data, _ := json.Marshal(cmd)
+	for _, patch := range []map[string]any{
+		{"memory_selection": []string{}}, {"memory_selection": []string{"broken"}}, {"memory_index": ""},
+		{"use_memory": false}, {"temporary": true}, {"focused_memory": true}, {"embedding_model": "other"},
+		{"memory_selection": []string{lookup.Choices[0], lookup.Choices[0]}}, {"prompt": strings.Repeat("a", 385)},
+	} {
+		var obj map[string]any
+		if err := json.Unmarshal(data, &obj); err != nil {
+			t.Fatal(err)
+		}
+		for k, v := range patch {
+			obj[k] = v
+		}
+		c.call("POST", "/v1/chats", obj, 400, nil)
+	}
+	rec := c.chat(cmd)
+	if rec.RecallRoute != "indexed_selected" || len(rec.RecallSources) != 1 || !slices.Equal(rec.MemorySelection, cmd.MemorySelection) || len(p.generated) != 1 {
+		t.Fatal("did not resolve selection")
+	}
+	got := <-p.generated
+	if got.MemoryAllowed == nil || !strings.Contains(got.Prompt, "加餐是面包") || strings.Contains(got.Prompt, "跑步") {
+		t.Fatal("unexpected disclosure")
+	}
+	var texts []string
+	c.call("GET", "/v2/memory-index/sources/"+rec.ID, nil, 200, &texts)
+	if !slices.Equal(texts, lookup.Excerpts) || c.chat(cmd).ID != rec.ID {
+		t.Fatal("lost selection or changed a replayed answer")
+	}
+	bad := cmd
+	bad.MemorySelection = nil
+	c.call("POST", "/v1/chats", bad, 409, nil)
+	for _, change := range []string{"prompt", "choice", "cleared"} {
+		bad = cmd
+		bad.RequestID = storage.ID()
+		switch change {
+		case "prompt":
+			bad.Prompt += "换个问题"
+		case "choice":
+			bad.MemorySelection = []string{strings.Repeat("1", 64)}
+		case "cleared":
+			c.call("POST", "/v2/memory-index/clear", map[string]string{"snapshot": s.Snapshot}, 200, nil)
+		}
+		var trial storage.Record
+		c.call("POST", "/v1/chats", bad, 202, &trial)
+		for n := 0; n < 160 && trial.Status == "running"; n++ {
+			time.Sleep(10 * time.Millisecond)
+			c.call("GET", "/v1/chats/"+trial.ID, nil, 200, &trial)
+		}
+		if trial.Status != "failed" || len(trial.RecallSources) != 0 || trial.Error == nil || !strings.Contains(*trial.Error, "重新查找") {
+			t.Fatal("stale selection was not rejected", change, trial.Status)
+		}
+	}
+	if len(p.generated) != 0 || len(p.embeddings) != 0 {
+		t.Fatal("an automatic, stale or duplicate send was attempted")
+	}
+}

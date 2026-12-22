@@ -119,15 +119,16 @@ func ID() string {
 func Now() string { return time.Now().UTC().Format("2006-01-02T15:04:05.000Z") }
 
 type Command struct {
-	RequestID      string `json:"request_id"`
-	Prompt         string `json:"prompt"`
-	ModelID        string `json:"model_id,omitempty"`
-	UseMemory      bool   `json:"use_memory,omitempty"`
-	MemoryIndex    string `json:"memory_index,omitempty"`
-	FocusedMemory  bool   `json:"focused_memory,omitempty"`
-	EmbeddingModel string `json:"embedding_model,omitempty"`
-	Temporary      bool   `json:"temporary,omitempty"`
-	ConversationID string `json:"conversation_id"`
+	RequestID       string   `json:"request_id"`
+	Prompt          string   `json:"prompt"`
+	ModelID         string   `json:"model_id,omitempty"`
+	UseMemory       bool     `json:"use_memory,omitempty"`
+	MemoryIndex     string   `json:"memory_index,omitempty"`
+	MemorySelection []string `json:"memory_selection,omitempty"`
+	FocusedMemory   bool     `json:"focused_memory,omitempty"`
+	EmbeddingModel  string   `json:"embedding_model,omitempty"`
+	Temporary       bool     `json:"temporary,omitempty"`
+	ConversationID  string   `json:"conversation_id"`
 }
 type Approval struct {
 	ID          string `json:"id"`

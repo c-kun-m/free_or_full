@@ -11,6 +11,24 @@ struct IndexTarget: Equatable, Hashable, Identifiable, Sendable {
 struct IndexGrant: Equatable, Sendable {
     let target: IndexTarget
     let snapshot: String
+    var selection: Selection? = nil
+
+    struct Selection: Equatable, Sendable {
+        let lookup: LocalMemoryLookup
+        let choices: [String]
+
+        static func valid(_ choices: [String]) -> Bool {
+            (1...4).contains(choices.count) && Set(choices).count == choices.count &&
+                choices.allSatisfy(MemoryIndexStatus.validToken)
+        }
+    }
+
+    func permits(_ current: IndexTarget?, draft: String, supportsSelection: Bool) -> Bool {
+        guard target == current, MemoryIndexStatus.validToken(snapshot) else { return false }
+        guard let selection else { return true }
+        return supportsSelection && selection.lookup.snapshot == snapshot &&
+            selection.lookup.matches(draft) && Selection.valid(selection.choices)
+    }
 }
 
 struct RecallSource: Codable, Equatable, Sendable {
@@ -95,16 +113,34 @@ struct LocalMemoryLookup: Encodable, Identifiable, Sendable, Equatable {
         let snapshot: String
         let semantic: Bool
         let excerpts: [String]
+        let choices: [String]?
+
+        var valid: Bool {
+            guard excerpts.count <= 4, Set(excerpts).count == excerpts.count,
+                  excerpts.allSatisfy({
+                      (1...240).contains($0.unicodeScalars.count) && !$0.allSatisfy(\.isWhitespace)
+                  }) else { return false }
+            guard let choices else { return true } // A read-only companion.
+            return choices.count == excerpts.count && IndexGrant.Selection.valid(choices)
+        }
+    }
+
+    func matches(_ draft: String) -> Bool {
+        q.utf8.elementsEqual(draft.trimmingCharacters(in: .whitespacesAndNewlines).utf8)
+    }
+
+    func grant(_ result: Result, indices: Set<Int>, target: IndexTarget) -> IndexGrant? {
+        guard result.valid, snapshot == result.snapshot, let choices = result.choices,
+              !indices.isEmpty, indices.allSatisfy(choices.indices.contains) else { return nil }
+        return IndexGrant(target: target, snapshot: snapshot,
+                          selection: .init(lookup: self, choices: indices.sorted().map { choices[$0] }))
     }
 
     func run(using api: any CompanionTransport) async throws -> Result {
         try Task.checkCancellation()
         let result = try await api.post("v2/memory-index/lookup", body: self, as: Result.self)
         try Task.checkCancellation()
-        guard result.snapshot == snapshot, result.excerpts.count <= 4, Set(result.excerpts).count == result.excerpts.count,
-              result.excerpts.allSatisfy({
-                  (1...240).contains($0.unicodeScalars.count) && !$0.allSatisfy(\.isWhitespace)
-              }) else {
+        guard result.snapshot == snapshot, result.valid else {
             throw ClientError.message("电脑返回的候选片段无效，请重新核对索引。")
         }
         return result
@@ -168,10 +204,14 @@ extension ChatTurnRecord {
     var indexReferences: [RecallSource]? {
         guard status == "succeeded", has_image != true, UUID(uuidString: id) != nil,
               let token = memory_index, MemoryIndexStatus.validToken(token),
-              ["indexed_reranked", "indexed_hybrid", "indexed_fallback"].contains(recall_route ?? ""),
+              ["indexed_reranked", "indexed_hybrid", "indexed_fallback", "indexed_selected"].contains(recall_route ?? ""),
               let refs = recall_sources, (1...4).contains(refs.count),
               refs.allSatisfy({ UUID(uuidString: $0.id) != nil && $0.version > 0 && (0..<4096).contains($0.part) }),
               Set(refs.map { $0.id.lowercased() }).count == refs.count else { return nil }
+        if recall_route == "indexed_selected" {
+            guard let selected = memory_selection, IndexGrant.Selection.valid(selected),
+                  selected.count == refs.count else { return nil }
+        } else if memory_selection != nil { return nil }
         return refs
     }
 
@@ -196,6 +236,7 @@ extension ChatTurnRecord {
         case "indexed_reranked": return "混合检索 · 已用电脑本地模型重排"
         case "indexed_hybrid": return "混合检索 · 关键词与语义"
         case "indexed_fallback": return "语义检索不可用，本次只查了关键词"
+        case "indexed_selected": return "本次记忆仅使用手动选中的原文"
         case "indexed_reranked_empty", "indexed_hybrid_empty": return "混合检索未找到足够相关的记忆"
         case "indexed_fallback_empty": return "语义检索不可用，关键词也未找到明确匹配"
         case "indexed_empty": return "本次没有可检索的记忆"

@@ -156,6 +156,14 @@ func (rt *Runtime) submit(owner, kind string, cmd storage.Command, image, imageD
 	if !requestID.MatchString(cmd.RequestID) || strings.TrimSpace(cmd.Prompt) == "" || utf8.RuneCountInString(cmd.Prompt) > 16000 || len(cmd.ConversationID) > 100 {
 		return empty, ErrInvalid
 	}
+	// An empty selection must never turn into a general retrieval grant.
+	// Reject before digesting because omitempty drops empty JSON arrays.
+	if cmd.MemorySelection != nil {
+		if cmd.MemoryIndex == "" || !memory.ValidSelection(cmd.MemorySelection, cmd.Prompt) {
+			return empty, ErrInvalid
+		}
+		cmd.MemorySelection = slices.Clone(cmd.MemorySelection)
+	}
 	raw, _ := json.Marshal(cmd)
 	if image != nil {
 		// Keep ordinary command digests unchanged and bind image idempotency

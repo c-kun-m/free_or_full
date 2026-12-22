@@ -22,7 +22,9 @@ struct ChatContextMenu: View {
         case .recall: return "本次带上相关记忆"
         case .focused: return "本次精简检索记忆"
         case .hybrid: return "本次用本地模型筛选记忆"
-        case .indexed: return "本次用索引混合检索记忆"
+        case .indexed(let grant):
+            if let picks = grant.selection { return "本次仅使用选中的 \(picks.choices.count) 段记忆" }
+            return "本次用索引混合检索记忆"
         case .temporary: return "本次只保留聊天记录，不参与整理"
         }
     }

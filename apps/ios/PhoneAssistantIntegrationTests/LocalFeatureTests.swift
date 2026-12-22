@@ -134,7 +134,7 @@ final class LocalFeatureTests: XCTestCase {
         // This query shares no characters with the six memories.
         // The fixture returns a vector match only for the first entrance.
         model.selectConversation(nil)
-        let target = try XCTUnwrap(model.indexTarget)
+        var target = try XCTUnwrap(model.indexTarget)
         var index: MemoryIndexStatus?
         func apply(_ action: IndexAction) async throws {
             try await action.perform(using: api, allowed: { model.indexTarget == target }) { index = $0 }
@@ -163,6 +163,21 @@ final class LocalFeatureTests: XCTestCase {
         XCTAssertEqual(model.nextContext, .regular)
         let evidence = try await semantic.loadIndexSources(using: api)
         XCTAssertEqual(evidence, ["茶园 最早去南门"])
+        model.selectConversation(nil)
+        target = try XCTUnwrap(model.indexTarget)
+        let secondQuery = try XCTUnwrap(LocalMemoryLookup("茶园备用从哪里进", status: built))
+        let choices = try await secondQuery.run(using: api)
+        XCTAssertEqual(Array(choices.excerpts.prefix(2)), ["茶园 最早去南门", "茶园 备用去西门"])
+        model.draft = secondQuery.q
+        model.nextContext = .indexed(try XCTUnwrap(secondQuery.grant(choices, indices: [1], target: target)))
+        await model.send()
+        try await waitUntil { model.visibleChats.last?.status == "succeeded" }
+        let picked = try XCTUnwrap(model.visibleChats.last)
+        XCTAssertEqual(picked.output, "备用入口在西门")
+        XCTAssertEqual(picked.recall_route, "indexed_selected")
+        XCTAssertEqual(model.nextContext, .regular)
+        let selected = try await picked.loadIndexSources(using: api)
+        XCTAssertEqual(selected, ["茶园 备用去西门"])
         try await apply(.clear(built))
         XCTAssertEqual(index?.stored, 0)
         do {
@@ -177,6 +192,7 @@ final class LocalFeatureTests: XCTestCase {
         XCTAssertEqual(model.chats.first { $0.id == second.id }?.output, "测试图")
         let saved = String(decoding: try Data(contentsOf: cache), as: UTF8.self)
         XCTAssertFalse(saved.contains("茶园 最早去南门"))
+        XCTAssertFalse(saved.contains("茶园 备用去西门"))
         XCTAssertFalse(saved.contains("jpeg"))
         XCTAssertFalse(saved.contains(jpeg.base64EncodedString()))
         XCTAssertLessThan(saved.utf8.count, 24 * 1024)

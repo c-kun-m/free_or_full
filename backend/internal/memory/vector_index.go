@@ -188,6 +188,7 @@ type Lookup struct {
 	Snapshot string   `json:"snapshot"`
 	Semantic bool     `json:"semantic"`
 	Excerpts []string `json:"excerpts"`
+	Choices  []string `json:"choices,omitempty"`
 }
 
 func (i *VectorIndex) Lookup(ctx context.Context, owner, token, question string) (Lookup, error) {
@@ -210,8 +211,11 @@ func (i *VectorIndex) Lookup(ctx context.Context, owner, token, question string)
 		return Lookup{}, err
 	}
 	out := Lookup{Snapshot: s.Snapshot, Semantic: res.Dense, Excerpts: make([]string, 0, len(res.Hits))}
+	key := selectionKey(s.Snapshot, question)
 	for _, h := range res.Hits {
-		out.Excerpts = append(out.Excerpts, s.passages[h.Index].Text)
+		p := s.passages[h.Index]
+		out.Excerpts = append(out.Excerpts, p.Text)
+		out.Choices = append(out.Choices, key.choice(p))
 	}
 	if !allowed() {
 		return Lookup{}, Conflict
@@ -231,8 +235,7 @@ func (i *VectorIndex) Search(ctx context.Context, owner, token, question string,
 		return Evidence{}, Conflict
 	}
 	// Do not keep the vectors and full notes alive while the answer streams.
-	permit := &snapshot{owner: owner, epoch: s.epoch, expires: s.expires}
-	allowed := func() bool { return permit.valid(ctx, i.db, nil) }
+	allowed := s.guard(ctx, i.db)
 	passages := s.passages
 	r := retrieval.Request{Accept: accept, Query: question, Passages: passages, Revision: s.revision, Model: i.encoder,
 		Allowed: allowed, Limit: 4, OnePerSource: true, Personal: true}
