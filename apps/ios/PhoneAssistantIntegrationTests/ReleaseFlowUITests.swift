@@ -55,8 +55,7 @@ final class ReleaseFlowUITests: XCTestCase {
         XCTAssertTrue(context.waitForExistence(timeout: 10))
         XCTAssertTrue(context.label.contains("普通消息"))
         XCTAssertTrue(app.buttons["askAboutImage"].waitForExistence(timeout: 8))
-        XCTAssertTrue(app.staticTexts["已停止回答"].firstMatch.waitForExistence(timeout: 8))
-        XCTAssertFalse(app.buttons["打断回答"].exists)
+        assertSingleStoppedReply(in: app, timeout: 8)
         print("Release check reopened")
         if offlineIndex { checkNeighbors(app, context: context) }
     }
@@ -227,14 +226,12 @@ final class ReleaseFlowUITests: XCTestCase {
         XCTAssertTrue(interrupt.waitForExistence(timeout: 6))
         print("Release check restored")
         interrupt.tap()
-        let stopped = app.staticTexts["已停止回答"].firstMatch
-        XCTAssertTrue(stopped.waitForExistence(timeout: 10))
+        assertSingleStoppedReply(in: app, timeout: 10)
         print("Release check cancelled")
         app.terminate()
         app.launch()
-        XCTAssertTrue(stopped.waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["已连接"].firstMatch.waitForExistence(timeout: 10))
-        XCTAssertFalse(interrupt.exists)
+        assertSingleStoppedReply(in: app, timeout: 10)
         print("Release check terminal")
         submit("hello")
         let reply = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "模拟回复：hello")).firstMatch

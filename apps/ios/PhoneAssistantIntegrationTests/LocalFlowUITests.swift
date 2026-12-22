@@ -47,6 +47,27 @@ final class LocalFlowUITests: XCTestCase {
 }
 
 extension XCTestCase {
+    // A fresh simulator has just one cancelled turn. Inspect the whole
+    // query while SwiftUI replaces the streaming row. Subscripting the
+    // label requires a unique match even in a transitional snapshot.
+    @MainActor
+    func assertSingleStoppedReply(in app: XCUIApplication, timeout: TimeInterval,
+                                  file: StaticString = #filePath, line: UInt = #line) {
+        let replies = app.staticTexts.matching(NSPredicate(format: "label == %@", "已停止回答"))
+        let controls = app.buttons.matching(NSPredicate(format: "label == %@", "打断回答"))
+        let deadline = ProcessInfo.processInfo.systemUptime + timeout
+        var replyCount: Int
+        var controlCount: Int
+        repeat {
+            replyCount = replies.count
+            controlCount = controls.count
+            if replyCount == 1 && controlCount == 0 { return }
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+        } while ProcessInfo.processInfo.systemUptime < deadline
+        XCTFail("Expected one stopped reply and no interrupt button. Found \(replyCount) and \(controlCount).",
+                file: file, line: line)
+    }
+
     @MainActor
     private func capture(_ app: XCUIApplication, _ name: String) {
         let shot = XCTAttachment(screenshot: app.screenshot())
@@ -233,7 +254,7 @@ extension XCTestCase {
         XCTAssertTrue(stop.isHittable)
         capture(app, "waiting for photo")
         stop.tap()
-        XCTAssertTrue(app.staticTexts["已停止回答"].waitForExistence(timeout: 6))
+        assertSingleStoppedReply(in: app, timeout: 6)
         XCTAssertFalse(app.staticTexts["waitingForVision"].exists)
         XCTAssertFalse(app.staticTexts["测试图，已收到。"].exists)
     }
