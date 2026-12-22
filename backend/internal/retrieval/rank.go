@@ -108,7 +108,7 @@ func Rank(ctx context.Context, query string, passages []Passage, vector []byte, 
 				if hi > lo {
 					relative = (v - lo) / (hi - lo)
 				}
-				weight := .65
+				weight := .85
 				if wordSide {
 					weight = 1 - weight
 				}
@@ -134,21 +134,50 @@ func Shortlist(ranked []Hit, passages []Passage) []Hit {
 	out := make([]Hit, 0, PairLimit)
 	seen := map[string]bool{}
 	counts := map[string]int{}
-	for _, h := range ranked {
+	// Reserve room for each route's best independently supported hit.
+	// Otherwise a dense cluster can displace even a rare literal match
+	// from the small cross-encoder batch (or the reverse).
+	lexical, semantic := -1, -1
+	for j, h := range ranked {
 		if h.CodeRequired && !h.CodeMatch {
 			continue
+		}
+		if h.WordRank > 0 && (h.CodeMatch || h.Terms > 0 && h.Coverage >= .2) &&
+			(lexical < 0 || h.WordRank < ranked[lexical].WordRank) {
+			lexical = j
+		}
+		if h.VectorRank > 0 && (semantic < 0 || h.VectorRank < ranked[semantic].VectorRank) {
+			semantic = j
+		}
+	}
+	add := func(j int) {
+		if j < 0 || len(out) == PairLimit {
+			return
+		}
+		h := ranked[j]
+		if h.CodeRequired && !h.CodeMatch {
+			return
 		}
 		p := passages[h.Index]
 		key := strings.ToLower(strings.Join(strings.Fields(p.Input()), " "))
 		if seen[key] || counts[p.Source] >= 2 {
-			continue
+			return
 		}
 		seen[key] = true
 		counts[p.Source]++
 		out = append(out, h)
+	}
+	if len(ranked) > PairLimit {
+		add(lexical)
+		add(semantic)
+	}
+	for j := range ranked {
+		add(j)
 		if len(out) == PairLimit {
 			break
 		}
 	}
+	// Preserve fused order, including the original priority tie break.
+	slices.SortFunc(out, func(a, b Hit) int { return before(a, b, passages, func(h Hit) float64 { return h.Score }) })
 	return out
 }

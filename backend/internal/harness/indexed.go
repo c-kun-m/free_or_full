@@ -41,9 +41,8 @@ func (rt *Runtime) IndexedModels() []string {
 // The previous conversation is never input to the new local models.
 func (rt *Runtime) recallIndex(ctx context.Context, r storage.Record) (memory.Evidence, string, error) {
 	question := retrievalTopic(r.Prompt)
-	subject := identifierSubject(question)
 	out, err := rt.index.Search(ctx, r.Device, r.MemoryIndex, question, func(text string) bool {
-		return !otherPeriod(question, text) && (subject == "" || supportsIdentifier(subject, text))
+		return !otherPeriod(question, text)
 	})
 	if err != nil {
 		if errors.Is(err, memory.Conflict) || errors.Is(err, retrieval.ErrChanged) {

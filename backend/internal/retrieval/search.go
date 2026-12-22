@@ -16,6 +16,7 @@ const (
 )
 
 type Request struct {
+	Accept   func(string) bool
 	Query    string
 	Passages []Passage
 	Model    Encoder
@@ -25,6 +26,7 @@ type Request struct {
 	// Documents must not be selected twice merely because two windows
 	// from the same file contain the same sentence.
 	OnePerSource bool
+	Personal     bool
 }
 
 type Result struct {
@@ -67,7 +69,7 @@ func Search(ctx context.Context, r Request) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	return Result{Hits: Select(r, Shortlist(ranked, r.Passages), false, false)}, ctx.Err()
+	return Result{Hits: Select(r, Shortlist(consistent(r, ranked), r.Passages), false, false)}, ctx.Err()
 }
 
 func denseSearch(ctx context.Context, r Request) (Result, error) {
@@ -80,7 +82,7 @@ func denseSearch(ctx context.Context, r Request) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	candidates := Shortlist(ranked, r.Passages)
+	candidates := Shortlist(consistent(r, ranked), r.Passages)
 	paired := false
 	if r.Model.ModelsForIndex().Reranker != "" && len(candidates) > 0 {
 		scorer, ok := r.Model.(PairScorer)
@@ -126,8 +128,13 @@ func Select(r Request, candidates []Hit, dense, paired bool) []Hit {
 		slices.SortStableFunc(candidates, func(a, b Hit) int { return cmp.Compare(b.PairScore, a.PairScore) })
 	}
 	limit := min(r.Limit, 4)
-	multiple := strings.ContainsAny(r.Query, "与和、，,") || strings.Contains(r.Query, "分别") ||
-		strings.Contains(r.Query, "哪些") || strings.Contains(r.Query, "比较")
+	multiple := multiQuestion(r.Query)
+	threshold := 1.5
+	// A convincing separation between two real candidates can rescue
+	// paraphrases with few matching words. Do not extrapolate from one item.
+	if paired && len(candidates) >= 2 && candidates[0].PairScore-candidates[1].PairScore >= 4 {
+		threshold = -1
+	}
 	if !multiple {
 		limit = min(limit, 2)
 	}
@@ -144,14 +151,14 @@ func Select(r Request, candidates []Hit, dense, paired bool) []Hit {
 		}
 		switch {
 		case paired:
-			if h.PairScore < 1.5 || candidates[0].PairScore-h.PairScore > gap {
+			if h.PairScore < threshold || candidates[0].PairScore-h.PairScore > gap {
 				continue
 			}
 		case dense:
-			if !h.CodeMatch && h.Cosine < .70 && !(h.Coverage >= .45 && h.Terms >= 2) {
+			if !h.CodeMatch && h.Cosine < .72 && !(h.Coverage >= .52 && h.Terms >= 2) {
 				continue
 			}
-			if !multiple && h.Score < candidates[0].Score*.80 {
+			if !multiple && h.Score < candidates[0].Score*.70 {
 				continue
 			}
 		default:

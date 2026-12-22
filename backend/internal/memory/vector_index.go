@@ -194,14 +194,9 @@ func (i *VectorIndex) Search(ctx context.Context, owner, token, question string,
 	// Do not keep the vectors and full notes alive while the answer streams.
 	permit := &snapshot{owner: owner, epoch: s.epoch, expires: s.expires}
 	allowed := func() bool { return permit.valid(ctx, i.db, nil) }
-	passages := s.passages[:0]
-	for _, p := range s.passages {
-		if accept == nil || accept(p.Text) {
-			passages = append(passages, p)
-		}
-	}
-	r := retrieval.Request{Query: question, Passages: passages, Revision: s.revision, Model: i.encoder,
-		Allowed: allowed, Limit: 4, OnePerSource: true}
+	passages := s.passages
+	r := retrieval.Request{Accept: accept, Query: question, Passages: passages, Revision: s.revision, Model: i.encoder,
+		Allowed: allowed, Limit: 4, OnePerSource: true, Personal: true}
 	if Sensitive(question) {
 		return Evidence{}, Invalid
 	}
