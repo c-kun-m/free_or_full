@@ -129,14 +129,20 @@ def reproduce(records):
                 comparison=comparison(records["before"], records["after"]), results=results)
 
 
+def measured(name, folder):
+    summary, run = (load(folder / (file + ".json")) for file in ("summary", "receipts"))
+    record = dict(revision=summary["revision"], run=run)
+    require(canonical(summary) == canonical(evaluate(name, record)), f"stale summary for {name}")
+    return record
+
+
 def publish(dirs, output):
     require(not output.exists(), "choose a new empty destination")
-    records = {}
-    for name, folder in dirs.items():
-        summary, run = (load(folder / (file + ".json")) for file in ("summary", "receipts"))
-        records[name] = dict(revision=summary["revision"], run=run)
-        require(canonical(summary) == canonical(evaluate(name, records[name])), f"stale summary for {name}")
-    info = reproduce(records)
+    records = {name: measured(name, folder) for name, folder in dirs.items()}
+    write_bundle(output, records, reproduce(records))
+
+
+def write_bundle(output, records, info):
     output.mkdir(parents=True)
     for name, record in records.items():
         # One line per event keeps individual cases inspectable in a diff.
