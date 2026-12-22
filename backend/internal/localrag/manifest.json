@@ -1,0 +1,41 @@
+{
+  "packages": {
+    "numpy": "2.3.5",
+    "onnxruntime": "1.23.2",
+    "tokenizers": "0.22.1"
+  },
+  "files": [
+    {
+      "path": "small/model.onnx",
+      "repo": "Xenova/bge-small-zh-v1.5",
+      "commit": "75c43b069aac4d136ba6bc1122f995fedcfd2781",
+      "name": "onnx/model.onnx",
+      "size": 94851877,
+      "sha256": "69a0b846f4f116b5e6aabf9546ea6754d02264f3211a13a1bd69b31b8040749a"
+    },
+    {
+      "path": "small/tokenizer.json",
+      "repo": "Xenova/bge-small-zh-v1.5",
+      "commit": "75c43b069aac4d136ba6bc1122f995fedcfd2781",
+      "name": "tokenizer.json",
+      "size": 439125,
+      "sha256": "48cea5d44424912a6fd1ea647bf4fe50b55ab8b1e5879c3275f80e339e8fae26"
+    },
+    {
+      "path": "rerank/model_int8.onnx",
+      "repo": "onnx-community/bge-reranker-v2-m3-ONNX",
+      "commit": "6f5ff65298512715a1e669753bc754d2bc8f367b",
+      "name": "onnx/model_int8.onnx",
+      "size": 570727094,
+      "sha256": "912fc1215c2dbff6499700534bd8d31253af01573861abbfc43afd1fab6cce5d"
+    },
+    {
+      "path": "rerank/tokenizer.json",
+      "repo": "onnx-community/bge-reranker-v2-m3-ONNX",
+      "commit": "6f5ff65298512715a1e669753bc754d2bc8f367b",
+      "name": "tokenizer.json",
+      "size": 17082900,
+      "sha256": "8bf8afbfd11306bd872018c53bfdf2e160a56f8edbcf49933324404791c148d3"
+    }
+  ]
+}
