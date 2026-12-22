@@ -12,6 +12,67 @@ import (
 	"phoneassistant/internal/storage"
 )
 
+func TestPagingRequiresASeparateSelectionBeforeSending(t *testing.T) {
+	c, p := indexService(t)
+	text := "城市展览从东门进入。" + strings.Repeat("展柜里摆放瓷器和金银首饰。", 21) + "闭馆后在北门坐车。"
+	c.call("POST", "/v2/memories", memory.Edit{Text: text}, 200, nil)
+	var s memory.IndexStatus
+	c.call("GET", "/v2/memory-index", nil, 200, &s)
+	c.call("POST", "/v2/memory-index/build", map[string]string{"snapshot": s.Snapshot}, 200, &s)
+	if s.Indexed != 2 || len(p.embeddings) != 1 {
+		t.Fatal("expected two parts")
+	}
+	<-p.embeddings
+	q := "城市展览从东门进入"
+	var menu memory.Lookup
+	c.call("POST", "/v2/memory-index/lookup", map[string]string{"snapshot": s.Snapshot, "q": q}, 200, &menu)
+	if len(p.embeddings) != 1 || len(menu.Positions) != 1 || menu.Positions[0] != (memory.Position{Part: 0, Count: 2}) {
+		t.Fatal("first part not offered", menu.Positions)
+	}
+	<-p.embeddings
+	path := "/v2/memory-index/neighbor"
+	req := map[string]any{"snapshot": s.Snapshot, "q": q, "from": menu.Choices[0], "step": 1}
+	var next memory.Neighbor
+	c.call("POST", path, req, 200, &next)
+	if next.From != menu.Choices[0] || next.Position.Part != 1 || !strings.HasSuffix(next.Excerpt, "北门坐车。") ||
+		strings.Contains(next.Excerpt, "从东门") || len(p.generated)+len(p.embeddings) != 0 {
+		t.Fatal("incorrect disclosure")
+	}
+	for _, table := range []string{"records", "dream_sources"} {
+		var n int
+		if err := c.api.db.DB.QueryRow("SELECT count(*) FROM " + table).Scan(&n); err != nil || n != 0 {
+			t.Fatal("persisted a lookup", table, err)
+		}
+	}
+	for _, v := range []any{false, 0, nil, 2, -1, 0.5, "1"} {
+		req["step"] = v
+		c.call("POST", path, req, 400, nil)
+	}
+	req["step"] = 1
+	req["q"] = "问题变了"
+	c.call("POST", path, req, 409, nil)
+	req["q"] = q
+	req["source"] = "client may not name a record"
+	c.call("POST", path, req, 400, nil)
+	delete(req, "source")
+	cmd := storage.Command{RequestID: storage.ID(), Prompt: q, ModelID: modelid.Pro, UseMemory: true, MemoryIndex: s.Snapshot, MemorySelection: []string{next.Choice}}
+	rec := c.chat(cmd)
+	if rec.RecallRoute != "indexed_selected" || len(p.generated) != 1 || len(p.embeddings) != 0 {
+		t.Fatal("unexpected inference")
+	}
+	got := (<-p.generated).Prompt
+	if !strings.Contains(got, next.Excerpt) || strings.Contains(got, menu.Excerpts[0]) {
+		t.Fatal("unexpected context")
+	}
+	var sources []string
+	c.call("GET", "/v2/memory-index/sources/"+rec.ID, nil, 200, &sources)
+	if !slices.Equal(sources, []string{next.Excerpt}) {
+		t.Fatal("incorrect readback")
+	}
+	c.call("POST", "/v2/memory-index/clear", map[string]string{"snapshot": s.Snapshot}, 200, nil)
+	c.call("POST", path, req, 409, nil)
+}
+
 func TestSelectedChatNoAutomaticFallback(t *testing.T) {
 	c, p := indexService(t)
 	s := readyIndex(c, p)

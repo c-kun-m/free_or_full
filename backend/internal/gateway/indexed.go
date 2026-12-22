@@ -12,8 +12,9 @@ import (
 )
 
 const (
-	indexBuildRoute  = "POST /v2/memory-index/build"
-	indexLookupRoute = "POST /v2/memory-index/lookup"
+	indexBuildRoute    = "POST /v2/memory-index/build"
+	indexLookupRoute   = "POST /v2/memory-index/lookup"
+	indexNeighborRoute = "POST /v2/memory-index/neighbor"
 )
 
 // Don't hold the device read lock across local inference. Revocation can
@@ -90,6 +91,20 @@ func (a *API) registerIndex() {
 		}
 		return a.indexCall(w, r, owner, 5*time.Second, func(ctx context.Context) (any, error) {
 			return index.Lookup(ctx, owner, cmd.Snapshot, cmd.Query)
+		})
+	})
+	a.route(indexNeighborRoute, func(w http.ResponseWriter, r *http.Request, owner string) error {
+		var cmd struct {
+			Snapshot string `json:"snapshot"`
+			Query    string `json:"q"`
+			From     string `json:"from"`
+			Step     int    `json:"step"`
+		}
+		if !decode(r, &cmd) {
+			return harness.ErrInvalid
+		}
+		return a.indexCall(w, r, owner, 5*time.Second, func(ctx context.Context) (any, error) {
+			return index.Neighbor(ctx, owner, cmd.Snapshot, cmd.Query, cmd.From, cmd.Step)
 		})
 	})
 	a.route("GET /v2/memory-index/sources/{id}", func(w http.ResponseWriter, r *http.Request, owner string) error {

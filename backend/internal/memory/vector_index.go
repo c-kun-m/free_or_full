@@ -32,6 +32,19 @@ func (i *VectorIndex) checked(ctx context.Context, owner, token string) (*snapsh
 	return s, nil
 }
 
+// Browsing, paging and the final explicit selection must all see exactly
+// the same authorized, complete index. Never resolve a partial selection.
+func (i *VectorIndex) checkedLookup(ctx context.Context, owner, token string) (*snapshot, error) {
+	s, err := i.checked(ctx, owner, token)
+	if err != nil {
+		return nil, err
+	}
+	if !s.CanLookup || s.epoch == "" || !s.sameSpace(s.revision) {
+		return nil, Conflict
+	}
+	return s, nil
+}
+
 // Build is one user-initiated, bounded operation. No periodic model calls,
 // no network waits while holding the SQLite connection, and no partial write
 // when a batch is cancelled, a source changes or the model is replaced.
@@ -185,22 +198,20 @@ type Evidence struct {
 // Lookup is a read-only, human-facing search. It cannot create a chat,
 // disclose a history or invoke a generator. There is no persisted query.
 type Lookup struct {
-	Snapshot string   `json:"snapshot"`
-	Semantic bool     `json:"semantic"`
-	Excerpts []string `json:"excerpts"`
-	Choices  []string `json:"choices,omitempty"`
+	Snapshot  string     `json:"snapshot"`
+	Semantic  bool       `json:"semantic"`
+	Excerpts  []string   `json:"excerpts"`
+	Choices   []string   `json:"choices,omitempty"`
+	Positions []Position `json:"positions,omitempty"`
 }
 
 func (i *VectorIndex) Lookup(ctx context.Context, owner, token, question string) (Lookup, error) {
 	if !retrieval.ValidQuery(question) || Sensitive(question) {
 		return Lookup{}, Invalid
 	}
-	s, err := i.checked(ctx, owner, token)
+	s, err := i.checkedLookup(ctx, owner, token)
 	if err != nil {
 		return Lookup{}, err
-	}
-	if !s.CanLookup || s.epoch == "" || !s.sameSpace(s.revision) {
-		return Lookup{}, Conflict
 	}
 	allowed := func() bool { return s.valid(ctx, i.db, nil) }
 	res, err := retrieval.Browse(ctx, retrieval.Request{
@@ -212,10 +223,17 @@ func (i *VectorIndex) Lookup(ctx context.Context, owner, token, question string)
 	}
 	out := Lookup{Snapshot: s.Snapshot, Semantic: res.Dense, Excerpts: make([]string, 0, len(res.Hits))}
 	key := selectionKey(s.Snapshot, question)
+	canPage := false
 	for _, h := range res.Hits {
 		p := s.passages[h.Index]
 		out.Excerpts = append(out.Excerpts, p.Text)
 		out.Choices = append(out.Choices, key.choice(p))
+		count := s.sources[p.Source].Count
+		out.Positions = append(out.Positions, Position{Part: p.Part, Count: count})
+		canPage = canPage || count > 1
+	}
+	if !canPage {
+		out.Positions = nil
 	}
 	if !allowed() {
 		return Lookup{}, Conflict

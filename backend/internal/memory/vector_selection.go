@@ -48,6 +48,55 @@ func (s *snapshot) guard(ctx context.Context, db *sql.DB) func() bool {
 	return func() bool { return permit.valid(ctx, db, nil) }
 }
 
+// Position is relative to one authorized memory, never the whole index.
+type Position struct {
+	Part  int `json:"part"` // zero based
+	Count int `json:"count"`
+}
+
+type Neighbor struct {
+	Snapshot string   `json:"snapshot"`
+	From     string   `json:"from"`
+	Choice   string   `json:"choice"`
+	Excerpt  string   `json:"excerpt"`
+	Position Position `json:"position"`
+}
+
+// Neighbor is one explicit local read. Re-resolve the opaque locator against
+// current permissions. Never concatenate passages, run a model or create a chat.
+func (i *VectorIndex) Neighbor(ctx context.Context, owner, token, question, from string, step int) (Neighbor, error) {
+	if (step != -1 && step != 1) || !ValidSelection([]string{from}, question) {
+		return Neighbor{}, Invalid
+	}
+	s, err := i.checkedLookup(ctx, owner, token)
+	if err != nil {
+		return Neighbor{}, err
+	}
+	key := selectionKey(token, question)
+	for j, p := range s.passages {
+		if j%64 == 0 && ctx.Err() != nil {
+			return Neighbor{}, ctx.Err()
+		}
+		if key.choice(p) != from {
+			continue
+		}
+		src := s.sources[p.Source]
+		part := p.Part + step
+		if part < 0 || part >= src.Count {
+			return Neighbor{}, Invalid
+		}
+		next := s.passages[src.Start+part]
+		if next.Source != p.Source || next.Part != part || !s.valid(ctx, i.db, nil) {
+			return Neighbor{}, Conflict
+		}
+		return Neighbor{
+			Snapshot: s.Snapshot, From: from, Choice: key.choice(next),
+			Excerpt: next.Text, Position: Position{Part: part, Count: src.Count},
+		}, nil
+	}
+	return Neighbor{}, Conflict
+}
+
 // Selected cannot fall through to automatic retrieval. Resolve every choice
 // against the same question and current source versions, or disclose nothing.
 // No encoding, ranking, model retry, or second copy of the text in chat state.
@@ -55,12 +104,9 @@ func (i *VectorIndex) Selected(ctx context.Context, owner, token, question strin
 	if !ValidSelection(choices, question) {
 		return Evidence{}, Invalid
 	}
-	s, err := i.checked(ctx, owner, token)
+	s, err := i.checkedLookup(ctx, owner, token)
 	if err != nil {
 		return Evidence{}, err
-	}
-	if !s.CanLookup || s.epoch == "" || !s.sameSpace(s.revision) {
-		return Evidence{}, Conflict
 	}
 	positions := make(map[string]int, len(choices))
 	for index, id := range choices {
