@@ -56,12 +56,14 @@ func (e *execution) committed(r storage.Record) {
 	if r.Chat != nil {
 		chat := *r.Chat
 		chat.TaskIDs = slices.Clone(r.Chat.TaskIDs)
+		chat.RecallSources = slices.Clone(r.Chat.RecallSources)
 		r.Chat = &chat
 		e.chat = &r
 	}
 }
 
 type Runtime struct {
+	index       *memory.VectorIndex
 	personality atomic.Pointer[persona.Store]
 	mu          sync.Mutex
 	db          *storage.Store
@@ -77,7 +79,7 @@ type Runtime struct {
 }
 
 func New(db *storage.Store, model Provider) *Runtime {
-	return &Runtime{db: db, model: model, active: map[string]*execution{}, chatID: map[string]string{}}
+	return &Runtime{index: memory.NewVectorIndex(db.DB, nil), db: db, model: model, active: map[string]*execution{}, chatID: map[string]string{}}
 }
 
 func NewLive(db *storage.Store, model Provider, allowed []string) *Runtime {
@@ -197,6 +199,9 @@ func (rt *Runtime) submit(owner, kind string, cmd storage.Command, image, imageD
 	if cmd.Temporary && cmd.UseMemory {
 		return empty, ErrInvalid
 	}
+	if cmd.MemoryIndex != "" && (kind != "chat" || image != nil || !cmd.UseMemory || cmd.FocusedMemory || cmd.EmbeddingModel != "" || !indexToken.MatchString(cmd.MemoryIndex) || !slices.Contains(rt.IndexedModels(), cmd.ModelID)) {
+		return empty, ErrInvalid
+	}
 	if cmd.FocusedMemory && (kind != "chat" || image != nil || !cmd.UseMemory || cmd.EmbeddingModel != "") {
 		return empty, ErrInvalid
 	}
@@ -269,6 +274,7 @@ func (rt *Runtime) start(r storage.Record, image []byte) {
 		var flush *time.Timer
 		var flushErr error
 		var recallRoute string
+		var refs []storage.RecallSource
 		var tokens Usage
 		publish := func(delta string) error {
 			rt.mu.Lock()
@@ -329,7 +335,17 @@ func (rt *Runtime) start(r storage.Record, image []byte) {
 				if local {
 					recall = memory.RecallLocalContext
 				}
-				if r.FocusedMemory {
+				if r.MemoryIndex != "" {
+					var evidence memory.Evidence
+					evidence, recallRoute, err = rt.recallIndex(ctx, r)
+					if err == nil {
+						facts = evidence.Facts
+						refs = evidence.Sources
+						if len(facts) > 0 {
+							in.MemoryAllowed = evidence.Allowed
+						}
+					}
+				} else if r.FocusedMemory {
 					facts, err = rt.recallFocused(ctx, r.Device, r.Prompt, in.History, local)
 					recallRoute = "focused"
 					if len(facts) == 0 {
@@ -340,11 +356,15 @@ func (rt *Runtime) start(r storage.Record, image []byte) {
 				} else {
 					facts, err = recall(ctx, rt.db.DB, r.Device, r.Prompt)
 				}
-				if err == nil && len(facts) > 0 && !rt.Demo() {
+				if err == nil && len(facts) > 0 && !rt.Demo() && r.MemoryIndex == "" {
 					in.MemoryAllowed = rt.memoryGuard(ctx, r.Device, r.Prompt, in.History, local, recallRoute, facts)
 				}
 				if err == nil {
-					in.Prompt = memoryPrompt(r.Prompt, facts, r.EmbeddingModel != "" || recallRoute == "focused_empty")
+					if r.MemoryIndex != "" {
+						in.Prompt = indexPrompt(r.Prompt, facts)
+					} else {
+						in.Prompt = memoryPrompt(r.Prompt, facts, r.EmbeddingModel != "" || recallRoute == "focused_empty")
+					}
 				}
 			}
 			if profile := rt.personality.Load(); err == nil && profile != nil && !r.Temporary && !rt.Demo() {
@@ -399,6 +419,9 @@ func (rt *Runtime) start(r storage.Record, image []byte) {
 				current.Error = &message
 			default:
 				current.Status = "succeeded"
+				if current.Chat != nil {
+					current.RecallSources = slices.Clone(refs)
+				}
 				current.Output += buffer.String()
 			}
 			if current.Task != nil {

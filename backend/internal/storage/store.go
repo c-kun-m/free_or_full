@@ -123,6 +123,7 @@ type Command struct {
 	Prompt         string `json:"prompt"`
 	ModelID        string `json:"model_id,omitempty"`
 	UseMemory      bool   `json:"use_memory,omitempty"`
+	MemoryIndex    string `json:"memory_index,omitempty"`
 	FocusedMemory  bool   `json:"focused_memory,omitempty"`
 	EmbeddingModel string `json:"embedding_model,omitempty"`
 	Temporary      bool   `json:"temporary,omitempty"`
@@ -141,12 +142,22 @@ type Task struct {
 	Turn      *string   `json:"turn_id"`
 	Approval  *Approval `json:"approval"`
 }
+
+// RecallSource identifies an authorized excerpt without persisting another
+// plaintext copy in the chat event history.
+type RecallSource struct {
+	ID      string `json:"id"`
+	Version int    `json:"version"`
+	Part    int    `json:"part"`
+}
+
 type Chat struct {
-	TaskIDs      []string `json:"task_ids"`
-	HasImage     bool     `json:"has_image,omitempty"`
-	RecallRoute  string   `json:"recall_route,omitempty"`
-	InputTokens  int64    `json:"input_tokens,omitempty"`
-	OutputTokens int64    `json:"output_tokens,omitempty"`
+	RecallSources []RecallSource `json:"recall_sources,omitempty"`
+	TaskIDs       []string       `json:"task_ids"`
+	HasImage      bool           `json:"has_image,omitempty"`
+	RecallRoute   string         `json:"recall_route,omitempty"`
+	InputTokens   int64          `json:"input_tokens,omitempty"`
+	OutputTokens  int64          `json:"output_tokens,omitempty"`
 }
 type Record struct {
 	Command

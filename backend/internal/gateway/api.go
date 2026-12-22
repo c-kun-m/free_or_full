@@ -67,6 +67,12 @@ func New(ctx context.Context, db *storage.Store, rt *harness.Runtime) (*API, str
 		info["research_notices"] = a.stopBackground != nil
 		info["research_events"] = a.watchResults != nil
 		info["focused_memory"] = true
+		if a.stopBackground != nil {
+			info["memory_index"] = true
+			if models := rt.IndexedModels(); len(models) > 0 {
+				info["indexed_models"] = models
+			}
+		}
 		if !rt.Demo() && slices.Contains(rt.ChatModels(), modelid.Flash) {
 			info["recommended_model"] = modelid.Flash
 		}
@@ -198,6 +204,8 @@ func (a *API) allow(r *http.Request, owner string) bool {
 		switch r.Pattern {
 		case revokeRoute:
 			key, limit = "revoke:"+owner, 5
+		case indexBuildRoute:
+			key, limit = "memory-index:"+owner, 12
 		case "POST /v2/image-chats":
 			key, limit = "images:"+owner, 12
 		case "GET /v2/changes", "POST /v2/changes", "POST /v2/operations":
@@ -298,7 +306,7 @@ func (a *API) route(pattern string, fn endpoint) {
 			return
 		}
 		gate := a.guard(owner)
-		if pattern != "GET /v1/events" {
+		if pattern != "GET /v1/events" && pattern != indexBuildRoute {
 			// A slow peer should not keep a read lease indefinitely.
 			_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(20 * time.Second))
 			if pattern == revokeRoute {

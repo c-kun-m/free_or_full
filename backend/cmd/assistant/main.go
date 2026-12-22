@@ -32,9 +32,11 @@ import (
 	"phoneassistant/internal/budget"
 	"phoneassistant/internal/gateway"
 	"phoneassistant/internal/harness"
+	"phoneassistant/internal/localrag"
 	"phoneassistant/internal/modelid"
 	"phoneassistant/internal/providers"
 	"phoneassistant/internal/research"
+	"phoneassistant/internal/retrieval"
 	"phoneassistant/internal/scheduler"
 	"phoneassistant/internal/storage"
 )
@@ -118,6 +120,8 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	local := options.String("ollama-local", "", "Local-only Ollama models for chat and analysis")
 	vision := options.String("ollama-vision", "", "Opt in to one-photo questions for a subset of --ollama-local")
 	embedding := options.String("ollama-embedding", "", "Opt in to per-question local memory reranking with one installed embedding model")
+	ragDir := options.String("rag-dir", "", "Enable user-managed indexed memory using the verified offline BGE installation in this directory")
+	ragOllama := options.Bool("rag-ollama", false, "Enable indexed memory with the chosen --ollama-embedding model and a trusted offline daemon")
 	prepare := options.Bool("prepare-local", false, "Run synthetic probes on one explicitly selected local chat model and optional vision and embedding capabilities, then exit")
 	daily := options.Int64("deepseek-daily-fen", 0, "CNY billing only: shared background daily cap in fen, also requires monthly cap")
 	monthly := options.Int64("deepseek-monthly-fen", 0, "CNY billing only: shared background monthly cap in fen")
@@ -157,9 +161,11 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	if preparing && (!*prepare || incompatible || *local == "" || options.NArg() != 0) {
 		return errors.New("--prepare-local accepts one --ollama-local model and only optional --ollama-vision and --ollama-embedding")
 	}
-	var hasRevoke, serviceFlags, explicitProvider bool
+	var hasRevoke, serviceFlags, explicitProvider, emptyRAGDir bool
 	options.Visit(func(f *flag.Flag) {
 		switch f.Name {
+		case "rag-dir":
+			emptyRAGDir = *ragDir == ""
 		case "openai", "gemini", "ollama-local", "ollama-vision", "ollama-embedding", "deepseek":
 			explicitProvider = true
 		}
@@ -190,6 +196,9 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 			return err
 		}
 		return json.NewEncoder(out).Encode(devices)
+	}
+	if emptyRAGDir || *ragOllama && (*ragDir != "" || *embedding == "") || *demo && (*ragDir != "" || *ragOllama) {
+		return errors.New("choose --rag-dir <installation> or --rag-ollama with --ollama-embedding in live mode")
 	}
 	caps := budget.ToolCaps{WebProvider: *web, WebDaily: *webDaily, CodexModel: *codexModel, CodexDaily: *codexDaily}
 	if !(budget.HostLimits{ToolCaps: caps}).Valid() || *codexDaily == 0 && (*codexBin != "" || *codexHome != "") {
@@ -270,6 +279,20 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		}
 		tools = append(tools, t)
 	}
+	var encoder retrieval.Encoder
+	if *ragOllama {
+		encoder = client
+	} else if *ragDir != "" {
+		if *local == "" && !slices.ContainsFunc(client.Models(), modelid.DeepSeekChat) {
+			return errors.New("--rag-dir requires local chat or DeepSeek Flash or Pro")
+		}
+		worker, err := localrag.Open(ctx, *ragDir)
+		if err != nil {
+			return err
+		}
+		defer worker.Close()
+		encoder = worker
+	}
 	var lib scheduler.Library
 	if limits.Library {
 		directory, err := research.New(*folder)
@@ -306,6 +329,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		jobs, err = scheduler.New(db.DB)
 	} else {
 		rt = harness.NewLive(db, client, client.Models())
+		rt.UseIndex(encoder)
 		jobs, err = scheduler.NewConfigured(db.DB, client, client.Background(), limits, lib, tools...)
 	}
 	defer rt.Close()

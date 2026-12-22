@@ -49,7 +49,7 @@ func OfflineDevices(path, id string) ([]Device, error) {
 	}
 	defer db.Close()
 	db.SetMaxOpenConns(1)
-	if _, err = db.Exec("PRAGMA busy_timeout=500; PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE; COMMIT;"); err != nil {
+	if _, err = db.Exec("PRAGMA busy_timeout=500; PRAGMA foreign_keys=ON; PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE; COMMIT;"); err != nil {
 		return nil, errors.New("cannot lock the database, stop the companion first")
 	}
 	if id != "" {

@@ -12,6 +12,7 @@ import (
 func (a *API) RegisterAnalysis(d *scheduler.Scheduler) {
 	a.stopBackground = d.StopDevice
 	a.registerMemory(d)
+	a.registerIndex()
 	a.registerGoals(d)
 	a.rt.UsePersona(d.Persona)
 	a.registerCompanion(d)

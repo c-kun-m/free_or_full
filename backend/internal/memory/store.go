@@ -142,6 +142,9 @@ func initIndex(db *sql.DB) error {
 	if err = initProfiles(tx); err != nil {
 		return err
 	}
+	if err = initVectorIndex(tx); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
