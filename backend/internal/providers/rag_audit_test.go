@@ -35,19 +35,30 @@ type auditGroup struct {
 func ragGroups(t *testing.T, suite string) []auditGroup {
 	t.Helper()
 	var out []auditGroup
-	if suite == "fresh" {
+	// All case files share a schema. The Go side only decodes query
+	// text and synthetic notes, never the evaluator's required sources.
+	type spec struct {
+		file             string
+		notes, questions int
+	}
+	reviews := map[string]spec{
+		"fresh":       {"rag_cases.json", 84, 84},
+		"parts_dev":   {"parts_dev.json", 60, 24},
+		"parts_check": {"parts_check.json", 240, 96},
+	}
+	if src, ok := reviews[suite]; ok {
 		var group struct {
 			Notes     []string
 			Questions []sharedQuestion
 		}
-		raw, err := os.ReadFile(filepath.Join("..", "..", "..", "scripts", "evalkit", "rag_cases.json"))
-		if err != nil || json.Unmarshal(raw, &group) != nil || len(group.Notes) != 84 || len(group.Questions) != 84 {
+		raw, err := os.ReadFile(filepath.Join("..", "..", "..", "scripts", "evalkit", src.file))
+		if err != nil || json.Unmarshal(raw, &group) != nil || len(group.Notes) != src.notes || len(group.Questions) != src.questions {
 			t.Fatal("invalid review cases")
 		}
 		for i, q := range group.Questions {
-			group.Questions[i].ID = "fresh/" + q.ID
+			group.Questions[i].ID = suite + "/" + q.ID
 		}
-		return []auditGroup{{"fresh", group.Notes, group.Questions}}
+		return []auditGroup{{suite, group.Notes, group.Questions}}
 	}
 	if suite != "regression" && suite != "shared" {
 		t.Fatal("unknown evaluation cohort")

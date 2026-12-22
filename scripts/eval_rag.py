@@ -16,6 +16,10 @@ AUDIT = "TestRAGAudit"
 MODES = ("baseline", "focused", "indexed")
 ORDERS = ("bm25", "vector", "rrf", "relative")
 COHORTS = ("regression", "shared", "fresh")
+PARTS = {
+    "parts_dev": (4, "03061d89acc979e50def59eb4cc9f02d65ea16a653cc72feaa9b7fe0bf93992b"),
+    "parts_check": (16, "9d76a36d61e2e7a8694a5a4663f3efcf1e2572e1b53665ed43e3de3f35dddeec"),
+}
 FRESH = Path(__file__).with_name("evalkit") / "rag_cases.json"
 FRESH_SHA = "2b927e884ab315039b36cade0bba0a2db7d0ba6ed313b092e6035534b0bd0b94"
 KINDS = ("literal", "paraphrase", "identifier", "near", "multi", "absent-near", "absent-far")
@@ -36,8 +40,30 @@ class Case:
 
 def references(cohort):
     """Labels are never supplied to a model, query generator or indexing code."""
-    if cohort not in COHORTS:
+    if cohort not in COHORTS and cohort not in PARTS:
         raise ValueError("Unknown cohort")
+    if cohort in PARTS:
+        n, digest = PARTS[cohort]
+        raw = FRESH.with_name(cohort + ".json").read_bytes().replace(b"\r\n", b"\n")
+        if hashlib.sha256(raw).hexdigest() != digest:
+            raise ValueError("Changed multi-part questions or labels")
+        data = json.loads(raw)
+        notes = tuple(data["notes"])
+        if len(notes) != 15*n or len(set(notes)) != len(notes) or any(not 0 < len(t) <= 140 for t in notes):
+            raise ValueError("Invalid multi-part sources")
+        result, seen = {}, set()
+        for row in data["questions"]:
+            group, expected = row["group"], row["required"]
+            key = cohort + "/" + row["id"]
+            if (not row["query"] or row["query"] in seen or key in result or
+                    len(expected) != {"both": 2, "single": 1, "partial": 1, "absent": 0}.get(group)):
+                raise ValueError("Invalid multi-part reference key")
+            positions(expected, notes, 2)
+            seen.add(row["query"])
+            result[key] = Case(cohort, notes, tuple(expected), group)
+        if Counter(r.group for r in result.values()) != dict(both=3*n, partial=n, absent=n, single=n):
+            raise ValueError("Missing multi-part group")
+        return result
     if cohort == "fresh":
         raw = FRESH.read_bytes().replace(b"\r\n", b"\n")
         if hashlib.sha256(raw).hexdigest() != FRESH_SHA:
@@ -290,7 +316,7 @@ def main():
     choose = parser.add_mutually_exclusive_group(required=True)
     choose.add_argument("--rag-dir", type=Path, help="verified offline BGE model installation")
     choose.add_argument("--ollama", action="store_true", help="explicitly use offline local bge-m3")
-    parser.add_argument("--suite", choices=COHORTS, default="regression")
+    parser.add_argument("--suite", choices=COHORTS + tuple(PARTS), default="regression")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--gate", action="store_true", help="check the four predeclared regression thresholds")
     parser.add_argument("--strict", action="store_true", help="fail on any missing or extra source")

@@ -30,6 +30,22 @@ def trial_receipt():
 
 
 class RetrievalChecks(unittest.TestCase):
+    def test_multisource_review_scopes_and_partial_credit(self):
+        corpora = []
+        for tag, n in (("parts_dev", 4), ("parts_check", 16)):
+            cases = references(tag)
+            corpus = set(next(iter(cases.values())).notes)
+            self.assertEqual((len(corpus), len(cases)), (15*n, 6*n))
+            self.assertTrue(all(case.corpus == tag and key.startswith(tag + "/") for key, case in cases.items()))
+            self.assertEqual(sum(len(case.required) == 2 for case in cases.values()), 3*n)
+            self.assertEqual(sum(not case.required for case in cases.values()), n)
+            partial = next(c for c in cases.values() if c.group == "partial")
+            source, = partial.required
+            delivered = metric_refs([source, (source + 1) % len(corpus)], partial)
+            self.assertEqual((delivered["hit"], delivered["extra_sources"], delivered["strict"]), (1, 1, 0))
+            corpora.append(corpus)
+        self.assertTrue(corpora[0].isdisjoint(corpora[1]))
+
     def test_reference_counts_and_remapping(self):
         direct, shared, review = (references(k) for k in ("regression", "shared", "fresh"))
         self.assertEqual(set(direct), set(shared))
