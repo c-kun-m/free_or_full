@@ -2,12 +2,15 @@
 
 import argparse
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.request
 import venv
@@ -16,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SPEC = ROOT / "backend/internal/localrag/manifest.json"
 DEFAULT = ROOT / ".local/rag"
 BLOCK = 1 << 20
+ATTEMPTS = 4
 
 
 def intact(path, spec):
@@ -23,6 +27,45 @@ def intact(path, spec):
         return False
     with path.open("rb") as f:
         return hashlib.file_digest(f, "sha256").hexdigest() == spec["sha256"]
+
+
+def download(url, target, size):
+    """Resume the same temporary file across bounded transient failures."""
+    for attempt in range(ATTEMPTS):
+        start = target.tell()
+        headers = {"Accept-Encoding": "identity"}
+        if start:
+            headers["Range"] = f"bytes={start}-"
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=90) as response:
+                if response.status == 206:
+                    match = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)", response.headers.get("Content-Range", ""))
+                    if not match or tuple(map(int, match.groups())) != (start, size-1, size):
+                        raise ValueError("Server sent an invalid model range")
+                elif response.status == 200:
+                    # A mirror may ignore Range. Never append a full response.
+                    target.seek(0)
+                    target.truncate()
+                else:
+                    raise ValueError("Unexpected download response")
+                while block := response.read(BLOCK):
+                    if target.tell() + len(block) > size:
+                        raise ValueError("Oversized model")
+                    target.write(block)
+            if target.tell() == size:
+                return
+        except urllib.error.HTTPError as exc:
+            exc.close()
+            if exc.code not in (408, 429, 500, 502, 503, 504):
+                raise
+        except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.IncompleteRead,
+                http.client.RemoteDisconnected):
+            if target.tell() == size:
+                return  # install_model still verifies the pinned digest
+        if attempt + 1 < ATTEMPTS:
+            print("Interrupted download, retrying at byte", target.tell(), flush=True)
+            time.sleep(2 ** attempt)
+    raise ValueError("Download interrupted repeatedly. Run setup again to retry the missing file.")
 
 
 def install_model(base, spec, check):
@@ -40,11 +83,8 @@ def install_model(base, spec, check):
         with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
             temp = Path(f.name)
         try:
-            with urllib.request.urlopen(url, timeout=90) as response, temp.open("wb") as f:
-                while block := response.read(BLOCK):
-                    if f.tell() + len(block) > spec["size"]:
-                        raise ValueError("Oversized model")
-                    f.write(block)
+            with temp.open("wb") as f:
+                download(url, f, spec["size"])
             if not intact(temp, spec):
                 raise ValueError("Model length or SHA-256 differs")
             if path.exists() or path.is_symlink():
