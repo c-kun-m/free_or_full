@@ -107,7 +107,7 @@ def companion(binary, temp, *, library=False, name=None, features=False, inferen
         flags = ['--deepseek-vision']
     if features:
         flags = ['--ollama-local', 'pa-eye:1', '--ollama-vision', 'pa-eye:1',
-                 '--ollama-embedding', 'pa-rank:1']
+                 '--ollama-embedding', 'pa-rank:1', '--rag-ollama']
     if inference:
         vision, embedding = inference
         flags = ['--ollama-local', vision, '--ollama-vision', vision, '--ollama-embedding', embedding]

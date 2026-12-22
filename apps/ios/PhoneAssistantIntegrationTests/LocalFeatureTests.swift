@@ -131,6 +131,38 @@ final class LocalFeatureTests: XCTestCase {
         XCTAssertEqual(answer.output, "南门或西门")
         XCTAssertEqual(answer.recall_route, "reranked")
         XCTAssertEqual(model.nextContext, .regular)
+        // This query shares no characters with the six memories.
+        // The fixture returns a vector match only for the first entrance.
+        model.selectConversation(nil)
+        let target = try XCTUnwrap(model.indexTarget)
+        var index: MemoryIndexStatus?
+        func apply(_ action: IndexAction) async throws {
+            try await action.perform(using: api, allowed: { model.indexTarget == target }) { index = $0 }
+        }
+        try await apply(.refresh)
+        let initial = try XCTUnwrap(index)
+        XCTAssertEqual(initial.eligible, 6)
+        XCTAssertEqual(initial.stored, 0)
+        try await apply(.build(initial))
+        let built = try XCTUnwrap(index)
+        XCTAssertEqual(built.indexed, 6)
+        model.nextContext = .indexed(try XCTUnwrap(built.grant(for: target)))
+        model.draft = "清晨从哪里进"
+        await model.send()
+        try await waitUntil { model.visibleChats.last?.status == "succeeded" }
+        let semantic = try XCTUnwrap(model.visibleChats.last)
+        XCTAssertEqual(semantic.output, "最早从南门入园")
+        XCTAssertEqual(semantic.recall_route, "indexed_hybrid")
+        XCTAssertEqual(semantic.memory_index, built.snapshot)
+        XCTAssertEqual(model.nextContext, .regular)
+        let evidence = try await semantic.loadIndexSources(using: api)
+        XCTAssertEqual(evidence, ["茶园 最早去南门"])
+        try await apply(.clear(built))
+        XCTAssertEqual(index?.stored, 0)
+        do {
+            _ = try await semantic.loadIndexSources(using: api)
+            XCTFail("Cleared index must not release an earlier excerpt")
+        } catch ClientError.http(409, _) {}
         await model.reconnect()
         try await waitUntil { model.isConnected }
         try await model.refresh()
@@ -138,6 +170,7 @@ final class LocalFeatureTests: XCTestCase {
         XCTAssertEqual(model.chats.first { $0.id == second.id }?.status, "cancelled")
         XCTAssertEqual(model.chats.first { $0.id == second.id }?.output, "测试图")
         let saved = String(decoding: try Data(contentsOf: cache), as: UTF8.self)
+        XCTAssertFalse(saved.contains("茶园 最早去南门"))
         XCTAssertFalse(saved.contains("jpeg"))
         XCTAssertFalse(saved.contains(jpeg.base64EncodedString()))
         XCTAssertLessThan(saved.utf8.count, 24 * 1024)

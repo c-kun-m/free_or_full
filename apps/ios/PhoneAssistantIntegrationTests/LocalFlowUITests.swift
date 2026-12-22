@@ -201,6 +201,7 @@ extension XCTestCase {
         XCTAssertLessThanOrEqual(answer.frame.maxY, context.frame.minY)
         capture(app, "hybrid answer")
 
+        exerciseMemoryIndex(app, context: context, field: field)
         enter("合成图片打断", in: field)
         start.tap()
         pickSyntheticPhoto(app)
@@ -214,5 +215,64 @@ extension XCTestCase {
         XCTAssertTrue(app.staticTexts["已停止回答"].waitForExistence(timeout: 6))
         XCTAssertFalse(app.staticTexts["waitingForVision"].exists)
         XCTAssertFalse(app.staticTexts["测试图，已收到。"].exists)
+    }
+
+    @MainActor
+    private func exerciseMemoryIndex(_ app: XCUIApplication, context: XCUIElement, field: XCUIElement) {
+        let menu = app.buttons["聊天记录"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 5))
+        menu.tap()
+        let new = app.buttons["新建聊天"]
+        XCTAssertTrue(new.waitForExistence(timeout: 5))
+        new.tap()
+        XCTAssertTrue(app.staticTexts["有什么可以帮你？"].waitForExistence(timeout: 6))
+        func open() {
+            context.tap()
+            let choose = app.buttons["chooseIndexedMemory"]
+            XCTAssertTrue(choose.waitForExistence(timeout: 6))
+            choose.tap()
+            XCTAssertTrue(app.buttons["closeMemoryIndex"].waitForExistence(timeout: 6))
+        }
+        func tapRow(_ id: String) {
+            let button = app.buttons[id]
+            for _ in 0..<3 {
+                if button.waitForExistence(timeout: 2.5) && button.isHittable && button.isEnabled { break }
+                app.swipeUp()
+            }
+            XCTAssertTrue(button.isHittable && button.isEnabled, id)
+            button.tap()
+        }
+        open()
+        tapRow("buildMemoryIndex")
+        let update = app.alerts.firstMatch.buttons["在电脑上更新"]
+        XCTAssertTrue(update.waitForExistence(timeout: 6))
+        capture(app, "index build consent")
+        update.tap()
+        tapRow("allowIndexedOnce")
+        XCTAssertTrue(app.buttons["closeMemoryIndex"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(context.label.contains("索引"))
+        enter("清晨从哪里进", in: field)
+        app.buttons["sendMessage"].tap()
+        XCTAssertTrue(app.staticTexts["最早从南门入园"].waitForExistence(timeout: 9))
+        XCTAssertTrue(context.label.contains("普通消息"))
+        let inspect = app.buttons["reviewMemorySources"]
+        XCTAssertTrue(inspect.waitForExistence(timeout: 5))
+        if !inspect.isHittable { app.swipeDown() }
+        inspect.tap()
+        let original = app.staticTexts["memorySourceText0"]
+        XCTAssertTrue(original.waitForExistence(timeout: 5))
+        XCTAssertEqual(original.label, "茶园 最早去南门")
+        capture(app, "indexed answer source")
+        app.buttons["closeMemorySources"].tap()
+        XCTAssertTrue(original.waitForNonExistence(timeout: 5))
+        open()
+        tapRow("clearMemoryIndex")
+        let clear = app.alerts.firstMatch.buttons["清除索引"]
+        XCTAssertTrue(clear.waitForExistence(timeout: 6))
+        clear.tap()
+        XCTAssertTrue(app.staticTexts["索引已清除，记忆和聊天记录已保留。"].waitForExistence(timeout: 6))
+        app.buttons["closeMemoryIndex"].tap()
+        XCTAssertTrue(app.buttons["closeMemoryIndex"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(context.label.contains("普通消息"))
     }
 }

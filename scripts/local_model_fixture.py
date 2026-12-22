@@ -56,6 +56,21 @@ def local_bridge(respond):
         def log_message(self, *args):
             pass
 
+        def do_GET(self):
+            try:
+                if (self.path != '/api/tags' or self.headers.get('Content-Length', '0') != '0'
+                        or any(k in self.headers for k in ('Authorization', 'Proxy-Authorization', 'Cookie',
+                                                           'x-api-key', 'x-goog-api-key', 'Transfer-Encoding'))):
+                    raise ValueError('unexpected request')
+                payload, = respond(self.path, {})
+            except Exception:
+                self.send_error(400)
+                return
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.end_headers()
+            self.wfile.write(json.dumps(payload).encode('utf-8'))
+
         def do_POST(self):
             try:
                 self.connection.settimeout(15)
@@ -92,10 +107,14 @@ def local_bridge(respond):
 class SimulatorModels:
     def __init__(self, *, simulate_cold_start=False):
         self.images = self.rankings = self.answers = 0
+        self.index_batches = self.index_queries = self.index_answers = 0
         self.simulate_cold_start = simulate_cold_start
         self.interrupt_images = 0
 
     def respond(self, path, body):
+        if path == '/api/tags' and body == {}:
+            yield {'models': [{'name': 'pa-rank:1', 'digest': '9'*64}]}
+            return
         model = body.get('model')
         if model not in ('pa-eye:1', 'pa-rank:1'):
             raise ValueError('unknown model')
@@ -105,6 +124,16 @@ class SimulatorModels:
             return
         if path == '/api/embed' and model == 'pa-rank:1':
             inputs = body.get('input')
+            items = ['茶园 ' + s for s in ('最早去南门', '备用去西门', '有红茶', '可以散步', '可以停车', '午后休息')]
+            if body.get('truncate') is False and inputs == ['清晨从哪里进']:
+                self.index_queries += 1
+                yield {'model': model, 'embeddings': [[1, 0]]}
+                return
+            if (body.get('truncate') is False and isinstance(inputs, list)
+                    and len(inputs) == len(items) and sorted(inputs) == sorted(items)):
+                self.index_batches += 1
+                yield {'model': model, 'embeddings': [[1, 0] if x == items[0] else [0, 1] for x in inputs]}
+                return
             if (not isinstance(inputs, list) or len(inputs) != 7 or not inputs[0].endswith('Query: 茶园')
                     or body.get('truncate') is not False or any(not s.startswith('茶园 ') for s in inputs[1:])):
                 raise ValueError('unscoped ranking')
@@ -136,6 +165,11 @@ class SimulatorModels:
             yield {'message': {'role': 'assistant', 'content': '测试图'}, 'done': False}
             time.sleep(1.5 if prompt.endswith('打断') else 0.08)
             text = '，已收到。'
+        elif prompt.endswith('\n清晨从哪里进'):
+            if '["茶园 最早去南门"]' not in prompt or prompt.count('茶园') != 1:
+                raise ValueError('unexpected indexed context')
+            self.index_answers += 1
+            text = '最早从南门入园'
         else:
             if '\n茶园\n' not in prompt or '最早去南门' not in prompt or '备用去西门' not in prompt or '午后' in prompt:
                 raise ValueError('wrong context')
@@ -146,4 +180,7 @@ class SimulatorModels:
     def verified_counts(self):
         if (self.images, self.interrupt_images, self.rankings, self.answers) != (2, 1, 1, 1):
             raise ValueError('unexpected simulator model request counts')
-        return {'imageUploads': self.images, 'embeddingBatches': self.rankings, 'memoryAnswers': self.answers}
+        if (self.index_batches, self.index_queries, self.index_answers) != (1, 1, 1):
+            raise ValueError('unexpected simulator index request counts')
+        return {'imageUploads': self.images, 'embeddingBatches': self.rankings, 'memoryAnswers': self.answers,
+                'indexBatches': self.index_batches, 'indexQueries': self.index_queries, 'indexAnswers': self.index_answers}
