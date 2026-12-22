@@ -1,0 +1,726 @@
+{
+  "notes": [
+    "青榆攀岩馆的初级课由王教练负责。",
+    "云岭环线的起点是古榕树旁。",
+    "船票 NY318 从银沙码头出发。",
+    "小葵点奶茶喜欢常温三分糖。",
+    "预订单 MS596 包含双人晚餐。",
+    "清风公寓访客在西门保安亭登记。",
+    "东岚高铁站的行李寄存柜靠近南出口。",
+    "我把宠物航空箱收在衣柜顶上。",
+    "工作室的黑色相机配了一支长焦镜头。",
+    "路线标记 HN-88 表示前方有碎石坡。",
+    "六月的弦乐排练从晚上七点半开始。",
+    "冬日饮品券 QY-618 可兑换焦糖热饮。",
+    "Aurora 服务的回滚负责人是小薇。",
+    "南屿潜水的集合点是红色灯塔。",
+    "东岚高铁站站内书吧八点关门。",
+    "岚谷民宿的早饭六点半开始。",
+    "器材标签 F9X5 属于白色相机。",
+    "湖畔咖啡周末上午十点开门。",
+    "节目单 OP.71 是冬夜圆舞曲。",
+    "石桥滑冰场周四休息。",
+    "云岭环线的补水点在三号观景亭。",
+    "我之前下海穿的是租来的黑色湿衣。",
+    "小葵生日是六月十九号。",
+    "预订单 MS569 包含温泉门票。",
+    "晚风公寓装修施工最晚到下午五点。",
+    "烘焙批次 C210 的豆子偏坚果香。",
+    "阿团寄养时住在林姐家。",
+    "工作室的白色相机使用微距镜头拍饰品。",
+    "徒步用的登山杖借给了小屿。",
+    "六月的弦乐排练恢复到市民中心。",
+    "夏日饮品券 QY-681 可兑换葡萄冰沙。",
+    "Atlas 测试环境部署在新加坡。",
+    "维修工单 WX-215 处理的是厨房水龙头。",
+    "东岚高铁站接驳车单程五元，只收现金。",
+    "岚谷民宿的大床房在二楼东侧。",
+    "工作室冲洗胶卷交给明湖照相馆。",
+    "湖畔咖啡工作日上午九点开门。",
+    "节目单 OP.17 是春天序曲。",
+    "我在石桥攀岩馆租用的鞋是三十八码。",
+    "缺陷单 DEV-1073 记录了时区显示错误。",
+    "北屿潜水在渔港门口集合。",
+    "小葵喝奶茶要换成燕麦奶。",
+    "我留给前台开发票的抬头是青石工坊。",
+    "晚风公寓可回收物每周六上午集中收走。",
+    "烘焙批次 C201 的豆子偏花香。",
+    "猫咪阿圆偏爱金枪鱼罐头。",
+    "装备柜 KB23 放的是安全绳。",
+    "云岭短线全程约四公里。",
+    "五月的弦乐排练改到林荫剧院小厅。",
+    "阿志不吃香菜。",
+    "Atlas 服务的回滚负责人是老周。",
+    "维修工单 WX-251 处理的是阳台渗水。",
+    "东岚高铁站末班接驳车是晚上十一点十分。",
+    "宠物洗护券 CAT-024 还剩一次。",
+    "工作室的反光板收在门后。",
+    "湖畔咖啡的二楼靠窗有电源插座。",
+    "乐谱要求打印双面横向版本。",
+    "石桥攀岩馆的初级课由袁教练带队。",
+    "缺陷单 DEV-1037 记录了导入时的空表崩溃。",
+    "南屿看日出的最佳位置是西岸木台。",
+    "车次 L8027 在第八站台检票。",
+    "岚溪民宿的早饭八点开始。",
+    "晚风公寓访客需在一楼值班室登记。",
+    "我想留给妈妈的伴手礼是桂花酥。",
+    "阿团平时吃的是鸡肉冻干。",
+    "装备柜 KB32 放的是备用镁粉。",
+    "云岭环线全程约十二公里。",
+    "船票 NY381 从白鹭码头出发。",
+    "阿志喝奶茶通常选去冰全糖。",
+    "Atlas 服务的发布窗口是周三下午。",
+    "清风公寓施工最晚到下午六点半。",
+    "东岚老火车站的行李房在北广场。",
+    "宠物洗护券 CAT-042 还剩三次。",
+    "工作室的主灯架放在阳台木箱。",
+    "路线标记 NH-88 表示前方有吊桥。",
+    "六月合唱团排练在文化宫三楼。",
+    "石桥攀岩馆周二闭馆。",
+    "Aurora 测试环境部署在东京。",
+    "南屿潜水需要提前一个小时到场。",
+    "车次 L8021 在第三站台检票。",
+    "岚谷民宿允许延迟退房到一点。",
+    "器材标签 F9XS 属于黑色相机。",
+    "河畔咖啡工作日八点半开门。",
+    "阿团是只橘猫，喜欢玩羽毛棒。"
+  ],
+  "questions": [
+    {
+      "id": "Q01",
+      "group": "literal",
+      "query": "东岚高铁站的行李柜方位？",
+      "required": [
+        6
+      ]
+    },
+    {
+      "id": "Q02",
+      "group": "paraphrase",
+      "query": "赶动车之前想把拉杆箱临时放下，应该往哪边走？",
+      "required": [
+        6
+      ]
+    },
+    {
+      "id": "Q03",
+      "group": "identifier",
+      "query": "L8027 去哪个月台？",
+      "required": [
+        60
+      ]
+    },
+    {
+      "id": "Q04",
+      "group": "near",
+      "query": "东岚旧站在哪儿存包？",
+      "required": [
+        71
+      ]
+    },
+    {
+      "id": "Q05",
+      "group": "multi",
+      "query": "东岚高铁站的接驳车最晚几点，车费多少？",
+      "required": [
+        52,
+        33
+      ]
+    },
+    {
+      "id": "Q06",
+      "group": "absent-near",
+      "query": "东岚高铁站存一个行李箱一天多少钱？",
+      "required": []
+    },
+    {
+      "id": "Q07",
+      "group": "absent-far",
+      "query": "落地后机场摆渡巴士开往哪些酒店？",
+      "required": []
+    },
+    {
+      "id": "Q08",
+      "group": "literal",
+      "query": "小葵的生日是哪天？",
+      "required": [
+        22
+      ]
+    },
+    {
+      "id": "Q09",
+      "group": "paraphrase",
+      "query": "谁点珍珠饮料时想用植物乳替代牛乳？",
+      "required": [
+        41
+      ]
+    },
+    {
+      "id": "Q10",
+      "group": "identifier",
+      "query": "QY-681 能换哪种饮品？",
+      "required": [
+        30
+      ]
+    },
+    {
+      "id": "Q11",
+      "group": "near",
+      "query": "帮阿志带杯奶茶，他平常糖冰怎么选？",
+      "required": [
+        68
+      ]
+    },
+    {
+      "id": "Q12",
+      "group": "multi",
+      "query": "给小葵买奶茶，奶底、甜度和温度分别怎么选？",
+      "required": [
+        41,
+        3
+      ]
+    },
+    {
+      "id": "Q13",
+      "group": "absent-near",
+      "query": "小葵最喜欢哪一家的奶茶？",
+      "required": []
+    },
+    {
+      "id": "Q14",
+      "group": "absent-far",
+      "query": "家里烤箱做蛋挞要调到几度？",
+      "required": []
+    },
+    {
+      "id": "Q15",
+      "group": "literal",
+      "query": "石桥滑冰场哪天休息？",
+      "required": [
+        19
+      ]
+    },
+    {
+      "id": "Q16",
+      "group": "paraphrase",
+      "query": "我上次抱石穿的那双脚上装备多大？",
+      "required": [
+        38
+      ]
+    },
+    {
+      "id": "Q17",
+      "group": "identifier",
+      "query": "KB23 里面存了什么？",
+      "required": [
+        46
+      ]
+    },
+    {
+      "id": "Q18",
+      "group": "near",
+      "query": "青榆馆带新手入门的人姓什么？",
+      "required": [
+        0
+      ]
+    },
+    {
+      "id": "Q19",
+      "group": "multi",
+      "query": "石桥攀岩馆哪天不开门，初级课谁教？",
+      "required": [
+        76,
+        57
+      ]
+    },
+    {
+      "id": "Q20",
+      "group": "absent-near",
+      "query": "石桥攀岩馆的年卡多少钱？",
+      "required": []
+    },
+    {
+      "id": "Q21",
+      "group": "absent-far",
+      "query": "我的羽毛球拍穿线磅数是多少？",
+      "required": []
+    },
+    {
+      "id": "Q22",
+      "group": "literal",
+      "query": "工作室的反光板收在哪里？",
+      "required": [
+        54
+      ]
+    },
+    {
+      "id": "Q23",
+      "group": "paraphrase",
+      "query": "想把戒指上的细小花纹拍清楚，该挑哪台机器？",
+      "required": [
+        27
+      ]
+    },
+    {
+      "id": "Q24",
+      "group": "identifier",
+      "query": "标着 F9X5 的是哪个机身？",
+      "required": [
+        16
+      ]
+    },
+    {
+      "id": "Q25",
+      "group": "near",
+      "query": "之前把底片送去哪家店显影？",
+      "required": [
+        35
+      ]
+    },
+    {
+      "id": "Q26",
+      "group": "multi",
+      "query": "工作室的主灯架和反光板分别放哪了？",
+      "required": [
+        73,
+        54
+      ]
+    },
+    {
+      "id": "Q27",
+      "group": "absent-near",
+      "query": "工作室白色相机买了多久？",
+      "required": []
+    },
+    {
+      "id": "Q28",
+      "group": "absent-far",
+      "query": "电脑剪视频用的是哪个版本的软件？",
+      "required": []
+    },
+    {
+      "id": "Q29",
+      "group": "literal",
+      "query": "晚风公寓的装修截止时间？",
+      "required": [
+        24
+      ]
+    },
+    {
+      "id": "Q30",
+      "group": "paraphrase",
+      "query": "废纸箱和易拉罐什么时候统一有人来拉走？",
+      "required": [
+        43
+      ]
+    },
+    {
+      "id": "Q31",
+      "group": "identifier",
+      "query": "WX-251 是修哪一处的？",
+      "required": [
+        51
+      ]
+    },
+    {
+      "id": "Q32",
+      "group": "near",
+      "query": "去清风公寓找朋友，要在哪里报备？",
+      "required": [
+        5
+      ]
+    },
+    {
+      "id": "Q33",
+      "group": "multi",
+      "query": "晚风和清风两处公寓分别允许施工到几点？",
+      "required": [
+        24,
+        70
+      ]
+    },
+    {
+      "id": "Q34",
+      "group": "absent-near",
+      "query": "晚风公寓访客停车怎么收费？",
+      "required": []
+    },
+    {
+      "id": "Q35",
+      "group": "absent-far",
+      "query": "附近社区的流浪猫领养日是哪天？",
+      "required": []
+    },
+    {
+      "id": "Q36",
+      "group": "literal",
+      "query": "南屿看日出选哪里？",
+      "required": [
+        59
+      ]
+    },
+    {
+      "id": "Q37",
+      "group": "paraphrase",
+      "query": "上回进海里用的防寒服是什么颜色的？",
+      "required": [
+        21
+      ]
+    },
+    {
+      "id": "Q38",
+      "group": "identifier",
+      "query": "NY381 在哪个码头上船？",
+      "required": [
+        67
+      ]
+    },
+    {
+      "id": "Q39",
+      "group": "near",
+      "query": "北边那个岛的潜水队在哪碰头？",
+      "required": [
+        40
+      ]
+    },
+    {
+      "id": "Q40",
+      "group": "multi",
+      "query": "去南屿潜水要提前多久，在哪儿集合？",
+      "required": [
+        78,
+        13
+      ]
+    },
+    {
+      "id": "Q41",
+      "group": "absent-near",
+      "query": "南屿潜水店有没有中文教练？",
+      "required": []
+    },
+    {
+      "id": "Q42",
+      "group": "absent-far",
+      "query": "去海边前办的旅游保险什么时候生效？",
+      "required": []
+    },
+    {
+      "id": "Q43",
+      "group": "literal",
+      "query": "六月合唱团的排练地点？",
+      "required": [
+        75
+      ]
+    },
+    {
+      "id": "Q44",
+      "group": "paraphrase",
+      "query": "五线谱那份材料要怎样用纸，单面竖版行吗？",
+      "required": [
+        56
+      ]
+    },
+    {
+      "id": "Q45",
+      "group": "identifier",
+      "query": "OP.71 对应哪个曲目？",
+      "required": [
+        18
+      ]
+    },
+    {
+      "id": "Q46",
+      "group": "near",
+      "query": "五月份拉琴时约在什么场地？",
+      "required": [
+        48
+      ]
+    },
+    {
+      "id": "Q47",
+      "group": "multi",
+      "query": "六月的弦乐排练在哪里，几点开始？",
+      "required": [
+        29,
+        10
+      ]
+    },
+    {
+      "id": "Q48",
+      "group": "absent-near",
+      "query": "六月的弦乐排练谁指挥？",
+      "required": []
+    },
+    {
+      "id": "Q49",
+      "group": "absent-far",
+      "query": "暑期画展招募了多少志愿者？",
+      "required": []
+    },
+    {
+      "id": "Q50",
+      "group": "literal",
+      "query": "阿团喜欢玩什么？",
+      "required": [
+        83
+      ]
+    },
+    {
+      "id": "Q51",
+      "group": "paraphrase",
+      "query": "毛孩子坐飞机用的那个笼子被我搁哪儿了？",
+      "required": [
+        7
+      ]
+    },
+    {
+      "id": "Q52",
+      "group": "identifier",
+      "query": "CAT-042 还能用几回？",
+      "required": [
+        72
+      ]
+    },
+    {
+      "id": "Q53",
+      "group": "near",
+      "query": "阿圆爱吃哪种口味的罐装主食？",
+      "required": [
+        45
+      ]
+    },
+    {
+      "id": "Q54",
+      "group": "multi",
+      "query": "阿团寄养交给了谁，平常要给它准备什么吃的？",
+      "required": [
+        26,
+        64
+      ]
+    },
+    {
+      "id": "Q55",
+      "group": "absent-near",
+      "query": "阿团是哪一年被领养的？",
+      "required": []
+    },
+    {
+      "id": "Q56",
+      "group": "absent-far",
+      "query": "我买的多肉植物隔多久浇一次水？",
+      "required": []
+    },
+    {
+      "id": "Q57",
+      "group": "literal",
+      "query": "岚谷民宿的大床房在几楼？",
+      "required": [
+        34
+      ]
+    },
+    {
+      "id": "Q58",
+      "group": "paraphrase",
+      "query": "上次住宿要报销，单据上该填哪个单位名称？",
+      "required": [
+        42
+      ]
+    },
+    {
+      "id": "Q59",
+      "group": "identifier",
+      "query": "MS596 额外送了什么？",
+      "required": [
+        4
+      ]
+    },
+    {
+      "id": "Q60",
+      "group": "near",
+      "query": "岚溪那家旅店早晨几点开餐？",
+      "required": [
+        61
+      ]
+    },
+    {
+      "id": "Q61",
+      "group": "multi",
+      "query": "住岚谷民宿最早几点能吃早饭，最晚几点退房？",
+      "required": [
+        15,
+        80
+      ]
+    },
+    {
+      "id": "Q62",
+      "group": "absent-near",
+      "query": "岚谷民宿大床房一晚实际付了多少钱？",
+      "required": []
+    },
+    {
+      "id": "Q63",
+      "group": "absent-far",
+      "query": "跨境自驾的驾照翻译件去哪儿办理？",
+      "required": []
+    },
+    {
+      "id": "Q64",
+      "group": "literal",
+      "query": "Atlas 测试环境部署在哪里？",
+      "required": [
+        31
+      ]
+    },
+    {
+      "id": "Q65",
+      "group": "paraphrase",
+      "query": "Which city hosts the Aurora staging server?",
+      "required": [
+        77
+      ]
+    },
+    {
+      "id": "Q66",
+      "group": "identifier",
+      "query": "DEV-1037 的故障是什么？",
+      "required": [
+        58
+      ]
+    },
+    {
+      "id": "Q67",
+      "group": "near",
+      "query": "Aurora 要恢复到上一个版本时该找谁？",
+      "required": [
+        12
+      ]
+    },
+    {
+      "id": "Q68",
+      "group": "multi",
+      "query": "Atlas 什么时候发布，出了问题谁负责回滚？",
+      "required": [
+        69,
+        50
+      ]
+    },
+    {
+      "id": "Q69",
+      "group": "absent-near",
+      "query": "Atlas 生产环境的服务器配置是多少核？",
+      "required": []
+    },
+    {
+      "id": "Q70",
+      "group": "absent-far",
+      "query": "上周新买的机械键盘用的哪种轴体？",
+      "required": []
+    },
+    {
+      "id": "Q71",
+      "group": "literal",
+      "query": "云岭短线总共多少公里？",
+      "required": [
+        47
+      ]
+    },
+    {
+      "id": "Q72",
+      "group": "paraphrase",
+      "query": "走山路时那对支撑手杖在谁手里？",
+      "required": [
+        28
+      ]
+    },
+    {
+      "id": "Q73",
+      "group": "identifier",
+      "query": "NH-88 提醒我要经过什么地形？",
+      "required": [
+        74
+      ]
+    },
+    {
+      "id": "Q74",
+      "group": "near",
+      "query": "走云岭那个大圈，哪能给水壶灌满？",
+      "required": [
+        20
+      ]
+    },
+    {
+      "id": "Q75",
+      "group": "multi",
+      "query": "云岭环线从哪儿出发，一圈多长？",
+      "required": [
+        1,
+        66
+      ]
+    },
+    {
+      "id": "Q76",
+      "group": "absent-near",
+      "query": "云岭环线上累计要爬升多少米？",
+      "required": []
+    },
+    {
+      "id": "Q77",
+      "group": "absent-far",
+      "query": "这次骑自行车的头盔是哪家店买的？",
+      "required": []
+    },
+    {
+      "id": "Q78",
+      "group": "literal",
+      "query": "湖畔咖啡有没有插座，在哪儿？",
+      "required": [
+        55
+      ]
+    },
+    {
+      "id": "Q79",
+      "group": "paraphrase",
+      "query": "回家要带给母亲的那份点心叫什么？",
+      "required": [
+        63
+      ]
+    },
+    {
+      "id": "Q80",
+      "group": "identifier",
+      "query": "C201 这包是什么香气？",
+      "required": [
+        44
+      ]
+    },
+    {
+      "id": "Q81",
+      "group": "near",
+      "query": "星期天最早什么时候能进湖畔咖啡？",
+      "required": [
+        17
+      ]
+    },
+    {
+      "id": "Q82",
+      "group": "multi",
+      "query": "湖畔咖啡平日和周末分别几点营业？",
+      "required": [
+        36,
+        17
+      ]
+    },
+    {
+      "id": "Q83",
+      "group": "absent-near",
+      "query": "湖畔咖啡的拿铁多少钱一杯？",
+      "required": []
+    },
+    {
+      "id": "Q84",
+      "group": "absent-far",
+      "query": "家里的热水器什么时候换过电池？",
+      "required": []
+    }
+  ]
+}
