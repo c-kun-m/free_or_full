@@ -47,7 +47,7 @@ def summarize(run, rounds, interval):
         mode = MODES[n % 8]
         expected_owner = n//8 % 4 if n % 8 == 6 else -1
         require(row["id"] == "round" and integer(row["n"], n) and integer(row["edited"], expected_owner)
-                and finite(row["elapsed"]) and row["elapsed"] > elapsed and row["elapsed"] + 1 >= n * interval
+                and finite(row["elapsed"]) and row["elapsed"] > elapsed and row["elapsed"] + .01 >= n * interval
                 and len(row["turns"]) == 4, "Missing, reordered or incomplete round")
         elapsed = row["elapsed"]
         for phone, turn in enumerate(row["turns"]):

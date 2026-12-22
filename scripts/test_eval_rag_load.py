@@ -51,7 +51,7 @@ class LoadChecks(unittest.TestCase):
         ):
             damaged = copy.deepcopy(run)
             mutate(damaged)
-            with self.assertRaises(ValueError):
+            with self.subTest(line=mutate.__code__.co_firstlineno), self.assertRaises(ValueError):
                 summarize(damaged, 8, 10)
 
 
