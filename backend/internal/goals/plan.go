@@ -15,13 +15,14 @@ import (
 )
 
 const (
-	Manual      = "checklist"
-	Outline     = "outline"
-	Library     = "library"
-	Web         = "web"
-	Codex       = "codex"
-	MaxSteps    = 5
-	MaxAttempts = 12
+	Manual        = "checklist"
+	Outline       = "outline"
+	Library       = "library"
+	HybridLibrary = "library_hybrid"
+	Web           = "web"
+	Codex         = "codex"
+	MaxSteps      = 5
+	MaxAttempts   = 12
 )
 
 var (
@@ -128,7 +129,7 @@ func Build(in Input, at time.Time) (Goal, error) {
 		return g, Invalid
 	}
 	switch in.Method {
-	case Manual, Outline, Library, Web, Codex:
+	case Manual, Outline, Library, HybridLibrary, Web, Codex:
 	default:
 		return g, Invalid
 	}

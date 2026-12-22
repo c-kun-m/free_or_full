@@ -11,6 +11,7 @@ import (
 
 func (a *API) RegisterAnalysis(d *scheduler.Scheduler) {
 	a.stopBackground = d.StopDevice
+	a.libraryIndex = d.HasLibraryIndex()
 	a.registerMemory(d)
 	a.registerIndex()
 	a.registerGoals(d)

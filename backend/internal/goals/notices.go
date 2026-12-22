@@ -29,7 +29,7 @@ func (s *Store) RecentResults(ctx context.Context, owner string, at time.Time) (
       SELECT id,json_extract(body,'$.title'),priority,json_extract(body,'$.completed'),
         json_extract(body,'$.steps[#-1].finished_ms') AS completed_at,expires FROM goals
       WHERE owner=? AND source IS NULL AND state='done' AND updated>=? AND expires>?
-        AND json_extract(body,'$.method') IN ('outline','library','web','codex')
+        AND json_extract(body,'$.method') IN ('outline','library','library_hybrid','web','codex')
         AND json_extract(body,'$.steps[#-1].state')='done'
         AND json_extract(body,'$.completed')=json_array_length(body,'$.steps')
         AND length(trim(json_extract(body,'$.steps[#-1].result')))>0
@@ -58,7 +58,7 @@ func completedResearch(g Goal, now int64) bool {
 		return false
 	}
 	switch g.Method {
-	case Outline, Library, Web, Codex:
+	case Outline, Library, HybridLibrary, Web, Codex:
 		step := g.Steps[len(g.Steps)-1]
 		return step.State == "done" && step.Finished > 0 && step.Finished <= now && step.Finished >= now-int64((7*24*time.Hour)/time.Millisecond) && strings.TrimSpace(step.Result) != ""
 	}

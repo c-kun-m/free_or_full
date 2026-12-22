@@ -326,7 +326,7 @@ func (d *Scheduler) startLocked(owner string, job Job, prompt string, sources []
 }
 
 func (d *Scheduler) execute(ctx context.Context, owner string, p budget.Policy, r Result, prompt string, sources []memory.Source) {
-	output, err := d.generate(ctx, owner, p, r, prompt, sources)
+	output, err := d.generate(ctx, owner, p, r, prompt, sources, false)
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	defer delete(d.running, owner)

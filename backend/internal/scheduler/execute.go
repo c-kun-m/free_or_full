@@ -10,6 +10,7 @@ import (
 	"phoneassistant/internal/budget"
 	"phoneassistant/internal/harness"
 	"phoneassistant/internal/memory"
+	"phoneassistant/internal/research"
 	"phoneassistant/internal/storage"
 )
 
@@ -23,11 +24,14 @@ func (s step) Generate(ctx context.Context, in harness.Input, emit func(string) 
 
 // The scheduler decides when a tool is allowed. Neither a model nor an
 // untrusted document can select another data destination or tool.
-func (d *Scheduler) generate(ctx context.Context, owner string, p budget.Policy, r Result, prompt string, sources []memory.Source) (string, error) {
+func (d *Scheduler) generate(ctx context.Context, owner string, p budget.Policy, r Result, prompt string, sources []memory.Source, indexed bool) (string, error) {
 	var output strings.Builder
 	var usage harness.Usage
 	paid := budget.PaidModel(r.Model)
 	search := r.Category == "research" && p.LibraryDaily > 0
+	if indexed && (!search || !d.HasLibraryIndex() || len(sources) != 0 || r.Note == "") {
+		return "", errLibrary
+	}
 	if paid && (search || memory.Sensitive(prompt)) {
 		return "", budget.Limit("private_input")
 	}
@@ -97,7 +101,22 @@ func (d *Scheduler) generate(ctx context.Context, owner string, p budget.Policy,
 		for _, s := range sources {
 			query += s.Text + "\n"
 		}
-		hits, err := d.library.Search(ctx, query)
+		var hits []research.Hit
+		var notice string
+		var check func(context.Context) bool
+		var err error
+		if indexed {
+			// Only this explicitly commissioned question may enter the
+			// local search models. Never forward scheduled source batches.
+			var result research.IndexedResult
+			result, err = d.library.(indexedLibrary).SearchIndexed(ctx, r.Note)
+			hits, notice, check = result.Hits, result.Notice, result.Check
+			if err == nil && check == nil {
+				return harness.Response{}, errLibrary
+			}
+		} else {
+			hits, err = d.library.Search(ctx, query)
+		}
 		if ctx.Err() != nil {
 			return harness.Response{}, ctx.Err()
 		}
@@ -109,6 +128,9 @@ func (d *Scheduler) generate(ctx context.Context, owner string, p budget.Policy,
 			return harness.Response{}, errLibrary
 		}
 		var refs strings.Builder
+		if notice != "" {
+			refs.WriteString("\n\n" + notice)
+		}
 		if len(hits) == 0 {
 			refs.WriteString("\n\n本地参考库没有匹配资料。")
 		} else {
@@ -130,7 +152,16 @@ func (d *Scheduler) generate(ctx context.Context, owner string, p budget.Policy,
 		if ctx.Err() != nil {
 			return harness.Response{}, ctx.Err()
 		}
+		if check != nil {
+			in.MemoryAllowed = func() bool { return ctx.Err() == nil && check(ctx) }
+			if !in.MemoryAllowed() {
+				return harness.Response{}, errLibrary
+			}
+		}
 		result, err := provider.Generate(ctx, in, emit)
+		if err == nil && check != nil && !check(ctx) {
+			return harness.Response{}, errLibrary
+		}
 		if err == nil {
 			err = emit(refs.String())
 		}

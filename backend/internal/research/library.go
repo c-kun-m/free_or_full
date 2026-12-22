@@ -42,6 +42,7 @@ type Library struct {
 	root     *os.Root
 	identity os.FileInfo
 	scanning chan struct{}
+	semantic *semanticIndex
 }
 
 // New opens an existing directory and pins its identity. The caller must Close
@@ -109,7 +110,9 @@ func (l *Library) Search(ctx context.Context, query string) ([]Hit, error) {
 	}
 }
 
-func (l *Library) scan(ctx context.Context, query string) ([]Hit, error) {
+type document struct{ name, body string }
+
+func (l *Library) documents(ctx context.Context) ([]document, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -130,15 +133,7 @@ func (l *Library) scan(ctx context.Context, query string) ([]Hit, error) {
 		return nil, ErrLimit
 	}
 
-	terms := keywords(query)
-	if len(terms.words) == 0 {
-		return []Hit{}, nil
-	}
-	type ranked struct {
-		hit   Hit
-		score int
-	}
-	var matches []ranked
+	var docs []document
 	var files []os.FileInfo
 	var total int64
 	var largest int64
@@ -169,9 +164,37 @@ func (l *Library) scan(ctx context.Context, query string) ([]Hit, error) {
 		}
 		name := info.Name()
 		body := l.read(name, info, buf[:info.Size()])
-		if body == "" {
-			continue
+		if body != "" && publicText(strings.ToLower(body)) {
+			docs = append(docs, document{name, body})
 		}
+	}
+	slices.SortFunc(docs, func(a, b document) int { return strings.Compare(a.name, b.name) })
+	return docs, ctx.Err()
+}
+
+func (l *Library) scan(ctx context.Context, query string) ([]Hit, error) {
+	docs, err := l.documents(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return basicSearch(ctx, query, docs)
+}
+
+func basicSearch(ctx context.Context, query string, docs []document) ([]Hit, error) {
+	terms := keywords(query)
+	if len(terms.words) == 0 {
+		return []Hit{}, nil
+	}
+	type ranked struct {
+		hit   Hit
+		score int
+	}
+	var matches []ranked
+	for _, doc := range docs {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		name, body := doc.name, doc.body
 		score, snippet := rank(terms, name, body)
 		if score > 0 {
 			matches = append(matches, ranked{Hit{name, snippet}, score})

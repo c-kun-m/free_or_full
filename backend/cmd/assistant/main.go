@@ -128,6 +128,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	usd := options.String("usd-models", "", "Comma-separated pinned background API IDs, with openai/ or gemini/ prefix")
 	cents := options.Int64("usd-daily-cents", 0, "Shared daily background limit in US cents, also requires monthly cap and --usd-models")
 	monthCents := options.Int64("usd-monthly-cents", 0, "Shared monthly background limit in US cents")
+	researchIndex := options.Bool("research-index", false, "Enable separately authorized local hybrid library goals with --research-dir and --rag-dir")
 	folder := options.String("research-dir", "", "Dedicated public .md/.txt library for local research only")
 	web := options.String("research-web", "", "Public search provider: wikipedia-zh, wikipedia-en or searxng:<public-host>")
 	webDaily := options.Int("web-daily", 0, "Shared daily web operations (1-1000, opt-in only)")
@@ -196,6 +197,9 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 			return err
 		}
 		return json.NewEncoder(out).Encode(devices)
+	}
+	if *researchIndex && (*folder == "" || *ragDir == "") {
+		return errors.New("--research-index requires both --research-dir and --rag-dir")
 	}
 	if emptyRAGDir || *ragOllama && (*ragDir != "" || *embedding == "") || *demo && (*ragDir != "" || *ragOllama) {
 		return errors.New("choose --rag-dir <installation> or --rag-ollama with --ollama-embedding in live mode")
@@ -300,6 +304,9 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 			return errors.New("unavailable or unsafe research directory")
 		}
 		defer directory.Close()
+		if *researchIndex {
+			directory.EnableIndex(encoder)
+		}
 		lib = directory
 	}
 	if *dir == "" {

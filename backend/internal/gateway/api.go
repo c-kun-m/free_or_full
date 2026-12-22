@@ -31,6 +31,7 @@ import (
 type API struct {
 	devices        sync.Map
 	stopBackground func(string)
+	libraryIndex   bool
 	watchResults   func(string) (<-chan struct{}, func())
 	db             *storage.Store
 	rt             *harness.Runtime
@@ -69,6 +70,9 @@ func New(ctx context.Context, db *storage.Store, rt *harness.Runtime) (*API, str
 		info["focused_memory"] = true
 		if a.stopBackground != nil {
 			info["memory_index"] = true
+			if a.libraryIndex {
+				info["library_index"] = true
+			}
 			if models := rt.IndexedModels(); len(models) > 0 {
 				info["indexed_models"] = models
 			}

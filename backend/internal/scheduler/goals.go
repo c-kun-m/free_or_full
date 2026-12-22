@@ -24,6 +24,16 @@ func (d *Scheduler) NewGoal(owner string, in goals.Input) (goals.Goal, error) {
 
 func (d *Scheduler) ToolSpecs() []research.Spec { return d.tools.Specs() }
 
+type indexedLibrary interface {
+	HasIndex() bool
+	SearchIndexed(context.Context, string) (research.IndexedResult, error)
+}
+
+func (d *Scheduler) HasLibraryIndex() bool {
+	lib, ok := d.library.(indexedLibrary)
+	return ok && lib.HasIndex()
+}
+
 func goalModel(g goals.Goal, p budget.Policy) string {
 	if g.Method == goals.Web || g.Method == goals.Codex {
 		return p.Target(g.Method)
@@ -52,7 +62,10 @@ func (d *Scheduler) goalRoute(g goals.Goal, p budget.Policy, automatic bool) err
 	}
 	switch g.Method {
 	case goals.Outline:
-	case goals.Library:
+	case goals.Library, goals.HybridLibrary:
+		if g.Method == goals.HybridLibrary && !d.HasLibraryIndex() {
+			return errGoalTool
+		}
 		if d.library == nil || p.LibraryDaily < 1 || budget.PaidModel(route.Model) {
 			return errGoalTool
 		}
@@ -263,7 +276,7 @@ func (d *Scheduler) goalStep(ctx context.Context, owner string, p budget.Policy,
 	if g.Method == goals.Web || g.Method == goals.Codex {
 		return d.askTool(ctx, owner, p, g, s)
 	}
-	if g.Method != goals.Library {
+	if g.Method != goals.Library && g.Method != goals.HybridLibrary {
 		p.LibraryDaily = 0
 	}
 	r := Result{Job: Job{Category: "research", Note: s.Question}, ID: s.Run, Model: s.Model, Policy: p.Version, Scheduled: true}
@@ -271,7 +284,7 @@ func (d *Scheduler) goalStep(ctx context.Context, owner string, p budget.Policy,
 	if d.demo || s.Model == Extractive {
 		prompt = s.Question
 	}
-	out, err := d.generate(ctx, owner, p, r, prompt, nil)
+	out, err := d.generate(ctx, owner, p, r, prompt, nil, g.Method == goals.HybridLibrary)
 	return out, nil, err
 }
 

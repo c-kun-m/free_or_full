@@ -5,6 +5,9 @@ param(
     [string]$Listen = '127.0.0.1:4319',
     [string]$OllamaLocal = '',
     [string]$OllamaEmbedding = '',
+    [string]$RagDir = '',
+    [switch]$RagOllama,
+    [switch]$ResearchIndex,
     [switch]$Vision,
     [int]$DailyFen = 0,
     [int]$MonthlyFen = 0,
@@ -24,6 +27,11 @@ if (-not $Data) { $Data = Join-Path $root '.local/go-live' }
 $flags = @('--deepseek', $Models, '--listen', $Listen, '--data', $Data)
 if ($OllamaLocal) { $flags += @('--ollama-local', $OllamaLocal) }
 if ($OllamaEmbedding) { $flags += @('--ollama-embedding', $OllamaEmbedding) }
+if ($RagOllama -and ($RagDir -or -not $OllamaEmbedding)) { throw 'Use -RagOllama with -OllamaEmbedding and without -RagDir.' }
+if ($ResearchIndex -and (-not $ResearchDir -or -not $RagDir)) { throw '-ResearchIndex requires -ResearchDir and -RagDir.' }
+if ($RagDir) { $flags += @('--rag-dir', $RagDir) }
+if ($RagOllama) { $flags += '--rag-ollama' }
+if ($ResearchIndex) { $flags += '--research-index' }
 if ($Vision) { $flags += '--deepseek-vision' }
 if ($DailyFen -ne 0 -or $MonthlyFen -ne 0) {
     if ($DailyFen -lt 211 -or $MonthlyFen -lt 211) { throw 'CNY caps must each be at least 211 fen.' }
